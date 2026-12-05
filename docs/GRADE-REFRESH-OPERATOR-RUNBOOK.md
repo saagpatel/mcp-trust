@@ -606,3 +606,12 @@ Before any future publication retain the exact prior deployment identifier,
 source revision, site artifact digest, snapshot digest, masking digest, and
 readback receipt. The operator package contains the rollback sequence. It does
 not authorize provider mutation.
+
+## Retained advisory exception: Zod 3 in the reference cohort
+
+Decision (2026-12-05): keep the recorded GHSA-mrhx-c7xc-m3w5 exception in
+`docker/refresh/locks/reference/package.json`. The GitHub and GitLab reference
+servers pass Zod 3 schemas to `zod-to-json-schema`, and Zod 4 needs an upstream
+schema migration that has no supported converter yet. Do not migrate those two
+schemas locally; revisit on the next dependency sweep. The manifest itself is
+not edited for this note because its bytes are bound into qualification evidence.
