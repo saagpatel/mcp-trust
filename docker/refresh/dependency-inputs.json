@@ -67,7 +67,7 @@
         },
         "@modelcontextprotocol/server-filesystem": {
           "glob": "14.0.6",
-          "minimatch": "11.0.9"
+          "minimatch": "11.0.10"
         }
       }
     },
@@ -152,7 +152,7 @@
           "zod": "4.6.7"
         },
         "@nvidia-elements/cli": {
-          "minimatch": "11.0.9"
+          "minimatch": "11.0.10"
         }
       }
     },
