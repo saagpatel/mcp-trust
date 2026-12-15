@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import tarfile
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 from mcp_trust import grade_refresh
@@ -18,7 +20,7 @@ def test_future_reference_has_only_patched_zod() -> None:
     manifest = json.loads((REFERENCE / "package.json").read_text())
     packages = json.loads((REFERENCE / "package-lock.json").read_text())["packages"]
     dependencies = manifest["dependencies"]
-    assert dependencies["@modelcontextprotocol/server-everything"] == "2.4.1"
+    assert dependencies["@modelcontextprotocol/server-everything"] == "1.0.0"
     for archived in ("@modelcontextprotocol/server-github", "@modelcontextprotocol/server-gitlab"):
         assert archived not in dependencies
         assert not any(path.endswith("/" + archived) for path in packages)
@@ -41,16 +43,42 @@ def test_future_inputs_cannot_inherit_historical_qualification() -> None:
     assert "mcp-trust-scan:corpus-2026-07-03" in policy["image_build_sources"]
 
 
-def test_historical_artifact_cannot_prepare_the_new_reference() -> None:
-    descriptor_path = "docker/refresh/artifact-manifests/reference/npm.json"
-    descriptor_hash = sha256((ROOT / descriptor_path).read_bytes()).hexdigest()
-    lock_hash = sha256((REFERENCE / "package-lock.json").read_bytes()).hexdigest()
+def test_historical_artifact_cannot_prepare_the_new_reference(tmp_path: Path) -> None:
+    bundle = tmp_path / "npm.tar"
+    with tarfile.open(bundle, "w") as archive:
+        info = tarfile.TarInfo("cache/example")
+        info.size = 4
+        archive.addfile(info, BytesIO(b"test"))
+    old_hash = "sha256:" + "a" * 64
+    new_hash = "sha256:" + sha256((REFERENCE / "package-lock.json").read_bytes()).hexdigest()
+    descriptor = tmp_path / "npm.json"
+    descriptor.write_text(
+        json.dumps(
+            {
+                "schema": "McpTrustDependencyArtifactBundleV1",
+                "kind": "npm",
+                "registry_endpoints": ["https://registry.npmjs.org"],
+                "lock_sha256": old_hash,
+                "bundle_path": "npm.tar",
+                "bundle_sha256": grade_refresh.digest_file(bundle),
+                "prepared_at": "2026-01-01T00:00:00+00:00",
+                "tool_versions": {"node": "v22.23.2"},
+                "preparation_network_policy": "registry-client-allowlist-no-package-code",
+                "package_code_executed": False,
+                **grade_refresh.dependency_bundle_metadata(bundle),
+            }
+        )
+    )
+    value = {"path": "npm.json", "sha256": grade_refresh.digest_file(descriptor)}
     assert (
         grade_refresh._dependency_artifact(
-            repo_root=ROOT,
-            kind="npm",
-            lock_sha256=f"sha256:{lock_hash}",
-            value={"path": descriptor_path, "sha256": f"sha256:{descriptor_hash}"},
+            repo_root=tmp_path, kind="npm", lock_sha256=old_hash, value=value
+        )
+        is not None
+    )
+    assert (
+        grade_refresh._dependency_artifact(
+            repo_root=tmp_path, kind="npm", lock_sha256=new_hash, value=value
         )
         is None
     )

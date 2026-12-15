@@ -3,7 +3,7 @@
     "@modelcontextprotocol/server-aws-kb-retrieval": "0.6.2",
     "@modelcontextprotocol/server-brave-search": "0.6.2",
     "@modelcontextprotocol/server-everart": "0.6.2",
-    "@modelcontextprotocol/server-everything": "2.4.1",
+    "@modelcontextprotocol/server-everything": "1.0.0",
     "@modelcontextprotocol/server-filesystem": "2026.1.14",
     "@modelcontextprotocol/server-google-maps": "0.6.2",
     "@modelcontextprotocol/server-memory": "2026.1.26",

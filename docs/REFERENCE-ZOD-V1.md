@@ -1,8 +1,8 @@
 # Reference dependency inputs, Zod v1
 
-The future reference inputs use Everything 2.4.1 and Zod 4.6.7. The archived
+The future reference inputs use Everything 1.0.0 and Zod 4.6.7. The archived
 GitHub and GitLab servers are excluded because their schemas depend on Zod 3.
-Everything 2.4.1 is a new evaluated subject. Its previous results cannot
+Everything 1.0.0 is a new evaluated subject. Its previous results cannot
 establish the new subject's grade or behavior.
 
 The original source inputs remain recoverable from Git commit
@@ -31,3 +31,8 @@ servers. EverArt's UUID override stays scoped to that server. The filesystem
 overrides select the previously reviewed glob and minimatch versions for its
 older dependency ranges. Revalidate these constraints when their parents change.
 The prior manifest records the associated advisory references.
+
+The future inputs retain the pinned Node 22 image. Everything 1.0.0 uses
+Zod 4 and retains the SDK 1.x interface. The existing Dockerfile and preparation
+paths remain aligned. Fresh artifact preparation and qualification require
+separate authority and must preserve the historical artifact evidence.
