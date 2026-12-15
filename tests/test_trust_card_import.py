@@ -363,6 +363,40 @@ def test_no_pin_means_no_schema_claims() -> None:
     assert card_to_result(load_card(CARD)).evidence is None
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("version", "99.0.0"),
+        ("target", "another-target"),
+        ("server_name", "com.example/another"),
+        ("created_at", "2020-01-01T00:00:00Z"),
+    ],
+)
+def test_cli_rejects_mismatched_pin_even_with_replace(
+    tmp_path: Path, field: str, value: str
+) -> None:
+    from mcp_trust.store.db import connect, init_schema
+
+    db = str(tmp_path / "registry.db")
+    imported = runner.invoke(app, ["import-card", str(CARD), "--pin", str(PIN), "--db", db])
+    assert imported.exit_code == 0, imported.output
+    conn = connect(db)
+    init_schema(conn)
+    try:
+        before = [tuple(row) for row in conn.execute("SELECT * FROM scans ORDER BY id")]
+        pin = real_pin()
+        pin[field] = value
+        bad_pin = write(tmp_path, pin, "mismatched.pin.json")
+        result = runner.invoke(
+            app, ["import-card", str(CARD), "--pin", str(bad_pin), "--db", db, "--replace"]
+        )
+        assert result.exit_code == 1, result.output
+        assert "Error:" in result.output
+        assert [tuple(row) for row in conn.execute("SELECT * FROM scans ORDER BY id")] == before
+    finally:
+        conn.close()
+
+
 def test_oversized_server_fields_are_refused_before_any_write(tmp_path: Path) -> None:
     from mcp_trust.store.db import connect, init_schema
     from mcp_trust.store.repository import ServerRepository
