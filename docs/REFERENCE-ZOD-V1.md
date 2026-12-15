@@ -22,3 +22,12 @@ validation for the new lock. Do not substitute the new tag or transfer grades.
 Preparing artifacts, qualifying the image, and adopting any new subject require
 separate authority and fresh evidence. The publication and refresh decision
 remains NO_GO.
+
+## Remaining scoped overrides
+
+The archived server dependencies still require scoped compatibility overrides.
+The SDK pins address the older SDK dependencies of the remaining archived
+servers. EverArt's UUID override stays scoped to that server. The filesystem
+overrides select the previously reviewed glob and minimatch versions for its
+older dependency ranges. Revalidate these constraints when their parents change.
+The prior manifest records the associated advisory references.
