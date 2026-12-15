@@ -148,7 +148,9 @@ def test_reference_scan_shell_plan_is_dry_run_text() -> None:
     text = out.getvalue()
 
     assert "Dry-run only" in text
-    assert "docker build -f Dockerfile.scan" in text
+    assert "Historical image identity: mcp-trust-scan:corpus-2026-07-03" in text
+    assert "Verify the historical qualified image" in text
+    assert "docker build" not in text
     assert text.count("mcp-trust scan ") == 31
     assert "docker run" not in text
     assert "MCP_TRUST_SCAN_TOKEN" not in text
