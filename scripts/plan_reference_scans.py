@@ -17,7 +17,12 @@ def write_shell_plan(out: TextIO = sys.stdout) -> None:
         "# Review LAUNCH-CATALOG.md before building images, editing seed data, or scanning.",
         file=out,
     )
-    print(f"# Proposed image build: docker build -f Dockerfile.scan -t {IMAGE_TAG} .", file=out)
+    print(f"# Historical image identity: {IMAGE_TAG}", file=out)
+    print(
+        "# Verify the historical qualified image and its exact source binding before use. "
+        "Do not build the current tree under this tag.",
+        file=out,
+    )
     print("", file=out)
     for key, value in SANDBOX_ENV.items():
         print(f"export {key}={shlex.quote(value)}", file=out)

@@ -49,7 +49,11 @@ def test_historical_artifact_cannot_prepare_the_new_reference(tmp_path: Path) ->
         info = tarfile.TarInfo("cache/example")
         info.size = 4
         archive.addfile(info, BytesIO(b"test"))
-    old_hash = "sha256:" + "a" * 64
+    historical_descriptor = json.loads(
+        (ROOT / "docker/refresh/artifact-manifests/reference/npm.json").read_text()
+    )
+    old_hash = historical_descriptor["lock_sha256"]
+    assert old_hash == "sha256:033698780c32b8fe660512e75a50adc9b77eed2721bfa1db0bd0786efd3d86af"
     new_hash = "sha256:" + sha256((REFERENCE / "package-lock.json").read_bytes()).hexdigest()
     descriptor = tmp_path / "npm.json"
     descriptor.write_text(

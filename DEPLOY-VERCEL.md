@@ -190,9 +190,10 @@ bash deploy/launchd/uninstall.sh          # remove the job
 
 Do not enable or start the job as an installation test. A future enablement
 requires a separate operator decision plus Docker/image, template parity,
-focused-test, and ownership evidence. Re-scanning a version-pinned image is
-deterministic; to catch upstream drift, periodically rebuild `Dockerfile.scan`
-with current server versions.
+focused-test, and ownership evidence. Re-scanning a verified version-pinned
+image is deterministic. Checking upstream drift requires separately versioned
+inputs, preparation and qualification. Never rebuild the current tree under
+a historical image tag.
 
 Manual candidate publication is a separate local staging action:
 

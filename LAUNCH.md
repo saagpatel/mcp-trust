@@ -90,20 +90,17 @@ The default scan path launches the server process. For untrusted servers,
 Caveat: `--network none` blocks launch-time package fetch (`npx -y` / `uvx`), so
 bake the runtime (and ideally each server) into a purpose-built image.
 
-The repo includes `Dockerfile.scan` for the approval-gated reference corpus and
-`scripts/plan_reference_scans.py` for a dry-run plan that prints env and scan
-commands without launching servers.
+The repo includes `Dockerfile.scan` for future reference inputs and
+`scripts/plan_reference_scans.py` for a dry-run plan. The historical scan image
+requires verification against its exact qualification and source binding.
+The current tree must not be built under a historical image tag. Future inputs
+remain unqualified until separately prepared, reviewed and adopted.
 
 ```bash
 python scripts/plan_reference_scans.py
-docker build -f Dockerfile.scan -t mcp-trust-scan:reference-2026-06-19 .
-export MCP_TRUST_SANDBOX=docker
-export MCP_TRUST_SANDBOX_NETWORK=none
-export MCP_TRUST_SANDBOX_IMAGE=mcp-trust-scan:reference-2026-06-19
-# Use MCP_TRUST_SANDBOX_NETWORK=bridge ONLY for servers you must fetch at launch.
 ```
 
-Start the Docker daemon before running the integration-gated container path.
+The dry-run plan requires no running Docker daemon.
 
 ---
 
@@ -135,7 +132,9 @@ Recommended VM layout:
 /var/log/mcp-trust/
 ```
 
-Operator scan shell on the VM:
+The historical operator scan shell used a rehearsal image tag. Before any
+authorized scan, verify the exact qualified image, source binding and approved
+candidate. See `docs/REFERENCE-ZOD-V1.md` for the future input boundary.
 
 ```bash
 export MCP_TRUST_DB=/data/mcp-trust/registry.db
@@ -143,8 +142,6 @@ export MCP_TRUST_RECEIPTS_DIR=/data/mcp-trust/receipts
 export MCP_TRUST_ENGINE=mcpaudit
 export MCP_TRUST_SANDBOX=docker
 export MCP_TRUST_SANDBOX_NETWORK=none
-export MCP_TRUST_SANDBOX_IMAGE=mcp-trust-scan:reference-2026-06-19
-mcp-trust scan <slug>
 ```
 
 Do not set `MCP_TRUST_ALLOW_UNAUTHENTICATED_STUB_SCANS` in public. That flag is

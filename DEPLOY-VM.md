@@ -112,27 +112,12 @@ consumer-pinned root, and checkpoint contract in
 `docs/OFFLINE-SNAPSHOT-TRUST-V1.md`. The VM bundle builder, service account, and
 deploy process hold no snapshot-signing or root-recovery authority.
 
-For a fresh VM rehearsal that scans directly on the VM, use the operator shell:
-
-```bash
-cd /opt/mcp-trust/app
-export MCP_TRUST_DB=/data/mcp-trust/registry.db
-export MCP_TRUST_RECEIPTS_DIR=/data/mcp-trust/receipts
-export MCP_TRUST_ENGINE=mcpaudit
-export MCP_TRUST_SANDBOX=docker
-export MCP_TRUST_SANDBOX_NETWORK=none
-export MCP_TRUST_SANDBOX_IMAGE=mcp-trust-scan:reference-2026-06-19
-
-.venv/bin/mcp-trust seed
-docker build -f Dockerfile.scan -t mcp-trust-scan:reference-2026-06-19 .
-.venv/bin/mcp-trust scan mcp-reference-time
-python scripts/validate_launch_state.py \
-  --db /data/mcp-trust/registry.db \
-  --receipts-dir /data/mcp-trust/receipts
-```
-
-Run additional approved scans only after the candidate/source/sandbox decision
-is recorded in `LAUNCH-CATALOG.md`.
+The prior VM rehearsal used a historical image tag. A future rehearsal requires
+separate operator authority and verification of the exact qualified image,
+source binding and candidate. Do not build the current tree under a historical
+tag. The future reference inputs remain unqualified. See
+`docs/REFERENCE-ZOD-V1.md` and record any authorized candidate and sandbox
+decision in `LAUNCH-CATALOG.md` before scanning.
 
 ## Systemd Service
 
