@@ -150,6 +150,8 @@ def tools(cursor):
     if mode == "unread-first":
         fields = {f"f{i}": {} for i in range(5000)}
         return {"tools": [tool("first", fields), tool("second", {}), tool("third", {})]}
+    if mode == "missing-reference":
+        return {"tools": [tool("x", {"a": {"$ref": "#/$defs/missing"}})]}
     if mode == "late-description":
         fields = {f"f{i}": {"description": "A number."} for i in range(300)}
         fields["f299"]["description"] = SHELL
@@ -315,6 +317,19 @@ def test_dangerous_field_in_a_wide_tool_is_found_or_the_scan_is_refused(tmp_path
     # The names are all read here, but the text of the last field is not.
     with pytest.raises(ScanError, match="Incomplete scan .*field count budget exceeded"):
         engine.scan(_raw_source(tmp_path, "late-description"))
+
+
+@pytest.mark.parametrize("own_check", [True, False])
+def test_reference_that_leads_nowhere_gets_no_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, own_check: bool
+) -> None:
+    if not own_check:  # then the real analyzer must name it
+        monkeypatch.setattr(mcpaudit, "unread_names", lambda _schema: ([], []))
+    with pytest.raises(ScanError, match="Incomplete scan .*unresolved_reference") as error:
+        MCPAuditEngine(timeout=60.0, sandbox=NoSandbox()).scan(
+            _raw_source(tmp_path, "missing-reference")
+        )
+    assert _scan_failure_reason(error.value) == "scan_incomplete"
 
 
 def test_tools_read_one_by_one_give_the_same_findings_as_the_whole_list() -> None:
