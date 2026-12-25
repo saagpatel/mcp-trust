@@ -648,7 +648,7 @@ class MCPAuditEngine:
                 text = agent_visible_text(tool)
                 names, refused = unread_names(tool.input_schema)
                 _refuse_unread(source, [*text.incomplete, *refused])
-                # Names the analyzer does not read itself count like names of properties.
+                # Each name the analyzer does not read itself counts once, like a property's.
                 text.fields += [TextField(f"/unread_names/{name}", name) for name in names]
                 unread: list[str] = []
                 permissions += analyzer.analyze_server(
