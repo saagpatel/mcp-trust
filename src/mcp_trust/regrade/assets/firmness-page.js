@@ -31,7 +31,7 @@
       var flag = tr.querySelector(".moved");
       var l = F.letter(s.dimensions, s.critical, w);
       cell.textContent = l;
-      cell.className = "pill now g-" + l;
+      cell.className = "pill now " + (s.freshness === "FRESH" ? "g-" + l : "stale");
       score.textContent = F.danger(s.dimensions, w).toFixed(2);
       var moved = l !== s.published_grade;
       if (moved) { changed++; }
@@ -39,7 +39,8 @@
       tr.classList.toggle("is-moved", moved);
     });
     note.hidden = !allZero;
-    status.textContent = changed + " of " + data.servers.length + " letters differ from the published ones.";
+    var text = changed + " of " + data.servers.length + " letters differ from the published ones.";
+    if (status.textContent !== text) { status.textContent = text; }
   }
 
   function schedule() {
@@ -51,6 +52,9 @@
     F.DIMENSIONS.forEach(function (d) { inputs[d].value = F.DEFAULT_WEIGHTS[d]; });
     render();
   });
+  F.DIMENSIONS.forEach(function (d) { inputs[d].disabled = false; });
+  document.getElementById("reset").disabled = false;
+  document.getElementById("needs-js").hidden = true;
   window.__firmnessRender = render;
   render();
 })();
