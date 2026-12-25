@@ -93,6 +93,9 @@ def main(args):
     verb = args.pop(0)
     verb = args.pop(0) if verb == "container" else verb
     time.sleep(plan.get("slow", {}).get(verb, 0))
+    for pending in STATE.glob("*.pending"):  # the daemon goes on when its client is ended
+        if time.time() - pending.stat().st_mtime >= plan.get("late_create", 99):
+            pending.rename(pending.with_suffix(".box"))
     boxes = {p.stem: json.loads(p.read_text()) for p in sorted(STATE.glob("*.box"))}
     if verb == "run":
         made = created(args)
@@ -108,16 +111,9 @@ def main(args):
         box = {**created(args), "number": number}
         for flag in plan.get("ignored_flags", []):
             box["flags"].pop(flag)
-        delay = plan.get("late_create")  # the daemon goes on when its client is ended
-        if delay is None or os.fork() == 0:
-            if delay:
-                os.setsid()
-                os.closerange(0, 3)
-                time.sleep(delay)
-            (STATE / f"{ident}.box").write_text(json.dumps(box))
-            if delay:
-                os._exit(0)
-        time.sleep(delay + 0.3 if delay else 0)
+        late = "late_create" in plan or "appears_between_ls" in plan
+        (STATE / f"{ident}.{'pending' if late else 'box'}").write_text(json.dumps(box))
+        time.sleep(60 if late else 0)
         print(ident)
     elif verb == "start":
         from fake_mcp_server import serve
@@ -127,6 +123,8 @@ def main(args):
         label = args[args.index("--filter") + 1].removeprefix("label=")
         key, _, value = label.partition("=")
         print("\n".join(i for i, box in boxes.items() if box["labels"].get(key) == value))
+        for pending in STATE.glob("*.pending") if "appears_between_ls" in plan else ():
+            pending.rename(pending.with_suffix(".box"))  # the next look sees it, not this one
     elif verb == "inspect":
         print(json.dumps([inspect(args[-1], boxes[args[-1]])]))
     elif verb == "image":

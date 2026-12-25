@@ -3,8 +3,6 @@
 Each server is started twice, in two separate containers. A list is written only when both
 gave the whole list with the same canonical hash. Every other outcome leaves a ``.failed``
 note with the reason, in the form the cause table reads. Nothing is graded here.
-
-Launch, limits, the check of the running container and its removal come from the scan engine.
 """
 
 from __future__ import annotations
@@ -37,8 +35,7 @@ from mcp_trust.regrade.runner import FAILED_SUFFIX
 ATTEMPT_SCHEMA = "McpTrustCaptureAttemptV1"
 # The last line of our failure notes. The folder is shared, and other notes are not ours to touch.
 NOTE_MARK = "written by mcp_trust.regrade.capture"
-# A create that was cut off may still finish in the daemon. The engine gives a create 10
-# seconds and then looks for 2 more; we look for as long as both together.
+# How long to look for a create that was cut off: as long as the engine, 10 seconds and 2 more.
 LATE_CREATE_SECONDS = 12.0
 # Only the standard library of the image is loaded (-I -S), nothing of the examined packages.
 NETWORK_PROBE = (
@@ -134,17 +131,17 @@ class CaptureSandbox(DockerSandbox):
         """Remove the container and prove it absent. After a create that was cut off,
         absence is proven only once that container has been seen and removed."""
         until = time.monotonic() + LATE_CREATE_SECONDS
-        try:
-            self.cleanup_owned_container(runner=self.docker)
-            while self._cut_off and not self._removed and time.monotonic() < until:
-                time.sleep(0.1)
+        why = "its creation was cut off, and it may still appear"
+        while True:
+            try:
                 self.cleanup_owned_container(runner=self.docker)
-            why = "its creation was cut off, and it may still appear"
-            proven = self._removed or not self._cut_off
-        except DockerSandboxCleanupError as exc:
-            why, proven = str(exc), False
-        if not proven:
-            raise StopAll(f"not proven that container {self.container_name} is gone: {why}")
+                if self._removed or not self._cut_off:
+                    return
+            except DockerSandboxCleanupError as exc:  # it may have appeared just now: try again
+                why = str(exc)
+            if not self._cut_off or time.monotonic() >= until:
+                raise StopAll(f"not proven that container {self.container_name} is gone: {why}")
+            time.sleep(0.1)
 
 
 def prove_closed_network(image: str, host: str, label: str) -> str:
@@ -228,18 +225,6 @@ def capture_once(
     return attempt
 
 
-def compare(pair: list[dict[str, Any]]) -> dict[str, Any]:
-    """The list both captures agree on."""
-    if "refused" in pair[-1]:
-        raise Refused(f"capture {len(pair)}: {pair[-1]['refused']}")
-    first, second = pair
-    if first["container_identity_digest"] == second["container_identity_digest"]:
-        raise Refused("both captures came from one container")
-    if first["input_sha256"] != second["input_sha256"]:
-        raise Refused("the two captures gave different tool lists")
-    return first["raw"]
-
-
 def targets(images: list[str], only: list[str]) -> dict[str, tuple[ServerSource, str]]:
     """The rescannable published entries with their images, narrowed by the two filters."""
     default = bl._load_json(bl.REFRESH_POLICY_PATH)["default_sandbox_image"]
@@ -258,13 +243,13 @@ def targets(images: list[str], only: list[str]) -> dict[str, tuple[ServerSource,
 
 def put(path: Path, text: str) -> None:
     """Write a whole new file or none. An existing file is never replaced."""
-    handle, part = tempfile.mkstemp(prefix=".part-", dir=path.parent)
+    part = path.with_name(f".part-{os.getpid()}-{path.name}")
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as file:
+        with part.open("x", encoding="utf-8") as file:
             file.write(text)
         os.link(part, path)
     finally:
-        os.unlink(part)
+        part.unlink(missing_ok=True)
 
 
 def clear_note(note: Path) -> bool:
@@ -289,17 +274,22 @@ def capture_entry(
         text = json.dumps(attempt, sort_keys=True, allow_nan=False)
         put(attempts / f"{slug}.{number}.json", text + "\n")
         pair.append(attempt)
-    try:
-        raw = compare(pair)
-    except Refused as exc:
+    first, second = pair[0], pair[-1]
+    why = f"capture {len(pair)}: {second['refused']}" if "refused" in second else ""
+    if not why and first["container_identity_digest"] == second["container_identity_digest"]:
+        why = "both captures came from one container"
+    if not why and first["input_sha256"] != second["input_sha256"]:
+        why = "the two captures gave different tool lists"
+    if why:
         if clear_note(note):
-            put(note, f"{h.printable(exc)}\n{NOTE_MARK}\n")
-        print(f"REFUSED {slug}: {h.printable(exc)}")
+            put(note, f"{h.printable(why)}\n{NOTE_MARK}\n")
+        print(f"REFUSED {slug}: {h.printable(why)}")
         return False
+    raw = first["raw"]
     put(out / f"{slug}.json", json.dumps(raw, sort_keys=True, allow_nan=False) + "\n")
     clear_note(note)
-    size = f"{len(raw['tools'])} tools, {pair[0]['pages']} page(s)"
-    print(f"CAPTURED {slug}: {size}, {pair[0]['input_sha256']}")
+    size = f"{len(raw['tools'])} tools, {first['pages']} page(s)"
+    print(f"CAPTURED {slug}: {size}, {first['input_sha256']}")
     return True
 
 
@@ -317,6 +307,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.docker_host:
         parser.error("name the Docker socket: this never uses whatever Docker is the default")
+    if not 0 < args.timeout <= 3600:
+        print("STOPPED: --timeout must be above 0 and at most 3600")
+        return 2
     notes = args.notes or args.out
     options = {"host": args.docker_host, "label": args.label}
     proven: dict[str, str] = {}
