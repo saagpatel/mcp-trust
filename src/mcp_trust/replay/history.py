@@ -111,6 +111,11 @@ def _usable(moment: datetime | None, as_of: datetime) -> datetime | None:
     return moment
 
 
+def has_publish_time(row: dict[str, Any], as_of: datetime) -> bool:
+    """Whether a history can use this row's publish time in a read made at ``as_of``."""
+    return _usable(parse_time(row.get("published")), as_of) is not None
+
+
 def _has_gap(versions: list[dict[str, Any]], as_of: datetime) -> bool:
     """True when a later version appeared after every earlier version had been deleted."""
     dated = sorted(
