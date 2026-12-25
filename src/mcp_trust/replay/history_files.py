@@ -15,6 +15,7 @@ nothing deletes them.
 
 from __future__ import annotations
 
+import errno
 import glob
 import json
 import os
@@ -162,7 +163,9 @@ def write_history(
             os.chmod(sibling, mode & 0o7777)
         try:
             os.rename(sibling, out_dir)  # refuses a folder that is not empty
-        except OSError:
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise  # any other failure is reported as it is
             raise HistoryError(
                 "the output folder was filled meanwhile; nothing was replaced"
             ) from None
