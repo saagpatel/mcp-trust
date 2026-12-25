@@ -27,6 +27,9 @@ NOTE_LABELS = {
     "departure_before_birth_set_to_birth": "departures dated before the arrival, set to the arrival",
     "departures_dated_by_update_time": "departures dated by the update time",
     "versions_without_status_counted_as_listed": "versions with no status, counted as listed",
+    "servers_published_during_the_read": "servers first published while the read was running, left out",
+    "version_dates_during_the_read_ignored": "version dates from while the read was running, left out",
+    "servers_listed_through_a_gap_with_every_version_deleted": "servers counted as listed through a gap when every version was deleted",
     "deletions_after_read_start_kept_listed": "servers deleted while the read was running, kept as listed",
     "registry_entries_skipped_by_the_reader": "registry entries the reader could not use",
 }
@@ -46,14 +49,20 @@ def _comparison(rows: list[dict[str, Any]]) -> str:
     if not rows:
         return ""
     lines = "".join(
-        f"<li>{escape(str(r['label']))}: we count {int(r['ours']):,}. The other tracker states "
-        f"{int(r['expected']):,}. The difference is {float(r['difference']):+.1%}.</li>"
+        f"<li>{escape(str(r['label']))}: we count {int(r['ours']):,} "
+        f"({escape(str(r.get('our_unit', 'distinct server names still listed')))}). "
+        f"The other tracker states {int(r['expected']):,} "
+        f"({escape(str(r.get('their_wording', 'its stated figure')))}; "
+        f"{escape(str(r.get('their_unit', 'unit not confirmed')))}). "
+        f"The difference is {float(r['difference']):+.1%}.</li>"
         for r in rows
     )
     return (
         "<h2>Checked against another tracker</h2><p>We compared two dates with numbers that "
         'another tracker states on <a href="https://apitracker.io/mcp-growth" rel="noopener">'
-        f"apitracker.io/mcp-growth</a>. We copied no series.</p><ul class=notes>{lines}</ul>"
+        f"apitracker.io/mcp-growth</a>. We copied no series. We cannot confirm what the other "
+        "tracker counts, so a small difference does not show that the two count the same "
+        f"thing.</p><ul class=notes>{lines}</ul>"
     )
 
 
@@ -105,7 +114,7 @@ Each bubble is a publisher. Its area is the number of servers it lists that week
 <li>A rename looks like one server leaving and another arriving.</li>
 <li>This is how the registry looks today when read back in time. It is not what people saw then.</li>
 <li>Weeks end on Sunday at 00:00 UTC. The last step is the moment of the read.</li>
-<li>For any two steps, the later count equals the earlier count, plus arrivals, minus departures, exactly.</li>
+<li>For any two steps, the later count equals the earlier count, plus arrivals, minus departures, exactly. We check this for the total, for each of the top 200 publishers, and for everyone else as one group.</li>
 <li>No listed server was contacted. Only the registry's public list was read.</li>
 </ul>
 {_comparison(comparison)}
