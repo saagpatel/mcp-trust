@@ -169,7 +169,7 @@ def test_live_detail_page_withholds_the_grade() -> None:
     html = _client().get(f"/ui/servers/{SLUG}").text
     assert "6.12" not in html
     assert "spec defaults" not in html
-    assert "newer engine" in html
+    assert "an engine version this grading scale does not cover" in html
     assert "unreadable" not in html.lower()
 
 
@@ -235,4 +235,24 @@ def test_imported_trust_cards_keep_their_own_engine_and_grade() -> None:
     assert "D" in client.get(f"/servers/{SLUG}/badge.json").json()["message"]
     page = client.get(f"/ui/servers/{SLUG}").text
     assert "could not be validated" not in page
-    assert "newer engine" not in page
+    assert "engine version this grading scale does not cover" not in page
+
+
+@pytest.mark.parametrize("spelling", ["MCPAudit", "mcpaudit ", "MCPAUDIT"])
+def test_name_spellings_are_withheld_through_api_and_snapshot(
+    tmp_path: Path, spelling: str
+) -> None:
+    from mcp_trust.catalog.snapshot import build_snapshot
+
+    conn = connect(str(tmp_path / "t.db"))
+    init_schema(conn)
+    ServerRepository(conn).upsert(_server())
+    ScanRepository(conn).record(_scan().model_copy(update={"engine_name": spelling}))
+    conn.commit()
+    client = TestClient(create_app(conn=conn, engine=StubEngine()))
+
+    latest = client.get(f"/servers/{SLUG}").json()["latest_scan"]
+    assert latest["grade_withheld"] is True
+    assert latest["grade"] == "unknown"
+    with pytest.raises(ValueError, match="rubric uncalibrated"):
+        build_snapshot(str(tmp_path / "t.db"), masked_slugs=frozenset())
