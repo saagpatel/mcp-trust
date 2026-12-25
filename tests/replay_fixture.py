@@ -43,6 +43,8 @@ def synthetic_rows(servers: int = 4000, weeks: int = 60, seed: int = 11) -> list
 
 SYNTHETIC_META = {
     "complete": True,
+    "schema": 3,
+    "stop_reason": "end",
     "started_at": "2026-12-15T12:00:00Z",
     "ended_at": "2026-12-15T12:20:00Z",
     "pages": 40,
