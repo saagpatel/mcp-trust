@@ -17,12 +17,19 @@ from mcp_trust.regrade.cause import (
 )
 
 
-def _receipt_entries(directory: Path, label: str, slugs: list[str]) -> dict[str, dict[str, Any]]:
+def _receipt_entries(
+    directory: Path, label: str, slugs: list[str], unused: set[str] | None = None
+) -> dict[str, dict[str, Any]]:
+    """Entries from the receipts of ``slugs``. Names every receipt that was not used."""
+    if not directory.is_dir():
+        raise OSError(f"{directory} is not a folder")
     out = {}
     for slug in slugs:
         path = directory / f"{slug}.json"
         if path.exists():
             out[slug] = entry_from_receipt(json.loads(path.read_text("utf-8")), label, slug=slug)
+    if unused is not None:
+        unused |= {p.name for p in directory.glob("*.json") if p.stem not in slugs}
     return out
 
 
@@ -48,20 +55,26 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     try:
         if args.old_receipts is None:
+            if bl._sha256(bl.BASELINE_PATH) != bl.FROZEN_SHA256:
+                raise CauseError("the July file does not match its pinned hash")
             frozen = json.loads(bl.BASELINE_PATH.read_text(encoding="utf-8"))
             olds = {s["slug"]: entry_from_baseline(s) for s in frozen["servers"]}
         else:
             stems = sorted(p.stem for p in args.old_receipts.glob("*.json"))
             olds = _receipt_entries(args.old_receipts, args.old_label, stems)
         slugs = sorted(olds)
-        news = _receipt_entries(args.new_receipts, args.new_label, slugs)
+        unused: set[str] = set()
+        news = _receipt_entries(args.new_receipts, args.new_label, slugs, unused)
         bridges = (
-            _receipt_entries(args.bridge_receipts, args.bridge_label, slugs)
+            _receipt_entries(args.bridge_receipts, args.bridge_label, slugs, unused)
             if args.bridge_receipts
             else {}
         )
+        if unused:
+            names = ", ".join(sorted(unused))
+            raise CauseError(f"receipts that match no earlier entry were not used: {names}")
         table = render_markdown(build_table(olds, news, bridges, policy_reasons()))
-    except (CauseError, ValueError, OSError) as exc:
+    except (CauseError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         print(f"FAILED: {type(exc).__name__}: {exc}")
         return 1
     with args.out.open("x", encoding="utf-8") as handle:  # never overwrite

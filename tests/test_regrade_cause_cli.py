@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import cause_cli
 
 FIX = Path(__file__).parent / "fixtures" / "regrade"
@@ -62,3 +63,44 @@ def test_command_fails_on_a_receipt_for_another_server(
         ]
     )
     assert code == 1 and not out.exists() and "belongs to" in capsys.readouterr().out
+
+
+def test_a_missing_folder_stops_the_command(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "t.md"
+    assert cause_cli.main(["--new-receipts", str(tmp_path / "nope"), "--out", str(out)]) == 1
+    assert "not a folder" in capsys.readouterr().out and not out.exists()
+
+
+def test_receipts_that_match_no_earlier_entry_are_named(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "stray-entry.json").write_text("{}", encoding="utf-8")
+    out = tmp_path / "t.md"
+    assert cause_cli.main(["--new-receipts", str(tmp_path), "--out", str(out)]) == 1
+    text = capsys.readouterr().out
+    assert "stray-entry.json" in text and not out.exists()
+
+
+def test_broken_receipts_give_a_message_not_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recorded = str(FIX / "recorded")
+    for broken in ("not json", "[]", '{"schema": 5}', "null"):
+        folder = tmp_path / str(abs(hash(broken)))
+        folder.mkdir()
+        (folder / "made-up-clock.json").write_text(broken, encoding="utf-8")
+        out = tmp_path / f"{folder.name}.md"
+        args = ["--old-receipts", recorded, "--old-label", "v2_7", "--new-receipts", str(folder)]
+        assert cause_cli.main([*args, "--new-label", "v2_7", "--out", str(out)]) == 1
+        assert capsys.readouterr().out.startswith("FAILED") and not out.exists()
+
+
+def test_the_july_file_is_checked_against_its_pinned_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(bl, "FROZEN_SHA256", "0" * 64)
+    out = tmp_path / "t.md"
+    assert cause_cli.main(["--new-receipts", str(tmp_path), "--out", str(out)]) == 1
+    assert "pinned hash" in capsys.readouterr().out and not out.exists()

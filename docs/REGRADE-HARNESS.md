@@ -10,23 +10,38 @@ this repository.
 ```bash
 uv run python -m mcp_trust.regrade.runner tests/fixtures/regrade/raw-*.json \
   --old mcp-audits==2.7.0 --new mcp-audits==3.0.0 --out /tmp/regrade/new
-uv run python -m mcp_trust.regrade.runner tests/fixtures/regrade/raw-*.json \
+uv run python -m mcp_trust.regrade.cause_cli --old-receipts /tmp/regrade/new --old-label old \
+  --new-receipts /tmp/regrade/new --new-label new --out /tmp/regrade/table.md
+```
+
+The first command grades each list with 2.7.0 (label `old`) and 3.0.0 (label
+`new`). The second builds the table with the 2.7.0 runs as the earlier side.
+Every row for 3.0.0 reads "not comparable" and the table says so: **with scanner
+3.x as the new scanner, every row reads "not comparable" until the scale is
+settled, so the table cannot explain changes to 3.x yet.** The 3.x numbers stay
+in the receipts.
+
+For real lists, leave out `--old-receipts` so the earlier side is the frozen
+July baseline (the command checks that file against its pinned hash), and add the
+bridge: the scanner that made the July grades (2.4.0) on the new lists, in its
+own folder.
+
+```bash
+uv run python -m mcp_trust.regrade.runner lists/*.json \
   --old mcp-audits==2.4.0 --new mcp-audits==2.7.0 --out /tmp/regrade/bridge
 uv run python -m mcp_trust.regrade.cause_cli --new-receipts /tmp/regrade/new --new-label new \
   --bridge-receipts /tmp/regrade/bridge --bridge-label old --out /tmp/regrade/table.md
 ```
 
-The first command grades each list with 2.7.0 (label `old`) and 3.0.0 (label
-`new`). The second is the bridge: the scanner that made the July grades (2.4.0,
-label `old`) on the new lists; its `new` run is not used. The third builds the
-table from the frozen July baseline, the new receipts and the bridge. These
-lists have made-up names, so every July entry shows "not tested" there. The
-same three commands work on real lists.
+The bridge folder's `new` run is not used. The command stops on a missing
+folder or a broken receipt, and names every receipt that matches no earlier
+entry (and so was not used) instead of writing a table.
 
 Every command refuses to overwrite its output, so give it an empty folder. The
-runner goes on after a bad list and exits nonzero if any list failed. Each run
-downloads the scanner wheels once (about 40 MB each) and takes about a second
-per list.
+runner goes on after a bad list and exits nonzero if any list failed; a list
+that could be graded but has a scanner without a result writes no receipt, so a
+retry is possible. Each run downloads the scanner wheels once (about 40 MB each)
+and takes about a second per list.
 
 ## What a receipt holds
 
