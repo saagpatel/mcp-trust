@@ -48,7 +48,11 @@ def commit_of(name: str, content: bytes, root: Path) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("slug", help="The server's slug in this registry.")
-    parser.add_argument("questions", type=Path, help="The questions file that was used. It must have been on the main branch like this.")
+    parser.add_argument(
+        "questions",
+        type=Path,
+        help=f"The questions file that was used. {MAIN} must hold it, now or in its history.",
+    )
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
     parser.add_argument(
