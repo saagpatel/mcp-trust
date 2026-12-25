@@ -118,5 +118,6 @@ health, API, badge, portable-reference, and denied scan-POST assertions.
 `.cursor/environment.json` installs the pinned uv and Python versions and runs
 `make check` after setup. Cloud validation is local and deterministic. It needs
 no credentials, Docker, or network access to MCP servers. The optional
-`mcp-audits` extra and Docker sandbox scans are operator-gated workflows and are
-not part of environment initialization.
+`mcp-audits` extra is not part of environment initialization; `make check-engine`
+installs it for its made-up local server. Scans of real servers and Docker sandbox
+scans are operator-gated workflows.

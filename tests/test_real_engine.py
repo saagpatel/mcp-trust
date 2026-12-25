@@ -81,6 +81,9 @@ def test_shell_tool_scores_higher_than_harmless_tool(
     assert shell.risk.shell_execution > harmless.risk.shell_execution
     assert shell.risk.composite > harmless.risk.composite
     assert "shell_execution" in {finding.category for finding in shell.findings}
+    # The counts decide the cap for critical findings; the server declares no annotations.
+    assert sum(shell.risk.findings_by_severity.values()) == len(shell.findings) > 0
+    assert shell.risk.annotation_coverage == 0.0
     assert harmless.findings == []
     assert shell.evidence is not None
     assert [tool.name for tool in shell.evidence.tools] == ["run_shell_command"]
@@ -98,12 +101,13 @@ def test_result_names_the_installed_engine_and_its_scale_stays_blocked(
     assert result.engine_name == "mcpaudit"
     assert result.engine_version == importlib.metadata.version("mcp-audits")
     # The name and version a real scan reports are what the publishing block looks at.
-    # When a new scale is approved, this is the line to change.
+    # When a new scale is approved (MAX_CALIBRATED_ENGINE_MAJOR in rubric.py), this is the
+    # line to change.
     assert is_uncalibrated_engine(result.engine_name, result.engine_version)
 
 
 def test_server_that_stops_at_once_is_an_error_not_a_grade(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(ScanError):
+    with pytest.raises(ScanError, match="connection failed"):
         _scan(tmp_path, monkeypatch, "raise SystemExit(3)\n")

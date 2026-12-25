@@ -561,8 +561,9 @@ make check-engine
 
 Fixtures use temporary data and mocked runtime/provider boundaries. The one
 exception is `make check-engine`: it starts a tiny made-up MCP server that the test
-itself writes and scans it with the installed `mcp-audits`. No third-party server,
-network or Docker is involved. Keep both
+itself writes and scans it with the installed `mcp-audits`. The scan uses no
+third-party server, network or Docker; only installing the engine downloads packages.
+Keep both
 integration opt-ins unset: `MCP_TRUST_RUN_INTEGRATION=1` launches a real MCP
 server, and `MCP_TRUST_RUN_DOCKER_RUNTIME_READBACK=1` uses Docker. Those checks
 need separate operator authorization and prerequisites; they are not part of
