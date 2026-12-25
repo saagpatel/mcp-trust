@@ -8,8 +8,8 @@
 One request at a time, with a pause and backoff. A run that stops early is marked
 incomplete and the next run starts over. Raw copies stay on this machine, out of git.
 
-Exit codes: 0 done, 3 incomplete read, 4 a compared date is outside the tolerance, 5 refused
-input or an unusable folder, 6 another read is running.
+Exit codes: 0 done, 2 wrong command line, 3 incomplete read, 4 a compared date is outside the
+tolerance, 5 refused input or an unusable folder, 6 another read is running.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ from mcp_trust.replay.collector import (
 )
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
 from mcp_trust.replay.history import HistoryError
-from mcp_trust.replay.history_files import write_history
+from mcp_trust.replay.history_files import leftover_working_folders, write_history
 from mcp_trust.replay.snapshot import read_run
 
 # Two numbers stated by another public tracker (apitracker.io/mcp-growth, read Dec 24 2026).
@@ -78,7 +78,15 @@ def _main(argv: list[str] | None = None) -> int:
         try:
             run = read_run(args.run)
             if args.command == "build":
-                history = write_history(run.rows, run.meta, args.out, with_rows=not args.no_rows)
+                try:
+                    history = write_history(
+                        run.rows, run.meta, args.out, with_rows=not args.no_rows
+                    )
+                finally:
+                    for left in leftover_working_folders(args.out):
+                        print(
+                            f"left over from an earlier killed run, can be deleted by hand: {left}"
+                        )
                 print(
                     f"history: {len(history['frames'])} frames; "
                     f"{history['servers']} servers ever seen, "

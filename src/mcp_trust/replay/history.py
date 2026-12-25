@@ -7,7 +7,9 @@ like one name leaving and another arriving. Both are limits of the data.
 
 One more limit: a name whose versions were all deleted and that later got a new version is
 counted as listed for the whole gap, because only the latest status of each version is kept.
-Those names are counted in the notes (``servers_listed_through_a_gap_with_every_version_deleted``).
+This holds whether or not the name has left again since, and a name is counted once however
+many gaps it had. Those names are counted in the notes
+(``servers_listed_through_a_gap_with_every_version_deleted``).
 Names first published while the read was running are left out and counted separately
 (``servers_published_during_the_read``).
 
@@ -39,7 +41,6 @@ from mcp_trust.replay.snapshot import SCHEMA as SNAPSHOT_SCHEMA
 SCHEMA = 1
 HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
 TOP_PUBLISHERS = 200
-READ_WINDOW = timedelta(days=2)  # a read takes under an hour; allow slack
 OTHERS = "(everyone else)"
 
 
@@ -127,8 +128,23 @@ def _has_gap(versions: list[dict[str, Any]], as_of: datetime) -> bool:
     return False
 
 
-def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
-    """One life per server name; every row set aside is counted in ``notes``."""
+def read_end(meta: dict[str, Any]) -> datetime:
+    """When the read ended (whole seconds, never before it began): the end of 'during the read'."""
+    began = read_started(meta)
+    assert began is not None
+    moment = parse_time(meta.get("ended_at"))
+    return max(began, moment.replace(microsecond=0)) if moment else began
+
+
+def build_lives(
+    rows: list[dict[str, Any]], as_of: datetime, until: datetime | None = None
+) -> Lives:
+    """One life per server name; every row set aside is counted in ``notes``.
+
+    ``until`` is when the read ended: dates between ``as_of`` and ``until`` happened while the
+    read was running and get their own notes. Without it, nothing counts as during the read.
+    """
+    limit = until if until is not None and until > as_of else as_of
     latest: dict[tuple[str, str], dict[str, Any]] = {}
     notes: Counter[str] = Counter()
     for row in rows:
@@ -157,7 +173,7 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
             moment = _usable(stamp, as_of)
             if moment is not None:
                 births.append(moment)
-            elif stamp is not None and as_of < stamp <= as_of + READ_WINDOW:
+            elif stamp is not None and as_of < stamp <= limit:
                 during += 1
                 notes["version_dates_during_the_read_ignored"] += 1
             else:
@@ -179,7 +195,7 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
             kept_listed = unusable = False
             for row in deleted:
                 stamp = parse_time(row.get("status_changed"))
-                if stamp is not None and as_of < stamp <= as_of + READ_WINDOW:
+                if stamp is not None and as_of < stamp <= limit:
                     kept_listed = True  # deleted while the read was running: listed at its start
                     break
                 recorded = _usable(stamp, as_of)
@@ -208,7 +224,7 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
         unknown = sum(1 for r in versions if r.get("status") is None)
         if unknown:
             notes["versions_without_status_counted_as_listed"] += unknown
-        if departure is None and _has_gap(versions, as_of):
+        if _has_gap(versions, as_of):
             notes["servers_listed_through_a_gap_with_every_version_deleted"] += 1
         lives.append(Life(name, birth, departure, estimated, len(versions)))
     return Lives(lives, notes)
@@ -291,7 +307,7 @@ def build_history(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str,
     as_of = read_started(meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
-    built = build_lives(rows, as_of)
+    built = build_lives(rows, as_of, read_end(meta))
     skipped = meta.get("skipped_entries")
     if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped > 0:
         built.notes["registry_entries_skipped_by_the_reader"] = skipped
