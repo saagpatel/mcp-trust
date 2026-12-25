@@ -309,6 +309,7 @@ def test_an_unfinished_change_note_is_named_and_kept(
     name = "changes-registry-20260101T000000Z.md.tmp-"
     left = tmp_path / f"{name}999999999"
     others = [tmp_path / f"{name}{os.getpid()}", tmp_path / "changes-mine.md.tmp-999999999"]
+    others.append(tmp_path / f"{name}0999999999")
     for path in (left, *others):
         path.write_text("half", encoding="utf-8")
     link = tmp_path / f"{name}999999998"

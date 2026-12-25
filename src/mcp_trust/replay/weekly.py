@@ -38,7 +38,7 @@ from mcp_trust.replay.history_files import process_alive, write_history
 from mcp_trust.replay.snapshot import Run, read_run
 
 # A change note is written under this name first, then renamed.
-_UNFINISHED_NOTE = re.compile(rf"changes-{RUN_NAME.pattern}\.md\.tmp-(\d+)")
+_UNFINISHED_NOTE = re.compile(rf"changes-{RUN_NAME.pattern}\.md\.tmp-([1-9][0-9]*)")
 
 
 @dataclass(frozen=True)
