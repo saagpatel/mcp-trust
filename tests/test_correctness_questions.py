@@ -21,7 +21,7 @@ def _question(slug: str, name: str) -> tuple[dict[str, Any], set[str]]:
 
 
 def test_there_are_questions() -> None:
-    assert len(FILES) >= 8
+    assert len(FILES) >= 9
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
