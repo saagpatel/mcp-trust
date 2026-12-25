@@ -41,6 +41,8 @@ def before_the_page(kind, ident):
         print('{"jsonrpc":"2.0","id":%s,"result":{},"result":{"tools":[]}}' % ident, flush=True)  # noqa: UP031
     if kind == "too-large":
         print('{"jsonrpc":"2.0","id":%s,"result":{"tools":[],"x":1e999}}' % ident, flush=True)  # noqa: UP031
+    if kind == "too-large-integer":
+        say({"id": ident, "result": {"tools": [], "x": 10**400}})
     if kind == "other-id":
         say({"id": ident + 1, "result": {"tools": []}})
     if kind == "float-id":
@@ -95,6 +97,7 @@ def serve(kind):
             say(CHANGED)
         if kind.startswith("changes-after-") and last:
             time.sleep(float(kind.removeprefix("changes-after-")))
+            say({"method": "notifications/message", "params": {}})
             say(CHANGED)
     time.sleep(30)
 

@@ -6,6 +6,7 @@ import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,6 +56,7 @@ def test_every_page_and_every_field_is_kept(talk: Open) -> None:
         ("not-json", "not valid JSON"),
         ("not-a-number", "not valid JSON"),
         ("too-large", "number that is too large"),
+        ("too-large-integer", "number that is too large"),
         ("two-fields", "names a field twice"),
         ("tools-not-a-list", "holds no list"),
         ("always-changing", "kept changing"),
@@ -98,6 +100,18 @@ def test_a_list_that_changes_while_it_is_read_is_read_again(talk: Open) -> None:
 def test_a_change_after_the_reading_is_seen_by_a_later_look(talk: Open) -> None:
     one = talk("changes-after-0.6")
     assert read(one) == ["b", "a", "c"]
+    assert one.changed() is True
+
+
+def test_after_a_hold_up_the_pipe_is_still_read(
+    talk: Open, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = talk("changes-after-0.6")
+    read(one)
+    time.sleep(1.0)  # two messages wait in the pipe, the second says that the list changed
+    clock = iter([time.monotonic()])  # after the first look at the clock, ten seconds are gone
+    late = SimpleNamespace(monotonic=lambda: next(clock, None) or time.monotonic() + 10)
+    monkeypatch.setattr(conversation, "time", late)
     assert one.changed() is True
 
 
