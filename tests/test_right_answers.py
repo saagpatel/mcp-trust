@@ -225,7 +225,7 @@ def _run(minute: int, **verdicts: str) -> dict[str, Any]:
     asked, results = _asked(), []
     for question in asked.pop("questions"):
         verdict = "thrown out" if "thrown_out" in question else "right"
-        empty = {"expected": None, "tolerance": None, "sources": []}
+        empty = {"expected": None, "tolerance": None, "sources": [], "read": None}
         verdict = verdicts.get(question["id"], verdict)
         said = {"right": "1", "wrong": "2"}.get(verdict)
         reply = said and {"content": [{"type": "text", "text": said}]}
@@ -446,6 +446,8 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
         (_changed(("results",), []), "exactly the questions"),
         (_changed(("results", 0, "arguments"), {"a": 2}), "q0: the run asked something else"),
         (_changed(("results", 0, "expected"), 2), "q0: the run asked something else"),
+        (_changed(("results", 0, "read"), {"from": "json"}), "q0: the run asked something else"),
+        (_changed(("results", 0, "read"), None), "q0: the run asked something else"),
         (_changed(("totals", "right"), 13), "totals"),
         (_run(2, q1="not tested"), "q1: was not asked"),
         (_changed(("results", 1, "raw_reply"), _said("2")), "q1: the run says right, its"),

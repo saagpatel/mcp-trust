@@ -23,7 +23,7 @@ REPOSITORY = "saagpatel/mcp-trust"
 RESULTS_SCHEMA = "correctness-results/1"
 MIN_ASKED = 10
 # What a run must have taken over unchanged from the questions file.
-_COPIED = ("tool", "arguments", "expected", "tolerance", "sources", "rule")
+_COPIED = ("tool", "arguments", "expected", "tolerance", "sources", "rule", "read")
 _SLUG_VERSION = re.compile(r"-(\d+(?:-\d+)+(?:-(?:alpha|beta|rc)-\d+)?)$")
 
 

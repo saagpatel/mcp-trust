@@ -52,10 +52,10 @@ the answers depend on, such as mathjs or culori, with their pinned versions. The
 server is installed with its `scientific` extra, which its matrix tools need.
 
 The script needs mcp-kit without local changes and writes its commit to `about.json`. An
-mcp-kit before its pull request 21 is too old for these questions and is refused. Stopping
-the script with Ctrl-C lets the runner remove its container first. A third Ctrl-C kills a
-runner that does not react. The script then prints a command that lists containers of the
-examined image, in case one stayed.
+mcp-kit that does not record how each reply was read is too old and is refused: version
+0.3.0 or later is needed. Stopping the script with Ctrl-C lets the runner remove its
+container first. A third Ctrl-C kills a runner that does not react. The script then prints
+a command that lists containers of the examined image, in case one stayed.
 
 It needs 30 GB of free disk before every build, and the exam takes about 3 to 5 GB on top.
 
