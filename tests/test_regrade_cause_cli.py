@@ -118,5 +118,46 @@ def test_the_table_tells_a_failed_scan_from_nobody_scanning(tmp_path: Path) -> N
         if "|" in line
     }
     assert "its scan failed (no result: the scanner timed out)" in rows["ai-adeu-adeu-1-7-1"]
-    assert "nobody has scanned it" in rows["ai-ravenmcp-raven-mcp-1-3-3"]
+    assert "no receipt and no failure note" in rows["ai-ravenmcp-raven-mcp-1-3-3"]
     assert "its scan failed" not in rows["ai-ravenmcp-raven-mcp-1-3-3"]
+
+
+def test_failure_notes_that_match_no_row_stop_the_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "made-up-clock.failed").write_text("no result\n", encoding="utf-8")
+    (tmp_path / "ai-adeu-adeu-1-7-1.faield").write_text("x", encoding="utf-8")
+    out = tmp_path / "t.md"
+    assert cause_cli.main(["--new-receipts", str(tmp_path), "--out", str(out)]) == 1
+    text = capsys.readouterr().out
+    assert "made-up-clock.failed" in text and "no earlier entry" in text and not out.exists()
+
+
+def test_the_table_and_the_terminal_drop_control_and_direction_characters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "new"
+    folder.mkdir()
+    note = "timed out\u202e\x1b[31m evil\nsecond line"
+    (folder / "ai-adeu-adeu-1-7-1.failed").write_text(note, encoding="utf-8")
+    out = tmp_path / "t.md"
+    assert cause_cli.main(["--new-receipts", str(folder), "--out", str(out)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert all(ch.isprintable() or ch == "\n" for ch in text)
+    assert "timed out\\[31m evil" in text and "second line" not in text
+
+
+def test_a_failure_note_in_the_bridge_folder_stops_the_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bridge = tmp_path / "bridge"
+    bridge.mkdir()
+    (bridge / "made-up-clock.failed").write_text("the scanner timed out", encoding="utf-8")
+    out = tmp_path / "t.md"
+    recorded = str(FIX / "recorded")
+    args = ["--old-receipts", recorded, "--old-label", "v2_7", "--new-receipts", recorded]
+    code = cause_cli.main(
+        [*args, "--new-label", "v3_0", "--bridge-receipts", str(bridge)] + ["--out", str(out)]
+    )
+    assert code == 1 and not out.exists()
+    assert "made-up-clock.failed" in capsys.readouterr().out

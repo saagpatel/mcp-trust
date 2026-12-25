@@ -44,7 +44,7 @@ third builds the table. The command stops on a missing folder or a broken
 receipt, and names every receipt that matches no earlier entry (and so was not
 used) instead of writing a table. When the runner fails on a list it writes no
 receipt but leaves a `.failed` note with the reason, so the table can say "its
-scan failed (reason)" for that entry and "nobody has scanned it" for an entry
+scan failed (reason)" for that entry and "no receipt and no failure note" for an entry
 with neither a receipt nor a note.
 
 Every command refuses to overwrite its output, so give it an empty folder. The

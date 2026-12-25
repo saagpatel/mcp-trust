@@ -21,7 +21,7 @@ from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
 from mcp_trust.core.models import RiskSummary, Severity
 from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import withheld
-from mcp_trust.regrade.harness import NOT_TESTED, RECEIPT_SCHEMA
+from mcp_trust.regrade.harness import NOT_TESTED, RECEIPT_SCHEMA, printable
 from mcp_trust.rubric import is_uncalibrated_engine
 
 # July scores are stored with two decimals, harness scores with four.
@@ -285,11 +285,7 @@ def row(
         "changed": None,
     }
     if not _graded(new):
-        why = (
-            (new or {}).get("reason")
-            or reason
-            or "nobody has scanned it (no receipt and no failure note)"
-        )
+        why = (new or {}).get("reason") or reason or "no receipt and no failure note"
         return {**base, "cause": f"Not tested: {why}."}
     if new.get("calibrated") is not True or (_graded(old) and old.get("calibrated") is not True):
         scanner = (
@@ -346,7 +342,7 @@ def build_table(
 
 def render_markdown(rows: list[dict[str, Any]]) -> str:
     def cell(text: Any) -> str:
-        out = " ".join(str(text).split())
+        out = printable(" ".join(str(text).split()), 1000)
         for ch in ("\\", "|", "[", "]", "!", "`", "*", "_"):
             out = out.replace(ch, "\\" + ch)
         out = out.replace("://", "&#58;//")
