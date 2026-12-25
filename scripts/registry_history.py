@@ -5,7 +5,7 @@
     uv run python scripts/registry_history.py build --run RUN_DIR --out DIR
     uv run python scripts/registry_history.py compare --run RUN_DIR
     uv run python scripts/registry_history.py page --data HISTORY_DIR --out SITE_DIR
-    uv run python scripts/registry_history.py weekly [--dir DIR]
+    uv run python scripts/registry_history.py weekly [--dir DIR] [--receipt FILE]
 
 One request at a time, with a pause and backoff. A run that stops early is marked
 incomplete and the next run starts over. Raw copies stay on this machine, out of git.
@@ -13,11 +13,18 @@ incomplete and the next run starts over. Raw copies stay on this machine, out of
 Exit codes: 0 done, 2 wrong command line, 3 incomplete read, 4 a compared date is outside the
 tolerance (the compare command only; the weekly job prints the result and goes on), 5 refused
 input or an unusable folder, 6 another read is running.
+
+``--receipt`` replaces FILE with a small JSON note on how the weekly job ended, for a monitor:
+launchd forgets the last exit code at every restart. It is written on failure and when the job
+is told to stop too, but not after a hard kill; then the old note only gets older.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import signal
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -67,6 +74,57 @@ def main(argv: list[str] | None = None) -> int:
         return 5
 
 
+def _weekly(folder: Path) -> int:
+    try:
+        return run_weekly(folder, list(CHECKS))
+    except Busy as exc:
+        print(f"not started: {exc}", file=sys.stderr)
+        return 6
+    except (CollectError, HistoryError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 5
+
+
+def _with_receipt(folder: Path, receipt: Path) -> int:
+    def stop(number: int, _frame: object) -> None:
+        raise SystemExit(128 + number)
+
+    before = signal.signal(signal.SIGTERM, stop)
+    code = 1
+    try:
+        code = _weekly(folder)
+    except OSError:
+        code = 5
+        raise
+    except SystemExit as exc:
+        code = exc.code if isinstance(exc.code, int) else 1
+        raise
+    finally:
+        # A second request to stop must not end the run before the note is there.
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        try:
+            write_receipt(receipt, code)
+        finally:
+            signal.signal(signal.SIGTERM, before)
+    return code
+
+
+def write_receipt(path: Path, code: int) -> None:
+    note = {
+        "automation_id": "com.mcp-trust.registry-history",
+        "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "completed": code == 0,
+        "exit_code": code,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    unfinished = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    try:
+        unfinished.write_text(json.dumps(note, indent=2) + "\n", encoding="utf-8")
+        os.replace(unfinished, path)
+    finally:
+        unfinished.unlink(missing_ok=True)
+
+
 def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -83,16 +141,10 @@ def _main(argv: list[str] | None = None) -> int:
     pg.add_argument("--out", type=Path, required=True)
     wk = sub.add_parser("weekly", help="the weekly job: copy, history, what changed")
     wk.add_argument("--dir", type=Path, default=DEFAULT_DIR.expanduser())
+    wk.add_argument("--receipt", type=Path, help="write how the run ended to this JSON file")
     args = parser.parse_args(argv)
     if args.command == "weekly":
-        try:
-            return run_weekly(args.dir, list(CHECKS))
-        except Busy as exc:
-            print(f"not started: {exc}", file=sys.stderr)
-            return 6
-        except (CollectError, HistoryError) as exc:
-            print(f"refused: {exc}", file=sys.stderr)
-            return 5
+        return _weekly(args.dir) if args.receipt is None else _with_receipt(args.dir, args.receipt)
     if args.command == "page":
         try:
             if not (args.data / "history.json").exists():
