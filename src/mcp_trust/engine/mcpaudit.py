@@ -143,7 +143,7 @@ def _apply_dummy_credentials(sandbox: Sandbox, source: ServerSource) -> None:
 
 
 # Fallback if the installed version can't be read at runtime.
-_FALLBACK_VERSION = "2.1.0"
+_FALLBACK_VERSION = "unknown"
 
 # mcp-audits PermissionFinding has no per-finding severity (severity is implied by
 # the scoring weights). We normalize confidence + category into our Severity:

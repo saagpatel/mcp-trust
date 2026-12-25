@@ -11,6 +11,7 @@ from mcp_trust.core.drift import latest_grade_change
 from mcp_trust.core.governance import FreshnessState, assess_scan_freshness
 from mcp_trust.core.models import SourceKind
 from mcp_trust.core.provenance import is_real_engine
+from mcp_trust.rubric import UNCALIBRATED_REASON, calibrated_history, is_uncalibrated_engine
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
 _DIMS = ("file_access", "network_access", "shell_execution", "destructive", "exfiltration")
@@ -77,7 +78,7 @@ def build_snapshot_from_connection(
         if scan is None or not is_real_engine(scan.engine_name):
             continue
         risk = scan.risk
-        history = scan_repo.history(server.slug)
+        history = calibrated_history(scan_repo.history(server.slug))
         grade_change = (
             latest_grade_change(history)
             if all(is_real_engine(item.engine_name) for item in history)
@@ -89,6 +90,8 @@ def build_snapshot_from_connection(
         freshness = assess_scan_freshness(scanned_at, fixed_now)
         if freshness.state is FreshnessState.UNKNOWN:
             raise ValueError(f"scan freshness unknown for {server.slug}: {freshness.reason}")
+        if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+            raise ValueError(f"engine rubric uncalibrated for {server.slug}: {UNCALIBRATED_REASON}")
         assert freshness.scan_age_days is not None
         assert freshness.stale_after is not None
         scan_age_days = freshness.scan_age_days

@@ -11,13 +11,9 @@ from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
 from mcp_trust.core.models import RiskSummary, Severity
 from mcp_trust.regrade import baseline as bl
 
-# The frozen file is pinned by hash. Changing it on purpose means changing this constant
-# in the same commit, where a reviewer will see it.
-FROZEN_SHA256 = "6a476cbe926e2a2f934dba7bfadcd4c1116739609fcff17480cc89188011e6de"
-
 
 def test_frozen_file_is_pinned() -> None:
-    assert bl._sha256(bl.BASELINE_PATH) == FROZEN_SHA256
+    assert bl._sha256(bl.BASELINE_PATH) == bl.FROZEN_SHA256
 
 
 def test_write_refuses_to_overwrite_the_frozen_file(capsys: pytest.CaptureFixture[str]) -> None:
@@ -49,6 +45,19 @@ def test_check_does_not_invite_an_overwrite_when_the_snapshot_moved(
     assert bl.main(["check"]) == 0
     out = capsys.readouterr().out
     assert "moved on" in out and "write" not in out
+
+
+def test_check_rejects_a_forged_file_even_with_a_forged_snapshot_hash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    data = _baseline()
+    data["servers"][0]["danger_score"] = 1.0
+    data["snapshot_sha256"] = "0" * 64
+    target = tmp_path / "baseline.json"
+    target.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(bl, "BASELINE_PATH", target)
+    assert bl.main(["check"]) == 1
+    assert "pinned hash" in capsys.readouterr().out
 
 
 def test_check_fails_on_a_tampered_frozen_file(

@@ -78,7 +78,7 @@ def engine_materialization_receipt(
                 "version": grade_refresh.EXPECTED_MCP_AUDITS_VERSION,
                 "metadata_version": "2.4",
                 "installer": "uv",
-                "record_path": "mcp_audits-2.7.0.dist-info/RECORD",
+                "record_path": "mcp_audits-3.0.0.dist-info/RECORD",
                 "record_sha256": "sha256:" + "4" * 64,
                 "record_size": 100,
             },
