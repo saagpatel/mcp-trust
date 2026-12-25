@@ -47,9 +47,32 @@ claim that a server is benign or malicious.
   then produced identical OCI image IDs twice. The receipts expire after 24
   hours; an expired receipt returns the cohort to `UNKNOWN`.
 - Current public grades were scanned on 2026-07-04 with MCPAudit 2.4.0, while
-  the frozen lock resolves MCPAudit 2.7.0. Candidate drift and engine behavior
+  the frozen lock resolves MCPAudit 3.0.0. Candidate drift and engine behavior
 remain UNKNOWN until all 22 policy-eligible entries are safely rescanned and
 all 9 excluded entries retain their reviewed fail-closed dispositions.
+- MCPAudit 3.x grades are NOT comparable with 2.x grades. The same tool list
+  scores on a different scale: missing tool labels no longer count as danger
+  and a read-only label alone no longer implies a file-read finding. Observed
+  on identical tool lists: a database server F 7.86 became D 6.12, an
+  unannotated no-op B 2.1 became A 0.0, and a delete tool marked read-only went
+  from A to D. Until the rubric is recalibrated, scans by the `mcpaudit` engine
+  at major 3 or later, or with a version that is not a clean release number, are
+  refused in every one of these places (other engines, such as the imported
+  trust cards, are not judged by this rubric):
+  - refresh candidate admission (`engine-rubric-uncalibrated`);
+  - the real-refresh preflight, which checks the installed engine first;
+  - the grade-refresh preflight receipt (`engine_rubric_uncalibrated`); the state
+    card and resume capsule check that reason before every other branch, so the
+    next action says recalibration comes first even when images are missing;
+  - `verify_refresh_candidate` and publication readiness;
+  - `project_public_scan`, which feeds the API lookup, list, scan response and
+    badge, and the live detail page;
+  - the static site generator (withheld pages say the scan was made with an engine version this grading scale does not cover);
+  - history filtering in `api/app.py`, `catalog/snapshot.py` and the refresh
+    drift comparison, so an older 3.x scan never shows up as a previous grade;
+  - `build_snapshot` and the public snapshot validator
+    (`ENGINE_RUBRIC_UNCALIBRATED`).
+  The limit is `MAX_CALIBRATED_ENGINE_MAJOR` in `src/mcp_trust/rubric.py`.
 - A READY preflight now consumes and embeds the independently reproducible
   engine-materialization receipt. Candidate creation and verification revalidate
   that receipt against current installed distribution bytes, closing the former

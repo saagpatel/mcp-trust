@@ -42,6 +42,7 @@ from mcp_trust.host_capacity import (
     require_current_host_capacity,
     validate_host_capacity_receipt,
 )
+from mcp_trust.rubric import is_uncalibrated_engine
 
 PREFLIGHT_SCHEMA = "McpTrustGradeRefreshPreflightV3"
 REPEATABILITY_SCHEMA = "McpTrustFixtureRepeatabilityV1"
@@ -60,8 +61,8 @@ POLICY_SCHEMA = "McpTrustRefreshPolicyV2"
 IMAGE_BUILD_QUALIFICATION_SCHEMA = "McpTrustImageBuildQualificationV4"
 ENGINE_MATERIALIZATION_SCHEMA = "McpTrustEngineMaterializationReceiptV1"
 ENGINE_MATERIALIZATION_VERIFICATION_SCHEMA = "McpTrustEngineMaterializationVerificationV1"
-EXPECTED_MCP_AUDITS_VERSION = "2.7.0"
-EXPECTED_MCP_AUDITS_REQUIREMENT = "mcp-audits>=2.7.0,<3"
+EXPECTED_MCP_AUDITS_VERSION = "3.0.0"
+EXPECTED_MCP_AUDITS_REQUIREMENT = "mcp-audits>=3,<4"
 ENGINE_MATERIALIZATION_MAX_AGE_SECONDS = 900
 _ENGINE_MATERIALIZATION_AUTHORITY = {
     "observation_only": True,
@@ -922,7 +923,7 @@ def _locked_engine_binding(repo_root: Path) -> dict[str, Any] | None:
             {
                 "name": "mcp-audits",
                 "marker": "extra == 'engine'",
-                "specifier": ">=2.7.0,<3",
+                "specifier": ">=3,<4",
             }
         ]
         or not isinstance(locked_extras, list)
@@ -2364,6 +2365,8 @@ def build_preflight_receipt(
             capacity_ready = True
         except HostCapacityError:
             reasons.append("host_capacity_receipt_invalid")
+    if is_uncalibrated_engine("mcpaudit", EXPECTED_MCP_AUDITS_VERSION):
+        reasons.append("engine_rubric_uncalibrated")
     engine_materialization: dict[str, Any] | None = None
     if engine_materialization_receipt is None:
         reasons.append("engine_materialization_receipt_missing")
@@ -4704,7 +4707,10 @@ def build_state_card(
     catalog = preflight.get("catalog", {})
     scheduler = preflight.get("scheduler", {})
     engine_materialization_blocked = _engine_materialization_gate_required(preflight)
+    rubric_uncalibrated = _rubric_uncalibrated_reason_present(preflight.get("reasons"))
     image_reconstruction_blocked = _image_reconstruction_gate_required(preflight.get("reasons"))
+    if rubric_uncalibrated:
+        blockers.append("engine_rubric_uncalibrated")
     if engine_materialization_blocked:
         blockers.append("engine_materialization_not_ready")
     if preflight.get("status") == "BLOCKED" and not _blocked_preflight_engine_contract_valid(
@@ -4845,7 +4851,12 @@ def build_state_card(
         "publication_state": "WAITING_FOR_EXPLICIT_APPROVAL",
         "production_freshness": "UNKNOWN",
         "next_action": (
-            "Approve exact frozen mcp-audits==2.7.0 materialization from the complete "
+            "Recalibrate the grading rubric for mcp-audits 3.x first; scans from engine "
+            "major 3 or later are refused until then. Image reconstruction, engine "
+            "materialization, Docker, MCP scans, publication, deployment, and scheduling "
+            "all wait for that and remain separately gated."
+            if rubric_uncalibrated
+            else "Approve exact frozen engine materialization from the complete "
             "uv.lock PyPI-only source boundary, generate and independently verify "
             "engine-materialization.json, then feed that exact receipt into V3 preflight. "
             "Docker, MCP scans, publication, deployment, and scheduling remain separate."
@@ -4873,6 +4884,10 @@ def build_state_card(
             )
         ),
     }
+
+
+def _rubric_uncalibrated_reason_present(reasons: object) -> bool:
+    return isinstance(reasons, list) and "engine_rubric_uncalibrated" in reasons
 
 
 def _engine_materialization_reason_present(reasons: object) -> bool:
@@ -5632,7 +5647,11 @@ def build_resume_capsule(
     outstanding_gates = state_card.get("outstanding_gates")
     engine_materialization_blocked = _engine_materialization_reason_present(outstanding_gates)
     image_reconstruction_blocked = _image_reconstruction_gate_required(outstanding_gates)
-    if engine_materialization_blocked:
+    rubric_uncalibrated = _rubric_uncalibrated_reason_present(outstanding_gates)
+    if rubric_uncalibrated:
+        waiting_code = "rubric-recalibration-required"
+        capsule_id = "mcp-trust-grade-refresh-rubric-recalibration-gate"
+    elif engine_materialization_blocked:
         waiting_code = "exact-mcp-audits-materialization-approval-required"
         capsule_id = "mcp-trust-grade-refresh-engine-materialization-gate"
     elif execution_blocked and image_reconstruction_blocked:
@@ -5654,9 +5673,17 @@ def build_resume_capsule(
         "digest": target_digest,
     }
     requested = {"kind": "codex-task-status", "target": target}
-    if engine_materialization_blocked:
+    if rubric_uncalibrated:
         resume_claim_ceiling = (
-            "Resume only exact lock-bound mcp-audits==2.7.0 PyPI materialization and engine "
+            "Rubric recalibration for mcp-audits 3.x comes first; nothing else resumes "
+            "until it is done and recorded. Docker, MCP scans, push, publication, "
+            "deployment, public-route access, and scheduling remain prohibited."
+        )
+        resume_states = ["rubric-recalibration-recorded"]
+        terminal_states = ["rubric-recalibration-declined", "program-withdrawn"]
+    elif engine_materialization_blocked:
+        resume_claim_ceiling = (
+            "Resume only exact lock-bound PyPI materialization and engine "
             "receipt capture after explicit approval. Docker, MCP scans, push, publication, "
             "deployment, public-route access, and scheduling remain prohibited."
         )

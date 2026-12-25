@@ -1,4 +1,4 @@
-.PHONY: setup check repro-check sbom
+.PHONY: setup check check-engine repro-check sbom
 
 UV_CHECK = @command -v uv >/dev/null 2>&1 || { echo "uv is required; install it from https://docs.astral.sh/uv/" >&2; exit 127; }
 
@@ -18,6 +18,13 @@ check:
 	build_dir=$$(mktemp -d 2>/dev/null || mktemp -d "$$(pwd)/tmp/mcp-trust-build.XXXXXX"); \
 	trap 'python3 -c "import shutil, sys; shutil.rmtree(sys.argv[1])" "$$build_dir"' EXIT; \
 	uv build --out-dir "$$build_dir"
+
+# The tests that need the real scan engine, which `make setup` leaves out so that `check`
+# also covers a registry without it. Here a missing engine fails instead of being skipped.
+check-engine:
+	$(UV_CHECK)
+	uv sync --frozen --extra dev --extra engine
+	MCP_TRUST_REQUIRE_ENGINE=1 uv run --no-sync pytest -q tests/test_real_engine.py tests/test_mcpaudit_adapter.py
 
 # Build the committed source twice in fresh clones and compare SHA-256 of every artifact.
 repro-check:

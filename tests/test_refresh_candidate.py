@@ -238,6 +238,11 @@ def _inputs(
     return db_path, seed_path, masked_path
 
 
+@pytest.fixture(autouse=True)
+def _calibrated_installed_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(refresh_module, "_installed_engine_version", lambda: "2.7.0")
+
+
 def _stub_scanner(server: Server) -> EngineResult:
     return (
         StubEngine()
@@ -371,8 +376,8 @@ def _qualification_receipt(
         "tool_versions": {
             "python": "3.15.0",
             "python_executable": "/fixture/python",
-            "mcp_audits": "2.7.0",
-            "mcp_audits_locked": "2.7.0",
+            "mcp_audits": "3.0.0",
+            "mcp_audits_locked": "3.0.0",
             "mcp_trust": "0.1.1",
             "docker_client": "29.7.2",
             "docker_server": "29.5.2",
@@ -776,12 +781,18 @@ def _candidate(
     scanner=_stub_scanner,
     receipt_writer=None,
     now: datetime = FIXED_NOW,
+    prior_scans: tuple[ScanRecord, ...] = (),
 ) -> Path:
     db_path, seed_path, masked_path = _inputs(
         tmp_path,
         slugs=slugs,
         masked=masked,
     )
+    if prior_scans:
+        prior_conn = connect(db_path)
+        for prior in prior_scans:
+            ScanRepository(prior_conn).record(prior)
+        prior_conn.close()
     return create_refresh_candidate(
         source_db=db_path,
         seed_path=seed_path,
@@ -2977,11 +2988,25 @@ def test_missing_receipt_is_explicit_and_not_fresh(tmp_path: Path) -> None:
     assert result["fresh_grade"] is None
 
 
+def test_engine_major_three_scan_is_refused_as_uncalibrated(tmp_path: Path) -> None:
+    def scanner(server: Server) -> EngineResult:
+        return _stub_scanner(server).model_copy(
+            update={"engine_name": "mcpaudit", "engine_version": "3.0.0"}
+        )
+
+    candidate = _candidate(tmp_path, scanner=scanner)
+
+    result = _results(candidate)[0]
+    assert result["state"] == "engine-rubric-uncalibrated"
+    assert result["fresh_grade"] is None
+    assert "not comparable" in result["reason"]
+
+
 def test_unknown_evidence_is_explicit_and_not_fresh(tmp_path: Path) -> None:
     def scanner(_server: Server) -> EngineResult:
         return EngineResult(
             engine_name="stub",
-            engine_version="fixture",
+            engine_version="2.4.0",
             risk=RiskSummary(composite=1.0),
             evidence=None,
         )
@@ -4521,3 +4546,86 @@ def test_snapshot_projection_surfaces_scan_age_and_excludes_masked(
     assert snapshot["server_count"] == 1
     assert snapshot["servers"][0]["slug"] == "alpha"
     assert snapshot["servers"][0]["scan_age_days"] == 2.0
+
+
+@pytest.mark.parametrize("installed", ["3.0.0", "unknown", "3rc1"])
+def test_preflight_refuses_an_uncalibrated_installed_engine_first(
+    monkeypatch: pytest.MonkeyPatch, installed: str
+) -> None:
+    monkeypatch.setattr(refresh_module, "_installed_engine_version", lambda: installed)
+
+    with pytest.raises(RefreshCandidateError, match="not calibrated for publication"):
+        refresh_module.preflight_real_refresh(
+            [],
+            default_image="x:y",
+            host_capacity_receipt=None,
+            capacity_anchor=Path("."),
+        )
+
+
+def test_candidate_holding_an_engine_3_grade_is_not_publication_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidate, seed_path, masked_path = _complete_remote_candidate(tmp_path, monkeypatch)
+    results_path = candidate / "scan_results.json"
+    candidate.chmod(0o700)
+    results_path.chmod(0o600)
+    payload = json.loads(results_path.read_text(encoding="utf-8"))
+    for result in payload["results"]:
+        if "engine_version" in result:
+            result["engine_version"] = "3.0.0"
+    results_path.write_text(json.dumps(payload), encoding="utf-8")
+    _rebind_candidate_artifacts(candidate, "scan_results.json")
+    _rebind_manifest(candidate, engine_versions=["3.0.0"])
+
+    verification = verify_refresh_candidate(
+        candidate,
+        now=FIXED_NOW,
+        expected_seed_path=seed_path,
+        expected_masked_path=masked_path,
+    )
+
+    assert verification["publication_ready"] is False
+    assert "engine_rubric_uncalibrated" in verification["errors"]
+
+
+def test_older_engine_3_scan_does_not_leak_as_previous_grade(tmp_path: Path) -> None:
+    older = ScanRecord(
+        id="older-engine-3",
+        server_slug="alpha",
+        engine_name="mcpaudit",
+        engine_version="3.0.0",
+        grade=TrustGrade.F,
+        risk=RiskSummary(composite=9.0),
+        scanned_at=FIXED_NOW - timedelta(days=10),
+    )
+    candidate = _candidate(tmp_path, prior_scans=(older,))
+
+    result = _results(candidate)[0]
+    assert result["state"] == "fresh"
+    assert result.get("previous_grade") is None
+    assert result.get("drift") is None
+    assert "older-engine-3" not in json.dumps(result)
+    verification = verify_refresh_candidate(
+        candidate,
+        now=FIXED_NOW,
+        expected_seed_path=tmp_path / "seed.json",
+        expected_masked_path=tmp_path / "masked.json",
+    )
+    assert "engine_rubric_uncalibrated" not in verification["errors"]
+    assert verification["structural_valid"] is True
+
+
+@pytest.mark.parametrize("spelling", ["MCPAudit", "mcpaudit "])
+def test_engine_name_spelling_does_not_bypass_candidate_admission(
+    tmp_path: Path, spelling: str
+) -> None:
+    def scanner(server: Server) -> EngineResult:
+        return _stub_scanner(server).model_copy(
+            update={"engine_name": spelling, "engine_version": "3.0.0"}
+        )
+
+    candidate = _candidate(tmp_path, scanner=scanner)
+
+    assert _results(candidate)[0]["state"] == "engine-rubric-uncalibrated"

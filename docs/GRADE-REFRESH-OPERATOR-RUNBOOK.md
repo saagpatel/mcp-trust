@@ -200,7 +200,7 @@ complete frozen lock digest and its PyPI-only source
 policy. Lock admission also requires exactly one editable `mcp-trust` root, the
 committed `[engine]` requirement, and the matching optional-dependency and
 `requires-dist` edges; an orphaned `mcp-audits` lock record cannot qualify a
-stale installed engine. The receipt also binds the exact `mcp-audits==2.7.0`
+stale installed engine. The receipt also binds the exact `mcp-audits==3.0.0`
 sdist and universal-wheel hashes, project
 Python pin and executable, `uv` version and executable digest, and every required
 scanner module to its independently resolved relative origin and exact owning

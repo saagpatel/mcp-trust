@@ -50,6 +50,10 @@ make check
 
 It checks the lockfile, Ruff lint and formatting, Pyright, deterministic pytest
 coverage, and package builds. Opt-in integration and Docker tests remain off.
+
+After changing `src/mcp_trust/engine/`, the rubric or the `engine` extra, also run
+`make check-engine`. It installs the extra and scans a made-up local server with the
+real engine; CI runs it too. `make setup` returns to the environment without it.
 See the README Quickstart and local development instructions for focused test
 commands and a stub-only preview.
 
@@ -114,5 +118,6 @@ health, API, badge, portable-reference, and denied scan-POST assertions.
 `.cursor/environment.json` installs the pinned uv and Python versions and runs
 `make check` after setup. Cloud validation is local and deterministic. It needs
 no credentials, Docker, or network access to MCP servers. The optional
-`mcp-audits` extra and Docker sandbox scans are operator-gated workflows and are
-not part of environment initialization.
+`mcp-audits` extra is not part of environment initialization; `make check-engine`
+installs it for its made-up local server. Scans of real servers and Docker sandbox
+scans are operator-gated workflows.

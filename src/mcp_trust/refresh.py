@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
 import math
 import os
@@ -54,6 +55,7 @@ from mcp_trust.engine.sandbox import (
 )
 from mcp_trust.host_capacity import HostCapacityError, require_current_host_capacity
 from mcp_trust.receipts import build_scan_receipt
+from mcp_trust.rubric import UNCALIBRATED_REASON, calibrated_history, is_uncalibrated_engine
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
@@ -1083,6 +1085,14 @@ def _resolve_local_docker_host(
         ) from exc
 
 
+def _installed_engine_version() -> str:
+    """Installed mcp-audits version, or "unknown" when it cannot be read."""
+    try:
+        return importlib.metadata.version("mcp-audits")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
 def preflight_real_refresh(
     servers: list[Server],
     *,
@@ -1092,6 +1102,12 @@ def preflight_real_refresh(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, object]:
     """Prove the network-off Docker controls and every pinned image locally."""
+    installed_engine = _installed_engine_version()
+    if is_uncalibrated_engine("mcpaudit", installed_engine):
+        raise RefreshCandidateError(
+            f"installed mcp-audits {installed_engine} is not calibrated for publication: "
+            f"{UNCALIBRATED_REASON}"
+        )
     try:
         require_current_host_capacity(
             host_capacity_receipt,
@@ -1731,7 +1747,9 @@ def _persisted_drift_payload(
     slug: str,
 ) -> dict[str, object] | None:
     try:
-        return _drift_payload(diff_latest(ScanRepository(conn).history(slug, limit=2)))
+        return _drift_payload(
+            diff_latest(calibrated_history(ScanRepository(conn).history(slug))[:2])
+        )
     except (
         MemoryError,
         RecursionError,
@@ -2229,6 +2247,10 @@ def create_refresh_candidate(
         with _scan_environment(execution_default_image, docker_host):
             for server in servers:
                 previous = scan_repo.latest(server.slug)
+                if previous is not None and is_uncalibrated_engine(
+                    previous.engine_name, previous.engine_version
+                ):
+                    previous = None
                 if server.slug in blocked_slugs:
                     results.append(
                         {
@@ -2262,6 +2284,19 @@ def create_refresh_candidate(
                     engine_result = scanner(server)
                     if not fixture_mode and engine_result.engine_name != "mcpaudit":
                         raise RefreshCandidateError("real refresh returned a non-mcpaudit result")
+                    if is_uncalibrated_engine(
+                        engine_result.engine_name, engine_result.engine_version
+                    ):
+                        results.append(
+                            {
+                                "server_slug": server.slug,
+                                "state": "engine-rubric-uncalibrated",
+                                "fresh_grade": None,
+                                "reason": UNCALIBRATED_REASON,
+                            }
+                        )
+                        excluded.add(server.slug)
+                        continue
                     if engine_result.evidence is None:
                         results.append(
                             {
@@ -2425,7 +2460,7 @@ def create_refresh_candidate(
                         if scan.report_ref != receipt_ref:
                             scan = scan.model_copy(update={"report_ref": receipt_ref})
                         scan_repo.record(scan)
-                        drift = diff_latest(scan_repo.history(server.slug, limit=2))
+                        drift = diff_latest(calibrated_history(scan_repo.history(server.slug))[:2])
                     results.append(
                         {
                             "server_slug": server.slug,
@@ -3766,6 +3801,13 @@ def verify_refresh_candidate(
     )
     if manifest.get("engine_versions") != expected_engine_versions:
         errors.append("engine_versions_mismatch")
+    if any(
+        isinstance(result, dict)
+        and "engine_version" in result
+        and is_uncalibrated_engine(result.get("engine_name"), result.get("engine_version"))
+        for result in results
+    ):
+        errors.append("engine_rubric_uncalibrated")
     if candidate_state == "complete":
         controlled_results = [
             result

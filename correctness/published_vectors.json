@@ -1,0 +1,29 @@
+{
+"vectors": [
+{"algorithm": "sha1", "message": "abc", "digest": "a9993e364706816aba3e25717850c26c9cd0d89d", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha256", "message": "abc", "digest": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha384", "message": "abc", "digest": "cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha512", "message": "abc", "digest": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha3_256", "message": "abc", "digest": "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha3_512", "message": "abc", "digest": "b751850b1a57168a5693cd924b6b096e08f621827444f70d884f5d0240d2712e10e116e9192af3c91a7ec57647e3934057340b4cf408d5a56592f8274eec53f0", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha1", "message": "", "digest": "da39a3ee5e6b4b0d3255bfef95601890afd80709", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha256", "message": "", "digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha384", "message": "", "digest": "38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha512", "message": "", "digest": "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha3_256", "message": "", "digest": "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha3_512", "message": "", "digest": "a69f73cca23a9ac5c8b567dc185a756e97c982164fe25859e0d1dcc1475c80a615b2123af1f5f94c11e3e9402c3ac558f500199d95b6d3e301758586281dcd26", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha1", "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "digest": "84983e441c3bd26ebaae4aa1f95129e5e54670f1", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha256", "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "digest": "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha384", "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "digest": "3391fdddfc8dc7393707a65b1b4709397cf8b1d162af05abfe8f450de5f36bc6b0455a8520bc4e6f5fe95b1fe3c8452b", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha512", "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "digest": "204a8fc6dda82f0a0ced7beb8e08a41657c16ef468b228a8279be331a703c33596fd15c13b1b07f9aa1d3bea57789ca031ad85c7a71dd70354ec631238ca3445", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha3_256", "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "digest": "41c0dba2a9d6240849100376a8235e2c82e1b9998a999e21db32dd97496d3376", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "sha3_512", "message": "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", "digest": "04a371e84ecfb5b8b77cb48610fca8182dd457ce6f326a0fd3d7ec2f1e91636dee691fbe0c985302ba1b0d8dc78c086346b533b49c030d99a27daf1139d6e75e", "source": "NIST example values, as listed by DI Management Services"},
+{"algorithm": "md5", "message": "", "digest": "d41d8cd98f00b204e9800998ecf8427e", "source": "RFC 1321, appendix A.5"},
+{"algorithm": "md5", "message": "abc", "digest": "900150983cd24fb0d6963f7d28e17f72", "source": "RFC 1321, appendix A.5"},
+{"algorithm": "md5", "message": "message digest", "digest": "f96b697d7cb7938d525a2f31aaf161d0", "source": "RFC 1321, appendix A.5"},
+{"algorithm": "blake2b", "message": "abc", "digest": "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923", "source": "RFC 7693, appendix A"},
+{"algorithm": "blake2s", "message": "abc", "digest": "508c5e8c327c14e2e1a72ba34eeb452f37458b209ed63a294d999b4c86675982", "source": "RFC 7693, appendix B"},
+{"algorithm": "pbkdf2", "message": "passwd", "salt": "salt", "iterations": 1, "dklen": 64, "hash_name": "sha256", "digest": "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783", "source": "RFC 7914, section 11"},
+{"algorithm": "scrypt", "message": "password", "salt": "NaCl", "n": 1024, "r": 8, "p": 16, "dklen": 64, "digest": "fdbabe1c9d3472007856e7190d01e9fe7c6ad7cbc8237830e77376634b3731622eaf30d92e22a3886ff109279d9830dac727afb94a83ee6d8360cbdfa2cc0640", "source": "RFC 7914, section 12"}
+]
+}
