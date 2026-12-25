@@ -272,8 +272,12 @@ def test_stopping_during_a_build_ends_the_build(number: signal.Signals, stand_in
     process = _start(stand_ins, "building")
     process.send_signal(number)
     assert process.wait(timeout=30) == 130
+    # The build is killed. Its process number stays until the system has cleaned it up.
+    build, deadline = int((stand_ins / "building").read_text("utf-8")), time.monotonic() + 20
     with pytest.raises(ProcessLookupError):
-        os.kill(int((stand_ins / "building").read_text(encoding="utf-8")), 0)
+        while time.monotonic() < deadline:
+            os.kill(build, 0)
+            time.sleep(0.05)
 
 
 def test_a_third_signal_kills_a_frozen_runner(stand_ins: Path) -> None:
