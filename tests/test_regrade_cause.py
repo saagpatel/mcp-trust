@@ -92,7 +92,11 @@ def test_a_bridge_run_separates_tool_changes_from_scanner_changes() -> None:
     assert "tool list changed" not in text
     assert "cannot be told apart" in cz.explain(old, new)
     moved = {**bridge, "grade": "C", "danger_score": 4.2}
-    assert "The July scanner scores today's list differently" in cz.explain(old, new, moved)
+    assert "Scanner 2.7.0 scores the new list differently" in cz.explain(old, new, moved)
+    july = {**old, "source": "baseline", "scanner_version": "2.7.0"}
+    assert "The July scanner (2.7.0) scores the new list differently" in cz.explain(
+        july, new, moved
+    )
 
 
 def test_a_result_cannot_appear_under_another_servers_name() -> None:
@@ -291,3 +295,40 @@ def test_a_recorded_list_outside_the_rescannable_set_is_refused(
     forged = {**receipt("made-up-reader"), "server_id": "mcp-reference-time", "source": "recorded"}
     with pytest.raises(cz.CauseError, match="may not be rescanned"):
         cz.entry_from_receipt(forged, "v2_7", slug="mcp-reference-time")
+
+
+def test_the_calibrated_flag_is_never_trusted() -> None:
+    forged = receipt("made-up-sql")
+    forged["runs"]["v3_0"]["calibrated"] = True
+    with pytest.raises(cz.CauseError, match="calibrated flag"):
+        cz.entry_from_receipt(forged, "v3_0", slug="made-up-sql")
+    forged = receipt("made-up-sql")
+    forged["runs"]["v2_7"]["calibrated"] = False
+    with pytest.raises(cz.CauseError, match="calibrated flag"):
+        cz.entry_from_receipt(forged, "v2_7", slug="made-up-sql")
+    del forged["runs"]["v2_7"]["calibrated"]
+    with pytest.raises(cz.CauseError, match="calibrated flag"):
+        cz.entry_from_receipt(forged, "v2_7", slug="made-up-sql")
+    # the version decides, so a three point scanner is never shown as a letter
+    ok = cz.entry_from_receipt(receipt("made-up-sql"), "v3_0", slug="made-up-sql")
+    assert ok["calibrated"] is False
+
+
+def test_a_receipt_whose_list_hash_and_run_hash_differ_is_refused() -> None:
+    forged = receipt("made-up-sql")
+    forged["runs"]["v2_7"]["input_sha256"] = "0" * 64
+    with pytest.raises(cz.CauseError, match="list hash"):
+        cz.entry_from_receipt(forged, "v2_7", slug="made-up-sql")
+
+
+def test_markdown_escapes_emphasis_and_breaks_up_links() -> None:
+    row = {
+        "slug": "a",
+        "old_letter": "B",
+        "new_letter": "A",
+        "old_danger": 1.0,
+        "new_danger": 1.0,
+        "cause": "*bold* _it_ see https://example.invalid/x",
+    }
+    line = cz.render_markdown([row]).strip().split("\n")[-1]
+    assert "\\*bold\\*" in line and "\\_it\\_" in line and "://" not in line

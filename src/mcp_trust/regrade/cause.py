@@ -22,6 +22,7 @@ from mcp_trust.core.models import RiskSummary, Severity
 from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import withheld
 from mcp_trust.regrade.harness import NOT_TESTED, RECEIPT_SCHEMA
+from mcp_trust.rubric import is_uncalibrated_engine
 
 # July scores are stored with two decimals, harness scores with four.
 _EPS = 0.0051
@@ -72,7 +73,14 @@ def entry_from_receipt(receipt: Mapping[str, Any], label: str, *, slug: str) -> 
         "input_sha256": receipt.get("input_sha256"),
     }
     if run.get("status") == "graded":
+        if run.get("input_sha256") != receipt.get("input_sha256"):
+            raise CauseError(f"{slug}: the list hash of the receipt and of the run differ")
         _recheck_letter(entry)
+        # Never trust the receipt's own word on calibration: work it out from the version.
+        calibrated = not is_uncalibrated_engine("mcpaudit", run.get("scanner_version"))
+        if run.get("calibrated") is not calibrated:
+            raise CauseError(f"{slug}: the calibrated flag does not follow from the version")
+        entry["calibrated"] = calibrated
     return entry
 
 
@@ -220,7 +228,12 @@ def explain(
             )
         parts = []
         if _differs(old, bridge):
-            parts.append(_step(old, bridge, "The July scanner scores today's list differently"))
+            who = (
+                f"The July scanner ({old_v})"
+                if old.get("source") == "baseline"
+                else f"Scanner {old_v}"
+            )
+            parts.append(_step(old, bridge, f"{who} scores the new list differently"))
         if _differs(bridge, new):
             parts.append(
                 _step(bridge, new, f"The scanner changed from {old_v} to {new_v} on the same list")
@@ -330,8 +343,9 @@ def build_table(
 def render_markdown(rows: list[dict[str, Any]]) -> str:
     def cell(text: Any) -> str:
         out = " ".join(str(text).split())
-        for ch in ("\\", "|", "[", "]", "!", "`"):
+        for ch in ("\\", "|", "[", "]", "!", "`", "*", "_"):
             out = out.replace(ch, "\\" + ch)
+        out = out.replace("://", "&#58;//")
         return out.replace("<", "&lt;").replace(">", "&gt;")
 
     def num(v: float | None) -> str:
