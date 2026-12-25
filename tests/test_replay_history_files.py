@@ -127,27 +127,6 @@ def test_a_failure_partway_leaves_no_output_and_no_working_folder(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_a_failure_while_filling_an_empty_folder_removes_only_what_was_moved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import os
-
-    out = tmp_path / "history"
-    out.mkdir()
-    real, count = os.rename, {"n": 0}
-
-    def rename(src: Path, dst: Path) -> None:
-        count["n"] += 1
-        if count["n"] == 2:
-            raise OSError("boom")
-        real(src, dst)
-
-    monkeypatch.setattr(os, "rename", rename)
-    with pytest.raises(OSError):
-        write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out)
-    assert list(out.iterdir()) == [] and [p.name for p in tmp_path.iterdir()] == ["history"]
-
-
 def test_an_empty_existing_output_folder_keeps_its_mode(tmp_path: Path) -> None:
     out = tmp_path / "history"
     out.mkdir()
@@ -157,16 +136,93 @@ def test_an_empty_existing_output_folder_keeps_its_mode(tmp_path: Path) -> None:
     assert out.stat().st_mode & 0o7777 == 0o750
 
 
-def test_a_relative_dot_output_works_in_an_empty_folder(
+def test_the_current_folder_and_links_are_refused_with_a_clear_sentence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.chdir(work)
-    write_history([row("a/x", "2026-01-01T00:00:00Z")], META, Path("."))
-    assert (work / "history.json").exists()
-    with pytest.raises(HistoryError, match="not empty"):
+    with pytest.raises(HistoryError, match="current folder"):
         write_history([row("a/x", "2026-01-01T00:00:00Z")], META, Path("."))
+    assert list(work.iterdir()) == [] and [p.name for p in tmp_path.iterdir()] == ["work"]
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    with pytest.raises(HistoryError, match="link"):
+        write_history([row("a/x", "2026-01-01T00:00:00Z")], META, tmp_path / "link")
+    (tmp_path / "dangling").symlink_to(tmp_path / "nowhere")
+    with pytest.raises(HistoryError, match="link"):
+        write_history([row("a/x", "2026-01-01T00:00:00Z")], META, tmp_path / "dangling")
+
+
+def test_a_foreign_file_appearing_before_the_rename_is_kept_and_nothing_is_replaced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    out = tmp_path / "history"
+    out.mkdir()
+    real = os.rename
+
+    def rename(src: Path, dst: Path) -> None:
+        (out / "history.json").write_text("someone else's history")
+        (out / "rows").mkdir()
+        (out / "rows" / "week-000.json").write_text("someone else's row file")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(HistoryError, match="filled meanwhile"):
+        write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out)
+    assert (out / "history.json").read_text() == "someone else's history"
+    assert (out / "rows" / "week-000.json").read_text() == "someone else's row file"
+    assert [p.name for p in tmp_path.iterdir()] == ["history"]
+
+
+_RACER = """
+import json, sys
+from pathlib import Path
+from mcp_trust.replay.history import HistoryError
+from mcp_trust.replay.history_files import write_history
+n, out = int(sys.argv[1]), Path(sys.argv[2])
+meta = json.loads(sys.argv[3])
+rows = [
+    {"name": f"p{n}/s{i}", "version": "1", "published": f"2026-01-0{1 + i % 5}T00:00:00Z",
+     "updated": None, "status": "active", "status_changed": None}
+    for i in range(30 + n)
+]
+try:
+    write_history(rows, meta, out)
+except HistoryError:
+    sys.exit(7)
+"""
+
+
+def test_two_real_processes_never_mix_their_histories(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    src = str(Path(__file__).parents[1] / "src")
+    for attempt in range(8):
+        out = tmp_path / f"h{attempt}"
+        out.mkdir()
+        procs = [
+            subprocess.Popen(
+                [sys.executable, "-c", _RACER, str(n), str(out), json.dumps(META)],
+                env={"PYTHONPATH": src, "PATH": "/usr/bin:/bin"},
+            )
+            for n in (1, 2)
+        ]
+        results = sorted(p.wait() for p in procs)
+        assert results == [0, 7]  # exactly one run wins, the other is refused
+        winners = [n for n, p in zip((1, 2), procs, strict=True) if p.returncode == 0]
+        history = json.loads((out / "history.json").read_text())
+        assert history["servers"] == 30 + winners[0]
+        names = {
+            row[0]
+            for f in out.glob("rows/week-*.json")
+            for row in json.loads(f.read_text())["arrivals"]
+        }
+        assert {n.split("/")[0] for n in names} == {f"p{winners[0]}"}
+        assert [p.name for p in tmp_path.glob(f"h{attempt}.building-*")] == []
 
 
 def test_files_and_folders_are_flushed_before_the_rename(
@@ -193,14 +249,33 @@ def test_files_and_folders_are_flushed_before_the_rename(
     assert order[at + 1 :].count("fsync") == 1  # the parent folder
 
 
-def test_a_killed_runs_working_folder_is_named_and_never_deleted(tmp_path: Path) -> None:
+def test_only_exact_dead_working_folders_are_named_and_none_is_deleted(tmp_path: Path) -> None:
+    import os
+
     from mcp_trust.replay.history_files import leftover_working_folders
 
-    left = tmp_path / "history.building-123-1"
-    left.mkdir()
-    (left / "half.json").write_text("{")
-    other = tmp_path / "unrelated"
-    other.mkdir()
+    dead_pid = _dead_pid()
+    dead = tmp_path / f"history.building-{dead_pid}-1"
+    alive = tmp_path / f"history.building-{os.getpid()}-1"
+    foreign = [
+        tmp_path / "hist.building-site",
+        tmp_path / f"history.building-{dead_pid}-x",
+        tmp_path / f"history.building-{dead_pid}-1-extra",
+        tmp_path / "unrelated",
+    ]
+    for folder in (dead, alive, *foreign):
+        folder.mkdir()
+        (folder / "keep.txt").write_text("x")
+    assert leftover_working_folders(tmp_path / "history") == [dead]
     write_history([row("a/x", "2026-01-01T00:00:00Z")], META, tmp_path / "history")
-    assert leftover_working_folders(tmp_path / "history") == [left]
-    assert (left / "half.json").exists() and other.exists()
+    for folder in (dead, alive, *foreign):
+        assert (folder / "keep.txt").exists()
+
+
+def _dead_pid() -> int:
+    import subprocess
+    import sys
+
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
