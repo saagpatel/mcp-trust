@@ -31,6 +31,7 @@ MASKED_PATH = Path(__file__).resolve().parents[3] / "masked-grades.json"
 BASELINE_PATH = Path(__file__).resolve().parents[3] / "docs" / "regrade" / "baseline-2026-07.json"
 
 BASELINE_SCHEMA = "McpTrustRegradeBaselineV1"
+FROZEN_SCAN_DATE = "2026-07-04"
 
 
 class BaselineError(ValueError):
@@ -185,19 +186,55 @@ def render(baseline: dict[str, Any]) -> str:
     return json.dumps(baseline, indent=2, sort_keys=True) + "\n"
 
 
+def frozen_stands_alone(data: dict[str, Any]) -> list[str]:
+    """Recompute every letter in a frozen file from its own raw inputs; list the misses."""
+    bad = []
+    for server in data["servers"]:
+        risk = RiskSummary(
+            composite=0,
+            annotation_coverage=server["annotation_coverage"],
+            findings_by_severity={
+                Severity(k): v for k, v in server["findings_by_severity"].items()
+            },
+            **{d: server["dimensions"][d] for d in DANGER_DIMENSIONS},
+        )
+        if (
+            str(grade(risk)) != server["grade"]
+            or round(danger_score(risk), 2) != server["danger_score"]
+        ):
+            bad.append(server["slug"])
+    return bad
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Command line for a source checkout (reads files that ship in the repository only)."""
     import argparse
 
     parser = argparse.ArgumentParser(description="Write or check the frozen July baseline.")
     parser.add_argument("action", choices=["write", "check"])
     args = parser.parse_args(argv)
-    text = render(build_baseline())
     if args.action == "write":
-        BASELINE_PATH.write_text(text, encoding="utf-8")
+        # The baseline is written once. It is the record of July and is never refreshed.
+        if BASELINE_PATH.exists():
+            print("refusing to write: the frozen baseline already exists")
+            return 1
+        baseline = build_baseline()
+        if baseline["scan_date"] != FROZEN_SCAN_DATE:
+            print(f"refusing to write: the snapshot is not the {FROZEN_SCAN_DATE} scan")
+            return 1
+        BASELINE_PATH.write_text(render(baseline), encoding="utf-8")
         print(f"wrote {BASELINE_PATH.name}")
         return 0
-    if BASELINE_PATH.read_text(encoding="utf-8") != text:
-        print("baseline differs from a fresh recomputation")
+    frozen = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
+    missed = frozen_stands_alone(frozen)
+    if missed:
+        print(f"frozen baseline does not reproduce: {len(missed)} entries")
+        return 1
+    if _sha256(SNAPSHOT_PATH) != frozen["snapshot_sha256"]:
+        print("the published snapshot has moved on; the frozen file stands alone and reproduces")
+        return 0
+    if BASELINE_PATH.read_text(encoding="utf-8") != render(build_baseline()):
+        print("frozen file differs from the July snapshot it names")
         return 1
     print("baseline matches")
     return 0
