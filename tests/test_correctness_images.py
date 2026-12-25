@@ -240,7 +240,8 @@ def _start(folder: Path, waiting_for: str) -> subprocess.Popen[bytes]:
         "sys.exit(exam.main(sys.argv[1:]))"
     )
     args = [str(folder / "kit"), str(folder / "out"), "--only", "nanocalcs-calculators"]
-    process = subprocess.Popen([sys.executable, "-c", code, *args], cwd=exam.ROOT)
+    with (folder / "said").open("wb") as said:
+        process = subprocess.Popen([sys.executable, "-c", code, *args], cwd=exam.ROOT, stderr=said)
     _wait_for(folder / waiting_for)
     return process
 
@@ -264,6 +265,7 @@ def test_stopping_waits_until_the_runner_has_removed_its_container(
     process.send_signal(number)
     assert process.wait(timeout=30) == 130
     assert (stand_ins / "removed").exists()
+    assert (stand_ins / "said").read_text(encoding="utf-8") == "stopped\n"
 
 
 @STOPS
@@ -290,3 +292,6 @@ def test_a_third_signal_kills_a_frozen_runner(stand_ins: Path) -> None:
     assert process.poll() is None
     process.send_signal(signal.SIGTERM)
     assert process.wait(timeout=30) == 130
+    # The killed runner could not remove its container, so the person has to find it.
+    said = (stand_ins / "said").read_text(encoding="utf-8")
+    assert "docker ps --all --filter name=correctness-exam\n" in said

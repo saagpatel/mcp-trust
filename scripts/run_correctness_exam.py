@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "correctness" / "images"
 QUESTIONS = ROOT / "correctness" / "questions"
 MIN_FREE_BYTES = 30 * 1024**3
+# The runner gives every container a name that begins with this.
+FIND_CONTAINERS = "docker ps --all --filter name=correctness-exam"
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -50,7 +52,8 @@ def run_to_the_end(command: list[str], **options: Any) -> int:
 
     The runner gets its own session, so Ctrl-C in a terminal reaches only this script. It
     is passed on once per signal: the runner removes its container on the first one, and
-    a second one makes it give up at once. A third one kills a runner that is frozen.
+    a second one makes it give up at once. A third one kills a runner that is frozen, which
+    may leave a container behind. The command that finds it is printed then.
     """
     stopped = 0
     process: subprocess.Popen[Any] | None = None
@@ -69,6 +72,12 @@ def run_to_the_end(command: list[str], **options: Any) -> int:
         code = runner.wait()
     finally:
         restore_stops(before)
+    if stopped > 2:
+        print(
+            f"A container may still run. Find it with: {FIND_CONTAINERS}\n"
+            "Remove it with: docker rm --force NAME",
+            file=sys.stderr,
+        )
     if stopped:
         raise KeyboardInterrupt
     return code
