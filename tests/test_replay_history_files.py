@@ -310,3 +310,17 @@ def test_a_pid_too_large_for_the_system_is_not_a_running_process(tmp_path: Path)
     huge = tmp_path / f"history.building-{'9' * 40}-1"
     huge.mkdir()
     assert leftover_working_folders(tmp_path / "history") == [huge]
+
+
+def test_comparison_is_written_inside_the_same_atomic_step(tmp_path: Path) -> None:
+    out = tmp_path / "history"
+    write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out, comparison=[{"label": "t"}])
+    assert json.loads((out / "comparison.json").read_text()) == [{"label": "t"}]
+    with pytest.raises(ValueError):
+        write_history(
+            [row("a/x", "2026-01-01T00:00:00Z")],
+            META,
+            tmp_path / "bad",
+            comparison=[{"x": float("nan")}],
+        )
+    assert not (tmp_path / "bad").exists()
