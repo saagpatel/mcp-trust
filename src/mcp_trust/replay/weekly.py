@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,8 +29,11 @@ from mcp_trust.replay.history import (
     publisher_of,
     read_started,
 )
-from mcp_trust.replay.history_files import write_history
+from mcp_trust.replay.history_files import process_alive, write_history
 from mcp_trust.replay.snapshot import SCHEMA, Run, read_run
+
+# A change note is written under this name first, then renamed.
+_UNFINISHED_NOTE = re.compile(rf"changes-{RUN_NAME.pattern}\.md\.tmp-(\d+)")
 
 
 @dataclass(frozen=True)
@@ -177,6 +181,18 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
+def leftover_notes(data_dir: Path) -> list[Path]:
+    """Unfinished change notes of killed runs. Named for the user, never deleted."""
+    found: list[Path] = []
+    for path in sorted(data_dir.glob("changes-*.md.tmp-*")):
+        match = _UNFINISHED_NOTE.fullmatch(path.name)
+        if not match or path.is_symlink() or not path.is_file():
+            continue
+        if not process_alive(int(match[1])):
+            found.append(path)
+    return found
+
+
 def format_result(result: Result) -> str:
     return (
         f"{result.check.label}: ours {result.ours:,}, theirs {result.check.expected:,}, "
@@ -231,6 +247,8 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     """Exit 0 for a complete read with outputs written, 3 for an incomplete one."""
     outcome = collect(data_dir, **collect_args)
     print(describe(outcome, data_dir))
+    for left in leftover_notes(data_dir):
+        print(f"left over from an earlier killed run, can be deleted by hand: {left}")
     if not outcome.complete:
         print("nothing was compared")
         return 3
@@ -254,10 +272,9 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     copies = previous_copies(data_dir, outcome.run_dir.name)
     for older in copies:
         if not (older / "history" / "history.json").exists():
-            print(
-                f"complete read {older.name} has no history; build one with: "
-                f"scripts/registry_history.py build --run {older} --out {older / 'history'}"
-            )
+            build = ["uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"]
+            build += ["--run", str(older), "--out", str(older / "history")]
+            print(f"complete read {older.name} has no history; build one with: {shlex.join(build)}")
     if not copies:
         print("first complete copy; nothing to compare with")
         return 0

@@ -96,7 +96,7 @@ def _new_sibling(out_dir: Path) -> Path:
 _WORKING = re.compile(r".+\.building-(\d+)-\d+")
 
 
-def _alive(pid: int) -> bool:
+def process_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
     except (ProcessLookupError, OverflowError, ValueError):
@@ -117,7 +117,7 @@ def leftover_working_folders(out_dir: Path) -> list[Path]:
     try:
         for p in sorted(out_dir.parent.glob(glob.escape(out_dir.name) + ".building-*")):
             m = _WORKING.fullmatch(p.name)
-            if m and p.is_dir() and not p.is_symlink() and not _alive(int(m.group(1))):
+            if m and p.is_dir() and not p.is_symlink() and not process_alive(int(m.group(1))):
                 found.append(p)
     except OSError:
         return []
