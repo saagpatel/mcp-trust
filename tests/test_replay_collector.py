@@ -5,6 +5,7 @@ from __future__ import annotations
 import fcntl
 import gzip
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -339,20 +340,22 @@ def test_repeats_do_not_dilute_the_unusable_entry_rule(tmp_path: Path) -> None:
     assert not out.complete and "2 of 102" in out.reason
 
 
-def test_an_unreadable_folder_does_not_stop_the_scan(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    (tmp_path / "registry-20250101T000000Z").mkdir()
+def test_an_unreadable_folder_is_skipped_not_listed_as_deletable(tmp_path: Path) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root can read a mode 000 folder")
+    good = run(tmp_path, Pages(pages(1)))
+    locked = tmp_path / "registry-20250101T000000Z"
+    locked.mkdir()
+    (locked / "meta.json").write_text("{}")
     (tmp_path / "registry-20250102T000000Z").mkdir()
-    real = Path.is_dir
-
-    def picky(self: Path) -> bool:
-        if self.name == "registry-20250101T000000Z":
-            raise PermissionError("no")
-        return real(self)
-
-    monkeypatch.setattr(Path, "is_dir", picky)
-    assert [p.name for p in collector.unfinished_runs(tmp_path)] == ["registry-20250102T000000Z"]
+    locked.chmod(0)
+    try:
+        assert [p.name for p in collector.unfinished_runs(tmp_path)] == [
+            "registry-20250102T000000Z"
+        ]
+        assert good.run_dir.exists()
+    finally:
+        locked.chmod(0o700)
 
 
 def test_cli_reports_file_system_errors_briefly(
