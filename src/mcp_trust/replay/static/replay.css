@@ -37,10 +37,14 @@ button.num { border: 0; background: none; color: var(--accent); padding: 0.1rem 
 #rows ol { margin: 0.6rem 0 0.6rem 1.4rem; max-height: 22rem; overflow: auto; font-size: 0.85rem; }
 .name { unicode-bidi: isolate; font-family: ui-monospace, Menlo, monospace; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 #rows li { overflow-wrap: anywhere; }
-.boom th[scope=row] .name { max-width: 12rem; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#top { table-layout: fixed; }
+#top th:not([scope=row]):not(:first-child) { width: 5.5rem; }
+.boom th[scope=row] .name { display: block; max-width: none; }
+.boom th[scope=row] .name.full { white-space: normal; overflow-wrap: anywhere; overflow: visible; text-overflow: clip; }
 .tablewrap { max-height: 28rem; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
 .tablewrap table { border: 0; }
 .tablewrap thead th { position: sticky; top: 0; background: var(--bg); }
+.boom td.n, .boom th { white-space: nowrap; }
 .zero { color: var(--muted); padding: 0 0.25rem; }
 .site-header { flex-wrap: wrap; }
 .site-header nav { flex-wrap: wrap; }
@@ -49,5 +53,5 @@ button.num { border: 0; background: none; color: var(--accent); padding: 0.1rem 
 .boom .small { color: var(--muted); font-size: 0.85rem; }
 [hidden] { display: none !important; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
-@media (max-width: 560px) { .stats { gap: 0.8rem; } .boom h1 { font-size: 1.4rem; } .boom th, .boom td { padding: 0.4rem 0.4rem; } .boom th[scope=row] .name { max-width: 8rem; } }
-@media (max-width: 360px) { main.boom { padding: 0 0.6rem; } .controls input[type=range] { min-width: 6rem; } }
+@media (max-width: 560px) { .stats { gap: 0.8rem; } .boom h1 { font-size: 1.4rem; } .boom th, .boom td { padding: 0.4rem 0.4rem; } .boom th[scope=row] .name:not(.full) { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } #top th:not([scope=row]):not(:first-child) { width: 4.6rem; font-size: 0.68rem; letter-spacing: 0; } }
+@media (max-width: 360px) { #top th:not([scope=row]):not(:first-child) { width: 3.9rem; font-size: 0.6rem; } #top td.n { font-size: 0.78rem; } main.boom { padding: 0 0.6rem; } .controls input[type=range] { min-width: 6rem; } }

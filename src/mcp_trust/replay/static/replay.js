@@ -128,7 +128,7 @@
       const last = i === G.length - 1;
       const th = make('th', null);
       th.setAttribute('scope', 'row');
-      const label = last ? make('span', 'name', '') : nameEl(g.id);
+      const label = last ? make('span', 'name full', '') : nameEl(g.id);
       th.append(label);
       const cells = ['c', 'a', 'd'].map((kind) => {
         const button = make('button', 'num', '0');
