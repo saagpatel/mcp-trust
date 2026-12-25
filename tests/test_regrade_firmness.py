@@ -282,3 +282,34 @@ def test_written_page_matches_the_render_and_ships_the_tested_scripts(tmp_path: 
     assert (target / "index.html").read_text(encoding="utf-8") == page.render(page.build_data())
     for name in ("firmness.js", "firmness-page.js"):
         assert (target / name).read_bytes() == (JS.parent / name).read_bytes()
+
+
+def test_embedded_data_cannot_swallow_the_scripts() -> None:
+    data = page.build_data()
+    data["servers"][0]["name"] = "<!--<script>alert(1)</script>&"
+    html = page.render(data)
+    block = html.split('id="firmness-data">')[1].split("</script>")[0]
+    assert "<" not in block and ">" not in block
+    assert json.loads(block)["servers"][0]["name"] == data["servers"][0]["name"]
+    assert html.count("<script") == 3
+
+
+def test_build_refuses_non_numeric_published_values() -> None:
+    for field, bad in (
+        ("danger_score", float("nan")),
+        ("danger_score", "9"),
+        ("danger_score", None),
+    ):
+        s = bl.load_snapshot()
+        s["servers"][0][field] = bad
+        with pytest.raises(ValueError):
+            page.build_data(s)
+    s = bl.load_snapshot()
+    s["servers"][0]["evidence"]["tool_count"] = float("nan")
+    with pytest.raises(page.PageDataError):
+        page.build_data(s)
+
+
+def test_zero_weight_note_mentions_the_cap() -> None:
+    html = page.render(page.build_data())
+    assert "stay capped at D" in html

@@ -24,11 +24,17 @@ from typing import Any
 from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
 from mcp_trust.core.models import RiskSummary, Severity, _validate_slug_value
 from mcp_trust.engine.mcpaudit import _severity_for
+from mcp_trust.regrade import baseline as bl
 
 RAW_SCHEMA = "McpTrustRawToolListV1"
 RECEIPT_SCHEMA = "McpTrustSideBySideReceiptV1"
 WORKER = Path(__file__).parent / "assets" / "scan_worker.py"
 SOURCES = ("made-up", "recorded")
+SCAN_STATUSES = ("connected", "failed", "timeout", "not_run")
+_CATEGORIES = frozenset(
+    {"file_read", "file_write", "network", "shell_execution", "destructive", "exfiltration"}
+)
+_CONFIDENCES = frozenset({"declared", "high", "medium", "low", "manual", "llm"})
 NOT_TESTED = "not tested"
 
 Runner = Callable[[Path], Mapping[str, Any]]
@@ -42,11 +48,13 @@ def load_raw(path: Path) -> dict[str, Any]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict) or raw.get("schema") != RAW_SCHEMA:
         raise RawListError("not a raw tool list")
-    _validate_slug_value(str(raw.get("server_id")))
+    server_id = _validate_slug_value(str(raw.get("server_id")))
+    if server_id in bl.withheld_slugs():
+        raise RawListError("a withheld entry never gets a new result")
     if raw.get("source") not in SOURCES:
         raise RawListError("source must be made-up or recorded")
-    if not isinstance(raw.get("scan_status"), str):
-        raise RawListError("scan_status is required")
+    if raw.get("scan_status") not in SCAN_STATUSES:
+        raise RawListError("scan_status must be one of " + ", ".join(SCAN_STATUSES))
     tools = raw.get("tools")
     if not isinstance(tools, list) or not all(
         isinstance(t, dict) and isinstance(t.get("name"), str) and t["name"] for t in tools
@@ -108,6 +116,21 @@ def _finite(value: Any, low: float, high: float) -> float:
     return number
 
 
+def _finding(f: Mapping[str, Any]) -> dict[str, Any]:
+    if f["category"] not in _CATEGORIES or f["confidence"] not in _CONFIDENCES:
+        raise ValueError("unknown category or confidence")
+    strings = [f["rule_id"], f["tool"], *f.get("evidence", [])]
+    if not all(isinstance(x, str) for x in strings):
+        raise ValueError("finding fields must be text")
+    return {
+        "rule_id": f["rule_id"],
+        "category": f["category"],
+        "confidence": f["confidence"],
+        "tool": f["tool"],
+        "evidence": list(f.get("evidence", [])),
+    }
+
+
 def grade_worker_output(out: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[str, Any]:
     """Map one worker answer to a graded run. Any malformed field means not tested."""
     version = str(out.get("scanner_version") or "")
@@ -117,17 +140,8 @@ def grade_worker_output(out: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[
         raw_findings = out["findings"]
         if not isinstance(raw_findings, list) or not version:
             raise ValueError("bad findings or version")
-        findings = [
-            {
-                "rule_id": str(f["rule_id"]),
-                "category": str(f["category"]),
-                "confidence": str(f["confidence"]),
-                "tool": str(f["tool"]),
-                "evidence": [str(e) for e in f.get("evidence", [])],
-            }
-            for f in raw_findings
-        ]
-    except (KeyError, TypeError, ValueError):
+        findings = [_finding(f) for f in raw_findings]
+    except (KeyError, TypeError, ValueError, OverflowError):
         return not_tested("the scanner answer was malformed", scanner=version or None)
     by_severity: dict[Severity, int] = {}
     for f in findings:
@@ -159,7 +173,7 @@ def run_one(
         out = runner(raw_path)
     except subprocess.TimeoutExpired:
         return not_tested("the scanner timed out")
-    except (RuntimeError, OSError, ValueError) as exc:
+    except (RuntimeError, OSError, ValueError, OverflowError) as exc:
         return not_tested(f"the scanner run failed: {type(exc).__name__}")
     result = grade_worker_output(out, raw)
     if (

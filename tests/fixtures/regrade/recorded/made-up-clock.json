@@ -1,0 +1,100 @@
+{
+ "analysis_only": "no server was started; the scanner read the saved tool list",
+ "input_sha256": "c0e9dc7f60bab9f5d91dd58de5b05e1b730abd57857d6ec11210b7683d7da2da",
+ "runs": {
+  "v2_7": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 2.1,
+   "dimensions": {
+    "destructive": 2.0,
+    "exfiltration": 0.0,
+    "file_access": 0.0,
+    "network_access": 1.5,
+    "shell_execution": 0.0
+   },
+   "findings": [
+    {
+     "category": "destructive",
+     "confidence": "declared",
+     "evidence": [
+      "destructiveHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP005",
+     "tool": "get_current_time"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP003",
+     "tool": "get_current_time"
+    },
+    {
+     "category": "destructive",
+     "confidence": "declared",
+     "evidence": [
+      "destructiveHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP005",
+     "tool": "convert_time"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP003",
+     "tool": "convert_time"
+    }
+   ],
+   "findings_by_severity": {
+    "low": 4
+   },
+   "grade": "B",
+   "scanner_version": "2.7.0",
+   "status": "graded"
+  },
+  "v3_0": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 0.0,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 0.0,
+    "file_access": 0.0,
+    "network_access": 0.0,
+    "shell_execution": 0.0
+   },
+   "findings": [],
+   "findings_by_severity": {},
+   "grade": "A",
+   "scanner_version": "3.0.0",
+   "status": "graded"
+  },
+  "v4_0_local": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 0.0,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 0.0,
+    "file_access": 0.0,
+    "network_access": 0.0,
+    "shell_execution": 0.0
+   },
+   "findings": [],
+   "findings_by_severity": {},
+   "grade": "A",
+   "scanner_version": "4.0.0",
+   "status": "graded"
+  }
+ },
+ "schema": "McpTrustSideBySideReceiptV1",
+ "server_id": "made-up-clock",
+ "source": "made-up",
+ "tool_count": 2
+}
