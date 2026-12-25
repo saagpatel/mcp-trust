@@ -40,6 +40,10 @@ withheld entries stay withheld and do not appear in any new table or data file.
 
 ## Notes for readers of the data
 
+- Six entries never changed letter under 20,000 weight nudges: Adeu, Raven,
+  Basic Memory, the AWS knowledge base server, git and time. The firmness page
+  shows all 23, and tests run the Python and JavaScript grading copies on the
+  same inputs.
 - No published entry is held down by the critical cap today. Every entry with a
   critical finding already scores F. The cap matters only when weights or findings change.
 - `danger_score` in the snapshot is rounded to two decimals. Letters come from
