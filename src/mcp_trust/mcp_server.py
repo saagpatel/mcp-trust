@@ -191,10 +191,10 @@ def check_server_payload(slug: str, *, now: datetime | None = None) -> str:
 
 
 def build_server() -> Any:
-    """Build the FastMCP server with the catalog tools registered."""
-    from mcp.server import FastMCP
+    """Build the MCPServer server with the catalog tools registered."""
+    from mcp.server import MCPServer
 
-    app: Any = FastMCP(
+    app: Any = MCPServer(
         name="mcp-trust",
         instructions=(
             "Check the danger grade of a public MCP server before you connect. "
