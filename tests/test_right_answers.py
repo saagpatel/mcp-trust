@@ -5,11 +5,13 @@ from __future__ import annotations
 import contextlib
 import json
 import re
-import subprocess
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta, timezone
+from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError, URLError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -245,31 +247,26 @@ def _run(minute: int, **verdicts: str) -> dict[str, Any]:
     }
 
 
-def _git(folder: Path, *args: str) -> str:
-    who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
-    command = ["git", "-C", str(folder), *who, *args]
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+@pytest.fixture(autouse=True)
+def public(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
+    """The files that the public repository would serve, by address. No test uses a network."""
+    files: dict[str, bytes] = {}
+
+    def fetch(url: str) -> bytes:
+        if url not in files:
+            raise HTTPError(url, 404, "Not Found", Message(), None)
+        return files[url]
+
+    monkeypatch.setattr(publish_right_answers, "fetch", fetch)
+    return files
 
 
-def _commit(root: Path, asked: Any, remote: str = "origin") -> str:
-    """Put a questions file on the main branch of a made-up repository."""
-    path = root / "correctness" / "questions" / "made-up.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(asked), encoding="utf-8")
-    _git(root, "add", ".")
-    _git(root, "commit", "-m", "questions")
-    _git(root, "update-ref", f"refs/remotes/{remote}/main", "HEAD")
-    return _git(root, "rev-parse", "HEAD")
+COMMIT = "c" * 40
 
 
-@pytest.fixture
-def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = tmp_path / "repository"
-    root.mkdir()
-    _git(root, "init", "--quiet")
-    _git(root, "remote", "add", "origin", f"https://github.com/{core.REPOSITORY}.git")
-    monkeypatch.setattr(publish_right_answers, "ROOT", root)
-    return root
+def _address(commit: str = COMMIT, name: str = "made-up") -> str:
+    site = "https://raw.githubusercontent.com/saagpatel/mcp-trust"
+    return f"{site}/{commit}/correctness/questions/{name}.json"
 
 
 def _publish(
@@ -279,11 +276,12 @@ def _publish(
         text = content if isinstance(content, str) else json.dumps(content)
         (folder / name).write_text(text, encoding="utf-8")
     files = [str(folder / name) for name in ("made-up.json", "1", "2")]
-    return publish_right_answers.main([slug, *files, "--out", str(folder / "out"), *more])
+    options = ["--commit", COMMIT, "--out", str(folder / "out"), *more]
+    return publish_right_answers.main([slug, *files, *options])
 
 
-def test_two_runs_that_agree_become_one_entry(tmp_path: Path, repository: Path) -> None:
-    commit = _commit(repository, _asked())
+def test_two_runs_that_agree_become_one_entry(tmp_path: Path, public: dict[str, bytes]) -> None:
+    public[_address()] = json.dumps(_asked()).encode()
     first, second = (_run(minute, q1="wrong", q2="no answer") for minute in (1, 2))
     assert _publish(tmp_path, first, second) == 1
     assert _publish(tmp_path, first, second, "--rechecked", "q2") == 1
@@ -291,68 +289,50 @@ def test_two_runs_that_agree_become_one_entry(tmp_path: Path, repository: Path) 
     assert _publish(tmp_path, first, second, "--rechecked", "q1") == 0
     entry = build_site._load_right_answers(str(tmp_path / "out"))[TIME["slug"]]
     assert asdict(entry) == _entry(
-        wrong=["q1"], no_answer=["q2"], thrown_out=1, questions_commit=commit
+        wrong=["q1"], no_answer=["q2"], thrown_out=1, questions_commit=COMMIT
     )
 
 
-def test_the_link_goes_to_the_questions_as_they_were_used(
-    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+def test_the_public_file_at_the_commit_must_be_the_one_that_was_used(
+    tmp_path: Path, public: dict[str, bytes], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    runs = _run(1), _run(2)
+    runs, used = (_run(1), _run(2)), json.dumps(_asked()).encode()
+    public[_address("d" * 40)] = public[_address(name="other")] = used
     assert _publish(tmp_path, *runs) == 1
-    assert "never held correctness/questions/made-up.json" in capsys.readouterr().err
-    used = _commit(repository, _asked())
-    # A later version of the file on main, and one more that never got there.
-    _commit(repository, {**_asked(), "version": "2.0.0"})
+    said = capsys.readouterr().err
+    assert _address() in said and "404" in said and said.count("\n") == 1
+    for other in (b"", used + b"\n", used[:-1], json.dumps(_asked(), indent=1).encode()):
+        public[_address()] = other
+        assert _publish(tmp_path, *runs) == 1
+        assert "not the ones that were used" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+    public[_address()] = used
     assert _publish(tmp_path, *runs) == 0
-    entry = build_site._load_right_answers(str(tmp_path / "out"))[TIME["slug"]]
-    assert entry.questions_commit == used
-    _git(repository, "commit", "--allow-empty", "-m", "elsewhere")
-    asked = {**_asked(), "note": "only here"}
-    assert _publish(tmp_path, *runs, asked=asked) == 1
 
 
-def test_the_checked_file_is_the_linked_file(
-    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize("problem", [URLError("no network"), TimeoutError(), IncompleteRead(b"")])
+def test_without_the_public_file_nothing_is_published(
+    problem: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Two files with one stem: the page links to sample.json, so only that one counts.
-    folder = repository / "correctness" / "questions"
-    folder.mkdir(parents=True)
-    (folder / "sample.backup").write_text(json.dumps(_asked()), encoding="utf-8")
-    (folder / "sample.json").write_text("{}", encoding="utf-8")
-    _commit(repository, _asked())
-    for number in (1, 2):
-        (tmp_path / str(number)).write_text(json.dumps(_run(number)), encoding="utf-8")
-    runs = [str(tmp_path / "1"), str(tmp_path / "2"), "--out", str(tmp_path / "out")]
-    args = [TIME["slug"], str(folder / "sample.backup"), *runs]
-    assert publish_right_answers.main(args) == 1
-    assert "never held correctness/questions/sample.json" in capsys.readouterr().err
+    def fetch(url: str) -> bytes:
+        raise problem
+
+    monkeypatch.setattr(publish_right_answers, "fetch", fetch)
+    assert _publish(tmp_path, _run(1), _run(2)) == 1
     assert not (tmp_path / "out").exists()
 
 
-@pytest.mark.parametrize(
-    "address",
-    [
-        "https://github.com/someone/mcp-trust.git",
-        "https://git.example.com/saagpatel/mcp-trust.git",
-        "https://github.com.example.com/saagpatel/mcp-trust",
-        "../mirror",
-    ],
-)
-def test_the_commit_must_be_in_the_repository_that_the_page_links_to(
-    address: str, tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+def test_the_commit_is_the_checkout_unless_one_is_given(
+    tmp_path: Path, public: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runs = _run(1), _run(2)
-    _git(repository, "remote", "set-url", "origin", address)
-    _commit(repository, _asked())
-    assert _publish(tmp_path, *runs) == 1
-    assert "no git remote of this checkout is github.com/saagpatel/" in capsys.readouterr().err
-    # The right repository is there under another name, first without and then with the file.
-    _git(repository, "remote", "add", "public", "git@github.com:saagpatel/mcp-trust.git")
-    assert _publish(tmp_path, *runs) == 1
-    assert "refs/remotes/public/main never held" in capsys.readouterr().err
-    _commit(repository, {**_asked(), "note": "later"}, "public")
-    assert _publish(tmp_path, *runs) == 0
+    monkeypatch.setattr(publish_right_answers, "head", lambda root: "e" * 40)
+    public[_address("e" * 40)] = json.dumps(_asked()).encode()
+    assert _publish(tmp_path, _run(1), _run(2)) == 1
+    assert _publish(tmp_path, _run(1), _run(2), "--commit", "") == 0
+    entry = build_site._load_right_answers(str(tmp_path / "out"))[TIME["slug"]]
+    assert entry.questions_commit == "e" * 40
+    # A name instead of a full id would let the link change later.
+    assert _publish(tmp_path, _run(1), _run(2), "--commit", "main") == 1
 
 
 @pytest.mark.parametrize(
@@ -363,10 +343,10 @@ def test_only_a_server_of_the_catalog_gets_a_result(
     slug: str,
     reason: str,
     tmp_path: Path,
-    repository: Path,
+    public: dict[str, bytes],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _commit(repository, _asked())
+    public[_address()] = json.dumps(_asked()).encode()
     assert _publish(tmp_path, _run(1), _run(2), slug=slug) == 1
     assert reason in capsys.readouterr().err
     assert not (tmp_path / "out").exists()
@@ -462,10 +442,10 @@ def test_a_run_that_proves_nothing_is_refused_in_one_line(
     second: Any,
     reason: str,
     tmp_path: Path,
-    repository: Path,
+    public: dict[str, bytes],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _commit(repository, _asked())
+    public[_address()] = json.dumps(_asked()).encode()
     assert _publish(tmp_path, _run(1), second) == 1
     said = capsys.readouterr().err
     assert reason in said and said.count("\n") == 1

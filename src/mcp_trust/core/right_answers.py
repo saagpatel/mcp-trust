@@ -49,7 +49,7 @@ class RightAnswers:
     version: str
     date: str
     questions: str
-    # The commit on the main branch that holds the questions exactly as they were used.
+    # The commit of the public repository that holds the questions as they were used.
     questions_commit: str
     right: int
     wrong: list[str]

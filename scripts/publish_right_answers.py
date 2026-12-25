@@ -5,11 +5,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import subprocess
 import sys
+import urllib.request
 from dataclasses import asdict
 from datetime import UTC, datetime
+from http.client import HTTPException
 from pathlib import Path
 
 from mcp_trust.catalog.seed import load_seed
@@ -24,45 +25,29 @@ from mcp_trust.core.right_answers import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-# The ways to write the address of one GitHub repository.
-_GITHUB = re.compile(
-    r"(?:https://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])(.+?)(?:\.git)?/?",
-    re.IGNORECASE,
-)
+MAX_BYTES = 10 * 1024 * 1024
 
 
-def _git(root: Path, *args: str, content: bytes | None = None) -> str | None:
-    """What git answers, or None when it reports an error."""
-    command = ["git", "-C", str(root), *args]
-    done = subprocess.run(command, input=content, capture_output=True, check=False)
-    return None if done.returncode else done.stdout.decode().strip()
+def fetch(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=30) as response:
+        return response.read(MAX_BYTES)
 
 
-def public_main(root: Path) -> str:
-    """The main branch of the repository that the page links to, whatever its remote is called."""
-    for remote in (_git(root, "remote") or "").splitlines():
-        address = _GITHUB.fullmatch(_git(root, "remote", "get-url", remote) or "")
-        if address and address[1].lower() == REPOSITORY.lower():
-            return f"refs/remotes/{remote}/main"
-    raise RightAnswersError(f"no git remote of this checkout is github.com/{REPOSITORY}")
+def check_public(commit: str, name: str, used: bytes) -> None:
+    """Refuse unless the public repository holds these very questions at this commit."""
+    url = f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/{questions_path(name)}"
+    try:
+        public = fetch(url)
+    except (OSError, HTTPException) as exc:
+        raise RightAnswersError(f"cannot read the public questions, {url}: {exc}") from exc
+    if public != used:
+        raise RightAnswersError(f"the public questions are not the ones that were used: {url}")
 
 
-def commit_of(path: str, content: bytes, root: Path) -> str:
-    """A commit on the public main branch that holds these very questions at ``path``.
-
-    It is the newest one that brought the file into this state. Later commits can hold the
-    same file; a link to any of them shows the same questions.
-    """
-    main = public_main(root)
-    used = _git(root, "hash-object", "--stdin", content=content)
-    commits = _git(root, "log", "--format=%H", main, "--", path) or ""
-    for commit in commits.split():
-        if used and _git(root, "rev-parse", "--verify", "--quiet", f"{commit}:{path}") == used:
-            return commit
-    raise RightAnswersError(
-        f"{main} never held {path} as it was used, so the page could not link to it "
-        "(git fetch brings it up to date)"
-    )
+def head(root: Path) -> str:
+    command = ["git", "-C", str(root), "rev-parse", "HEAD"]
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    return done.stdout.strip()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,8 +56,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "questions",
         type=Path,
-        help="The questions file that was used. The public main branch must hold it, now or "
-        "in its history, as correctness/questions/NAME.json.",
+        help="The questions file that was used. The public repository must hold it at the "
+        "commit, as correctness/questions/NAME.json.",
     )
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
@@ -82,6 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="A wrong answer that you confirmed by hand.",
     )
+    parser.add_argument("--commit", help="The commit that the page links to. Default: HEAD.")
     parser.add_argument("--out", type=Path, default=ROOT / "right-answers.json")
     args = parser.parse_args(argv)
     try:
@@ -90,11 +76,10 @@ def main(argv: list[str] | None = None) -> int:
             json.loads(content)
             for content in (used, args.first.read_bytes(), args.second.read_bytes())
         )
-        # One path for the check and for the link, whatever the given file is called.
-        name = args.questions.stem
+        name, commit = args.questions.stem, args.commit or head(ROOT)
         entry = summarize_runs(
             args.slug,
-            (name, commit_of(questions_path(name), used, ROOT), asked),
+            (name, commit, asked),
             (first, second),
             rechecked=args.rechecked,
             now=datetime.now(tz=UTC),
@@ -103,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
         if server is None:
             raise RightAnswersError(f"{entry.slug} is not in the catalog")
         match_catalog(entry, server)
+        check_public(commit, name, used)
         old = json.loads(args.out.read_text(encoding="utf-8")) if args.out.exists() else []
         entries = replace_entry(parse_right_answers(old), entry)
         text = json.dumps([asdict(entries[slug]) for slug in sorted(entries)], indent=2)
