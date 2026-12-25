@@ -1,0 +1,30 @@
+# Correctness questions
+
+These files hold questions with provable answers for catalog servers that compute
+things, such as dates, units and contrast. They are for one purpose: to find out
+whether a server's answers are right. The safety grade does not use them.
+
+No results are stored here. The questions say nothing about whether a server
+answers them well.
+
+## How a question is made
+
+- The package version is the one on the server's trust card.
+- Each question names the documented rule of the server that it rests on.
+  After "Form:" it says how the reply must look. Field names and forms come from the
+  published code. A reply in any other form is no answer, never a wrong one.
+- Two sources give the expected answer. Each is a separate computation, or a
+  published value. For a quantity that exists only by definition, such as the imperial
+  gallon, they are two publications of that definition. `python -m scripts.correctness.check` recomputes both for every
+  question and fails when either one differs from the stored answer.
+- Text, dates and yes-or-no answers must match exactly. Numbers must match
+  within 1e-9 of their size, contrast ratios within 0.0051,
+  which is what rounding to two decimals needs.
+- Where a server's documentation leaves room for another fair answer, the question
+  is in the file with `thrown_out` and the reason. It never counts.
+
+The tool names, arguments and reply formats were read from the published packages.
+No server was started to write the questions.
+
+The format is `correctness-questions/1`, the input of the correctness exam example
+in [mcp-kit](https://github.com/saagpatel/mcp-kit).
