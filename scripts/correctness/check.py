@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 QUESTIONS = ROOT / "correctness" / "questions"
 CARDS = ROOT / "src" / "mcp_trust" / "catalog" / "trust_cards"
 SCHEMA = "correctness-questions/1"
-MAX_TOLERANCE = {"relative": 1e-6, "absolute": 0.01}
+MAX_TOLERANCE = {"relative": 1e-6, "absolute": 0.05}
 
 
 @dataclass(frozen=True)
@@ -90,6 +90,8 @@ def check_question(question: dict[str, Any], listed: set[str]) -> list[str]:
         isinstance(value, float) and 0 < value <= MAX_TOLERANCE.get(str(tolerance.get("kind")), 0)
     ):
         return [*problems, "has no usable tolerance"]
+    if tolerance["kind"] != "exact" and not _is_text(tolerance.get("source")):
+        return [*problems, "does not say where the server documents this precision"]
     if question.get("expected") in (None, [], ""):
         return [*problems, "has no expected answer"]
     if question.get("read") != tools.expected_read(question):

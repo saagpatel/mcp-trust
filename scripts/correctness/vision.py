@@ -114,18 +114,20 @@ def _distance_decimal(first: str, second: str, vision: str) -> float:
         cones = _times([list(map(Decimal, row)) for row in _XYZ_CONES], xyz)
         roots = [c ** (1 / Decimal(3)) if c > 0 else -((-c) ** (1 / Decimal(3))) for c in cones]
         labs.append(_times([list(map(Decimal, row)) for row in _XYZ_LAB], roots))
-    return float(100 * sum((a - b) ** 2 for a, b in zip(*labs, strict=True)).sqrt())
+    return float(100 * sum(((a - b) ** 2 for a, b in zip(*labs, strict=True)), Decimal()).sqrt())
 
 
-Seen, Encode = Callable[[str, str], list[Any]], Callable[[Any], float]
-Distance = Callable[[str, str, str], float]
+type Seen = Callable[[str, str], list[Any]]
+type Encode = Callable[[Any], float]
+type Distance = Callable[[str, str, str], float]
 
 
 def _hex(color: str, vision: str, seen: Seen, encode: Encode) -> str:
     result = "#"
     for value in map(encode, seen(color, vision)):
-        if 0.49 < value % 1 < 0.51:
-            raise ValueError("a channel is too close to a rounding step to be a fair question")
+        # No server promises to round. Ask only where rounding and cutting off agree.
+        if 0.49 < value % 1 < 0.9999:
+            raise ValueError("rounding and cutting off give different colours")
         result += f"{round(value):02x}"
     return result
 
@@ -200,7 +202,7 @@ CHECKS = {
             _closest(_distance_float, vision),
             B,
             _precise(_closest(_distance_decimal, vision)),
-            0.5,
+            0.1,
         )
         for vision in ("normal", "protan", "deutan", "tritan")
     },

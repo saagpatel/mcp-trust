@@ -40,6 +40,7 @@ def test_both_sources_give_every_expected_answer(path: Any) -> None:
         ({"tolerance": {"kind": "relative", "value": 0.5}}, "no usable tolerance"),
         ({"tolerance": {"kind": "relative", "value": True}}, "no usable tolerance"),
         ({"tolerance": {}}, "no usable tolerance"),
+        ({"tolerance": {"kind": "relative", "value": 1e-9}}, "where the server documents"),
         ({"rule": " "}, "no documented rule"),
         ({"tool": "absent"}, "does not list this tool"),
         ({"arguments": {"start": "1900-02-28", "day": 1}}, "argument that the check does not know"),
@@ -137,6 +138,12 @@ def test_simulation_leaves_grey_alone_and_refuses_partial_severity() -> None:
             assert compute({"color": "#808080", "type": kind}) == "#808080"
         with pytest.raises(ValueError, match="full one"):
             compute({"color": "#808080", "type": "protan", "severity": 0.5})
+
+
+def test_a_colour_that_depends_on_rounding_is_not_a_question() -> None:
+    question, tools = _question("vince-gonzalez-colorblind", "red-protan")
+    question["arguments"]["color"] = "#d7191c"
+    assert "rounding and cutting off" in " ".join(check.check_question(question, tools))
 
 
 def test_a_palette_near_a_limit_is_not_a_question() -> None:
