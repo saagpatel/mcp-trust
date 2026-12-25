@@ -279,3 +279,34 @@ def _dead_pid() -> int:
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     proc.wait()
     return proc.pid
+
+
+def test_other_rename_errors_are_not_called_filled_meanwhile_and_a_locked_mode_is_cleaned_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+    import os
+
+    out = tmp_path / "history"
+    out.mkdir()
+    out.chmod(0)
+
+    def rename(src: Path, dst: Path) -> None:
+        raise OSError(errno.EIO, "disk error")
+
+    monkeypatch.setattr(os, "rename", rename)
+    try:
+        with pytest.raises(OSError) as caught:
+            write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out)
+        assert not isinstance(caught.value, HistoryError)
+        assert [p.name for p in tmp_path.iterdir()] == ["history"]
+    finally:
+        out.chmod(0o700)
+
+
+def test_a_pid_too_large_for_the_system_is_not_a_running_process(tmp_path: Path) -> None:
+    from mcp_trust.replay.history_files import leftover_working_folders
+
+    huge = tmp_path / f"history.building-{'9' * 40}-1"
+    huge.mkdir()
+    assert leftover_working_folders(tmp_path / "history") == [huge]
