@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -28,19 +29,34 @@ WORKER = Path(__file__).parent / "assets" / "scan_worker.py"
 _ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR")
 
 
-def _raise_on_termination() -> dict[int, Any]:
-    """Turn SIGTERM and SIGHUP into KeyboardInterrupt while a scanner runs (main thread only)."""
+class _Interruption:
+    """Turns SIGINT, SIGTERM and SIGHUP into KeyboardInterrupt, but only while ``armed``.
 
-    def stop(signum: int, frame: Any) -> None:
-        raise KeyboardInterrupt
+    A signal before that is kept in ``asked``. So none can fall between the start of the
+    scanner and the moment its process is known, when nobody could end it.
+    """
 
-    previous: dict[int, Any] = {}
-    for signum in (signal.SIGTERM, signal.SIGHUP):
-        try:
-            previous[signum] = signal.signal(signum, stop)
-        except ValueError:  # not the main thread
-            break
-    return previous
+    def __init__(self) -> None:
+        self.armed = self.asked = False
+        self._previous: dict[int, Any] = {}
+
+    def _stop(self, signum: int, frame: Any) -> None:
+        self.asked = True
+        if self.armed:
+            raise KeyboardInterrupt
+
+    def __enter__(self) -> _Interruption:
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            try:
+                self._previous[signum] = signal.signal(signum, self._stop)
+            except ValueError:  # not the main thread
+                break
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.armed = False
+        for signum, handler in self._previous.items():
+            signal.signal(signum, handler)
 
 
 def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False) -> Runner:
@@ -60,7 +76,7 @@ def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False
             cmd.append("--offline")
         cmd += ["python", "-I", str(WORKER), str(Path(raw_path).resolve())]
         env = {k: os.environ[k] for k in _ENV_KEEP if k in os.environ}
-        with tempfile.TemporaryDirectory() as cwd:
+        with tempfile.TemporaryDirectory() as cwd, _Interruption() as interruption:
             proc = subprocess.Popen(  # noqa: S603
                 cmd,
                 stdout=subprocess.PIPE,
@@ -70,16 +86,17 @@ def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False
                 env=env,
                 start_new_session=True,
             )
-            previous = _raise_on_termination()
             try:
+                interruption.armed = True
+                if interruption.asked:
+                    raise KeyboardInterrupt
                 stdout, _ = proc.communicate(timeout=timeout)
             except BaseException:  # timeout, Ctrl-C, SIGTERM: end the whole process group
-                os.killpg(proc.pid, signal.SIGKILL)
+                interruption.armed = False  # a second signal must not stop this
+                with contextlib.suppress(ProcessLookupError):  # it has already ended
+                    os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
                 raise
-            finally:
-                for signum, handler in previous.items():
-                    signal.signal(signum, handler)
         if proc.returncode != 0:
             raise RuntimeError(f"scanner worker exited {proc.returncode}")
         out = json.loads(stdout)

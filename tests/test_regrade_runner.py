@@ -79,7 +79,8 @@ def test_a_timeout_ends_the_whole_process_group(
     )
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     with pytest.raises(subprocess.TimeoutExpired):
-        runner.uv_runner("mcp-audits==3.0.0", timeout=1.5)(CLOCK)
+        # Long enough for the stand-in to write its file on a busy machine.
+        runner.uv_runner("mcp-audits==3.0.0", timeout=5)(CLOCK)
     child = int(pidfile.read_text())
     for _ in range(50):
         try:
@@ -135,8 +136,25 @@ def test_a_list_that_cannot_be_graded_still_gets_its_not_tested_receipt(
     assert {r["status"] for r in written["runs"].values()} == {h.NOT_TESTED}
 
 
+# The signal comes before ``Popen`` returns: the scanner runs, but nobody holds it yet.
+SIGNAL_DURING_START = """
+real = runner.subprocess.Popen
+def start(*args, **kwargs):
+    process = real(*args, **kwargs)
+    while not (pid.exists() and pid.read_text()):
+        time.sleep(0.05)
+    os.kill(os.getpid(), {sig})
+    time.sleep(0.2)
+    return process
+runner.subprocess.Popen = start
+"""
+
+
+@pytest.mark.parametrize("during_start", [False, True])
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
-def test_a_signal_ends_the_scanner_process_group_too(tmp_path: Path, sig: signal.Signals) -> None:
+def test_a_signal_ends_the_scanner_process_group_too(
+    tmp_path: Path, sig: signal.Signals, during_start: bool
+) -> None:
     pidfile = tmp_path / "child.pid"
     bin_dir = fake_uv(
         tmp_path,
@@ -145,19 +163,23 @@ def test_a_signal_ends_the_scanner_process_group_too(tmp_path: Path, sig: signal
         "time.sleep(60)\n",
     )
     code = (
+        "import os, time\n"
         "from pathlib import Path\n"
         "from mcp_trust.regrade import runner\n"
-        f"runner.uv_runner('mcp-audits==3.0.0')(Path({str(CLOCK)!r}))\n"
+        f"pid = Path({str(pidfile)!r})\n"
+        + (SIGNAL_DURING_START.format(sig=int(sig)) if during_start else "")
+        + f"runner.uv_runner('mcp-audits==3.0.0')(Path({str(CLOCK)!r}))\n"
     )
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
     parent = subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True)  # noqa: S603, S607
-    for _ in range(100):
+    for _ in range(600):  # two interpreters start here, which takes long on a busy machine
         if pidfile.exists() and pidfile.read_text():
             break
         time.sleep(0.1)
     child = int(pidfile.read_text())
-    parent.send_signal(sig)
-    parent.wait(timeout=15)
+    if not during_start:
+        parent.send_signal(sig)
+    parent.wait(timeout=60)
     for _ in range(50):
         try:
             os.kill(child, 0)
