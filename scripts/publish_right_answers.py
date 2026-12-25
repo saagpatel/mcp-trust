@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
-import urllib.request
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from mcp_trust.catalog.seed import load_seed
 from mcp_trust.core.right_answers import (
@@ -28,20 +31,50 @@ ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 10 * 1024 * 1024
 
 
+# A test puts a connection to its own server here.
+CONNECT: Callable[..., HTTPConnection] = HTTPSConnection
+
+
 def fetch(url: str) -> bytes:
-    """The whole file at exactly this address. Anything less is an error."""
-    with urllib.request.urlopen(url, timeout=30) as response:
-        if response.status != 200 or response.geturl() != url:
-            raise RightAnswersError(
-                f"{url} answered with status {response.status} from {response.geturl()}"
-            )
-        content = response.read(MAX_BYTES + 1)
-        if len(content) > MAX_BYTES:
+    """The whole file at exactly this address, or an error.
+
+    Follows no redirect. Only an answer that states its length can be known to be whole, so
+    one that comes in chunks is refused as well. GitHub states the length.
+    """
+    parts = urlsplit(url)
+    connection = CONNECT(parts.netloc, timeout=30)
+    try:
+        connection.request("GET", parts.path, headers={"Accept-Encoding": "identity"})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise RightAnswersError(f"{url} answered with status {response.status}")
+        lengths = response.headers.get_all("Content-Length") or []
+        stated = lengths[0].strip() if len(lengths) == 1 else ""
+        if "Transfer-Encoding" in response.headers or not re.fullmatch("[0-9]{1,12}", stated):
+            raise RightAnswersError(f"{url} does not state its length")
+        if int(stated) > MAX_BYTES:
             raise RightAnswersError(f"the public file is larger than {MAX_BYTES} bytes")
-        # A read with a limit does not say when the answer was cut short. Chunks do.
-        if not response.chunked and response.headers["Content-Length"] != str(len(content)):
-            raise RightAnswersError(f"{url} did not arrive completely, or gave no length")
-    return content
+        content = response.read(int(stated))
+        if len(content) != int(stated):
+            raise RightAnswersError(f"{url} was cut short")
+        return content
+    finally:
+        connection.close()
+
+
+def write_whole(path: Path, text: str) -> None:
+    """Replace a file in one step. When anything fails, the old one stays as it is."""
+    path = path.resolve()
+    new = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        with new.open("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(new, path)
+    except BaseException:
+        new.unlink(missing_ok=True)
+        raise
 
 
 def check_public(commit: str, name: str, used: bytes) -> None:
@@ -103,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
         old = json.loads(args.out.read_text(encoding="utf-8")) if args.out.exists() else []
         entries = replace_entry(parse_right_answers(old), entry)
         text = json.dumps([asdict(entries[slug]) for slug in sorted(entries)], indent=2)
-        args.out.write_text(text + "\n", encoding="utf-8")
+        write_whole(args.out, text + "\n")
     except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, (OSError, ValueError)) else f"malformed: {exc!r}"
         print(f"refused: {reason}", file=sys.stderr)

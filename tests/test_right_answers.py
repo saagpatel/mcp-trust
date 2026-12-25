@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+import socket
+import threading
 from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta, timezone
-from email.message import Message
-from http.client import HTTPResponse, IncompleteRead
-from io import BytesIO
+from http.client import HTTPConnection, IncompleteRead
 from pathlib import Path
 from typing import Any
-from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -247,7 +247,7 @@ def public(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
 
     def fetch(url: str) -> bytes:
         if url not in files:
-            raise HTTPError(url, 404, "Not Found", Message(), None)
+            raise core.RightAnswersError(f"{url} answered with status 404")
         return files[url]
 
     monkeypatch.setattr(publish_right_answers, "fetch", fetch)
@@ -303,7 +303,7 @@ def test_the_public_file_at_the_commit_must_be_the_one_that_was_used(
     assert _publish(tmp_path, *runs) == 0
 
 
-@pytest.mark.parametrize("problem", [URLError("no network"), TimeoutError(), IncompleteRead(b"")])
+@pytest.mark.parametrize("problem", [OSError("no network"), TimeoutError(), IncompleteRead(b"")])
 def test_without_the_public_file_nothing_is_published(
     problem: Exception, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -315,44 +315,81 @@ def test_without_the_public_file_nothing_is_published(
     assert not (tmp_path / "out").exists()
 
 
-def _served(head: str, body: bytes, address: str) -> HTTPResponse:
-    """A real response, read from memory instead of a socket."""
-
-    class Socket:
-        def makefile(self, _mode: str) -> BytesIO:
-            return BytesIO(head.replace("\n", "\r\n").encode() + b"\r\n\r\n" + body)
-
-    response = HTTPResponse(Socket())  # type: ignore[arg-type]
-    response.begin()
-    response.url = address
-    return response
-
-
 @pytest.mark.parametrize(
-    ("head", "body", "problem"),
+    ("answer", "problem"),
     [
-        ("HTTP/1.1 200 OK\nContent-Length: 4", b"1234", None),
-        ("HTTP/1.1 200 OK\nTransfer-Encoding: chunked", b"4\r\n1234\r\n0\r\n\r\n", None),
-        ("HTTP/1.1 200 OK\nContent-Length: 5", b"1234\n", "larger than 4 bytes"),
-        ("HTTP/1.1 200 OK\nContent-Length: 9", b"1234", "did not arrive completely"),
-        ("HTTP/1.1 200 OK", b"1234", "gave no length"),
-        ("HTTP/1.1 200 OK\nTransfer-Encoding: chunked", b"9\r\n1234", "cannot read"),
-        ("HTTP/1.1 206 Partial Content\nContent-Length: 4", b"1234", "status 206"),
-        ("HTTP/1.1 203 Changed\nContent-Length: 4", b"1234", "status 203"),
+        (b"200 OK\r\nContent-Length: 4\r\n\r\n1234", None),
+        (b"200 OK\r\nContent-Length: 9\r\n\r\n1234", "cut short"),
+        (b"200 OK\r\nContent-Length: 5\r\n\r\n12345", "larger than 4 bytes"),
+        (b"200 OK\r\n\r\n1234", "does not state its length"),
+        (b"200 OK\r\nContent-Length: -4\r\n\r\n1234", "does not state its length"),
+        (b"200 OK\r\nContent-Length: 4\r\nContent-Length: 9\r\n\r\n1234", "not state its length"),
+        # Chunks: whole, without the last chunk, and without the empty line at the very end.
+        *(
+            (
+                b"200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n1234\r\n" + end,
+                "not state its length",
+            )
+            for end in (b"0\r\n\r\n", b"", b"0\r\n")
+        ),
+        (b"206 Partial Content\r\nContent-Length: 4\r\n\r\n1234", "status 206"),
+        (b"302 Found\r\nLocation: /moved\r\nContent-Length: 4\r\n\r\n1234", "status 302"),
+        (b"404 Not Found\r\nContent-Length: 4\r\n\r\n1234", "status 404"),
+        (b"", "cannot read the public questions"),
     ],
 )
 def test_only_a_whole_public_file_counts(
-    head: str, body: bytes, problem: str | None, monkeypatch: pytest.MonkeyPatch
+    answer: bytes, problem: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(publish_right_answers, "MAX_BYTES", 4)
-    for moved in (False, True):
-        address = "https://elsewhere.example/" if moved else _address()
-        response = _served(head, body, address)
-        monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout, r=response: r)
-        expected = "elsewhere" if moved else problem
-        with pytest.raises(core.RightAnswersError, match=expected) if expected else nullcontext():
+    asked: list[bytes] = []
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        server.settimeout(20)
+
+        def serve() -> None:
+            connection, _ = server.accept()
+            with connection:
+                asked.append(connection.recv(65536))
+                connection.sendall(b"HTTP/1.1 " + answer if answer else b"")
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        monkeypatch.setattr(
+            publish_right_answers,
+            "CONNECT",
+            lambda host, timeout: HTTPConnection(*server.getsockname(), timeout=timeout),
+        )
+        with pytest.raises(core.RightAnswersError, match=problem) if problem else nullcontext():
             publish_right_answers.check_public(COMMIT, "made-up", b"1234")
+        thread.join(20)
+    # One request for exactly this path, and none after a redirect.
+    assert len(asked) == 1
+    assert asked[0].startswith(b"GET " + urlsplit(_address()).path.encode() + b" HTTP/1.1\r\n")
+
+
+@pytest.mark.parametrize("call", ["fsync", "replace"])
+def test_a_failing_write_leaves_the_old_results_as_they_were(
+    call: str,
+    tmp_path: Path,
+    public: dict[str, bytes],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    public[_address()] = json.dumps(_asked()).encode()
+    old = json.dumps([_entry(ADEU, version="1.7.1")]).encode() + b"  \n"
+    (tmp_path / "out").write_bytes(old)
+
+    def full(*_args: Any) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(f"os.{call}", full)
+    assert _publish(tmp_path, _run(1), _run(2)) == 1
+    said = capsys.readouterr().err
+    assert said.startswith("refused: ") and "No space left" in said and said.count("\n") == 1
+    assert (tmp_path / "out").read_bytes() == old
+    assert {p.name for p in tmp_path.iterdir()} == {"made-up.json", "1", "2", "out"}
+    monkeypatch.undo()
 
 
 def test_a_results_file_that_cannot_be_written_is_one_line(
@@ -394,14 +431,22 @@ def test_only_a_server_of_the_catalog_gets_a_result(
     assert not (tmp_path / "out").exists()
 
 
-def test_the_runner_may_write_a_whole_number_without_its_decimals(
-    tmp_path: Path, public: dict[str, bytes]
+@pytest.mark.parametrize(
+    ("asked", "written", "same"),
+    [
+        *(("1.0", "1", True), ("-0.0", "0", True), ("1e-7", "1e-7", True), ("0.10", "0.1", True)),
+        ("1.2345678901234568e18", "1234567890123456800", True),
+        ("3.14159265358979323846", "3.141592653589793", True),
+        ("9007199254740993", "9007199254740992", True),
+        *(("1", "true", False), ("0", "false", False), ("1", '"1"', False), ("0", "null", False)),
+        *(("0.1", "0.10000000000000002", False), ("[1, 2]", "[2, 1]", False)),
+        ('{"a": 1, "b": 2.0}', '{"b": 2, "a": 1}', True),
+    ],
+)
+def test_values_are_compared_as_the_runner_writes_them(
+    asked: str, written: str, same: bool
 ) -> None:
-    # JavaScript writes 1.0 as 1.
-    asked = _asked()
-    asked["questions"][0]["expected"] = 1.0
-    public[_address()] = json.dumps(asked).encode()
-    assert _publish(tmp_path, _run(1), _run(2), asked=asked) == 0
+    assert (core._text(json.loads(asked)) == core._text(json.loads(written))) == same
 
 
 def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:

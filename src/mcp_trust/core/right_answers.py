@@ -180,14 +180,18 @@ def shown_results(
     return {slug: result for slug, result in shown.items() if slug not in withheld}
 
 
-def _number(text: str) -> int | float:
-    value = float(text)
-    return int(value) if value.is_integer() else value
+def _number(text: str) -> float:
+    return float(text) + 0.0  # The addition turns -0.0 into 0.0. The runner writes both as 0.
 
 
 def _text(value: Any) -> str:
-    """JSON text to compare by, so that false is not 0. The runner writes 14.0 as 14."""
-    return json.dumps(json.loads(json.dumps(value), parse_float=_number), sort_keys=True)
+    """JSON text to compare by, so that false is not 0.
+
+    The runner reads every number as a 64-bit float and writes it in its own way, 14.0 as 14
+    for example. So numbers are compared as such floats.
+    """
+    plain = json.loads(json.dumps(value), parse_int=_number, parse_float=_number)
+    return json.dumps(plain, sort_keys=True)
 
 
 def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetime]:
