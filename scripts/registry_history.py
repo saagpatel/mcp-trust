@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Save a dated, compressed read of the whole MCP registry, deleted entries included.
 
-    uv run python scripts/registry_history.py collect [--dir DIR] [--page-budget N]
-    uv run python scripts/registry_history.py build --meta FILE --out DIR
-    uv run python scripts/registry_history.py compare --meta FILE
+    uv run python scripts/registry_history.py collect [--dir DIR]
+    uv run python scripts/registry_history.py build --run RUN_DIR --out DIR
+    uv run python scripts/registry_history.py compare --run RUN_DIR
 
-One request at a time, with a pause and backoff. A stopped read resumes from its
-saved cursor on the next run. Raw copies stay on this machine, out of git.
+One request at a time, with a pause and backoff. A run that stops early is marked
+incomplete and the next run starts over. Raw copies stay on this machine, out of git.
 """
 
 from __future__ import annotations
@@ -34,18 +34,16 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     gather = sub.add_parser("collect", help="read the registry and save a dated copy")
     gather.add_argument("--dir", type=Path, default=DEFAULT_DIR.expanduser())
-    gather.add_argument("--page-budget", type=int, default=None, help="stop after N pages")
-    gather.add_argument("--fresh", action="store_true", help="ignore a saved unfinished read")
     built = sub.add_parser("build", help="write the weekly history and row files")
-    built.add_argument("--meta", type=Path, required=True)
+    built.add_argument("--run", type=Path, required=True)
     built.add_argument("--out", type=Path, required=True)
     built.add_argument("--no-rows", action="store_true")
     cmp = sub.add_parser("compare", help="compare two dates with another tracker")
-    cmp.add_argument("--meta", type=Path, required=True)
+    cmp.add_argument("--run", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command in ("build", "compare"):
         try:
-            run = read_run(args.meta)
+            run = read_run(args.run)
             if args.command == "build":
                 history = write_history(run.rows, run.meta, args.out, with_rows=not args.no_rows)
                 print(f"history: {len(history['frames'])} frames, {history['servers']} servers")
@@ -68,9 +66,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"refused: {exc}", file=sys.stderr)
             return 5
     if args.command == "collect":
-        outcome = collect(args.dir, resume=not args.fresh, page_budget=args.page_budget)
+        outcome = collect(args.dir)
         state = "complete" if outcome.complete else f"incomplete ({outcome.reason})"
-        print(f"{state}: {outcome.pages} pages, {outcome.rows} rows, meta {outcome.meta_path}")
+        print(f"{state}: {outcome.pages} pages, {outcome.rows} rows, folder {outcome.run_dir}")
         return 0 if outcome.complete else 3
     return 2
 
