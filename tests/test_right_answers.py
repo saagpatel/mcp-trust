@@ -319,7 +319,7 @@ def test_without_the_public_file_nothing_is_published(
     ("answer", "problem"),
     [
         (b"200 OK\r\nContent-Length: 4\r\n\r\n1234", None),
-        (b"200 OK\r\nContent-Length: 9\r\n\r\n1234", "cut short"),
+        (b"200 OK\r\nContent-Length: 4\r\n\r\n123", "cut short"),
         (b"200 OK\r\nContent-Length: 5\r\n\r\n12345", "larger than 4 bytes"),
         (b"200 OK\r\n\r\n1234", "does not state its length"),
         (b"200 OK\r\nContent-Length: -4\r\n\r\n1234", "does not state its length"),
