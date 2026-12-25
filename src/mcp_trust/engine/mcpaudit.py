@@ -60,6 +60,7 @@ from mcp_trust.engine.sandbox import (
     Sandbox,
     select_sandbox,
 )
+from mcp_trust.engine.schema_names import unread_names
 
 logger = logging.getLogger(__name__)
 
@@ -544,7 +545,7 @@ class MCPAuditEngine:
     def scan(self, source: ServerSource) -> EngineResult:
         """Run the ``mcp-audits`` pipeline against *source* and normalize results."""
         try:
-            from mcp_audit.agent_text import agent_visible_text  # noqa: PLC0415
+            from mcp_audit.agent_text import TextField, agent_visible_text  # noqa: PLC0415
             from mcp_audit.analyzer import PermissionAnalyzer  # noqa: PLC0415
             from mcp_audit.connector import ServerConnector  # noqa: PLC0415
             from mcp_audit.models import ClientType, ServerConfig, TransportType  # noqa: PLC0415
@@ -675,7 +676,10 @@ class MCPAuditEngine:
             permissions = []
             for tool in audit.tools:
                 text = agent_visible_text(tool)
-                _refuse_unread(source, text.incomplete)
+                names, refused = unread_names(tool.input_schema)
+                _refuse_unread(source, [*text.incomplete, *refused])
+                # Names the analyzer does not read itself count like names of properties.
+                text.fields += [TextField(f"/unread_names/{name}", name) for name in names]
                 unread: list[str] = []
                 permissions += analyzer.analyze_server(
                     [tool], incomplete_reasons=unread, agent_texts=[text]
