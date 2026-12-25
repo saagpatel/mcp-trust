@@ -9,7 +9,7 @@ import os
 import secrets
 import sqlite3
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,6 +28,12 @@ from mcp_trust.core.public_projection import (
     project_public_scan,
     project_public_server,
     project_public_summary,
+)
+from mcp_trust.core.right_answers import (
+    RightAnswers,
+    RightAnswersError,
+    ShownResult,
+    shown_results,
 )
 from mcp_trust.engine.base import ScanEngine
 from mcp_trust.receipts import write_scan_receipt
@@ -167,6 +173,7 @@ def create_app(
     corrections: list[dict] | None = None,
     masked_slugs: set[str] | None = None,
     clock: Callable[[], datetime] | None = None,
+    right_answers: Mapping[str, RightAnswers] | None = None,
 ) -> FastAPI:
     """Build and return a configured ``FastAPI`` instance.
 
@@ -184,8 +191,19 @@ def create_app(
     masked_slugs:
         Slugs whose published grade is operator-withheld pending governance
         review (pages and badges render "withheld / under review").
+    right_answers:
+        Correctness exam results by slug. ``None`` shows no column and no page.
     """
     _masked: set[str] = set(masked_slugs) if masked_slugs is not None else _runtime_masked_slugs()
+
+    def _shown(servers: list[Server]) -> dict[str, ShownResult]:
+        try:
+            return shown_results(right_answers, servers, _masked)
+        except RightAnswersError as exc:
+            # A result that may belong to another server is worse than none.
+            logger.error("right answers are not shown: %s", exc)
+            return {}
+
     # Resolve dependencies lazily so module-level ``app`` doesn't open a DB
     # at import time in test environments.
     _conn: sqlite3.Connection | None = conn
@@ -444,6 +462,7 @@ def create_app(
                 rows,
                 banner=DEMO_DISCLOSURE if has_demo else None,
                 now=evaluated_at,
+                right_answers=_shown(servers),
             )
         )
 
@@ -503,6 +522,15 @@ def create_app(
         from mcp_trust.api.web import render_dispute  # noqa: PLC0415
 
         return HTMLResponse(content=render_dispute())
+
+    @application.get("/ui/right-answers", response_class=HTMLResponse)
+    async def right_answers_page() -> HTMLResponse:
+        from mcp_trust.api.web import render_right_answers  # noqa: PLC0415
+
+        shown = _shown(ServerRepository(_get_conn()).list())
+        if not shown:
+            raise HTTPException(status_code=404, detail="no results are published")
+        return HTMLResponse(content=render_right_answers(shown))
 
     @application.get("/ui/corrections", response_class=HTMLResponse)
     async def corrections_page() -> HTMLResponse:
