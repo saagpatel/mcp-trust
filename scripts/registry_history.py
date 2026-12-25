@@ -18,17 +18,11 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mcp_trust.replay.collector import (
-    DEFAULT_DIR,
-    Busy,
-    CollectError,
-    collect,
-    describe,
-    read_run,
-)
+from mcp_trust.replay.collector import DEFAULT_DIR, Busy, CollectError, collect, describe
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
 from mcp_trust.replay.history import HistoryError
 from mcp_trust.replay.page import write_page
+from mcp_trust.replay.snapshot import read_run
 from mcp_trust.replay.weekly import publish_outputs, run_weekly
 
 # Two numbers stated by another public tracker (apitracker.io/mcp-growth, read Dec 24 2026).
@@ -41,6 +35,16 @@ CHECKS = (
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except OSError as exc:
+        print(
+            f"cannot use that folder or file: {exc.strerror or type(exc).__name__}", file=sys.stderr
+        )
+        return 5
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     sub = parser.add_subparsers(dest="command", required=True)
     gather = sub.add_parser("collect", help="read the registry and save a dated copy")

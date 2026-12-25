@@ -9,9 +9,11 @@ from typing import Any
 
 import pytest
 
-from mcp_trust.replay.collector import Transient, collect, read_run
+from mcp_trust.replay.collector import collect
 from mcp_trust.replay.compare import Check
+from mcp_trust.replay.fetcher import Transient
 from mcp_trust.replay.history import HistoryError
+from mcp_trust.replay.snapshot import read_run
 from mcp_trust.replay.weekly import diff_runs, previous_complete, render_changes, run_weekly
 
 REG = "https://registry.example.test"
@@ -150,3 +152,12 @@ def test_weekly_deletes_nothing_it_did_not_make(tmp_path: Path) -> None:
     (foreign / "keep.txt").write_text("mine")
     assert weekly(tmp_path, FIRST, T1) == 0
     assert (foreign / "keep.txt").read_text() == "mine"
+
+
+def test_previous_complete_ignores_reads_in_an_older_format(tmp_path: Path) -> None:
+    old = read(tmp_path, FIRST, T1)
+    meta_path = old / "meta.json"
+    meta = json.loads(meta_path.read_text())
+    meta["schema"] = 2
+    meta_path.write_text(json.dumps(meta))
+    assert previous_complete(tmp_path, "registry-9999") is None

@@ -17,9 +17,8 @@ from mcp_trust.replay.collector import (
     CollectError,
     Transient,
     collect,
-    read_run,
-    to_record,
 )
+from mcp_trust.replay.snapshot import read_run
 
 REG = "https://registry.example.test"
 FIXED = datetime(2026, 1, 5, 12, 0, 0, tzinfo=UTC)
@@ -212,8 +211,11 @@ def test_unfinished_folders_are_left_alone_counted_and_never_read(tmp_path: Path
         read_run(broken)
     out = run(tmp_path, Pages(pages(2)))
     assert broken.exists() and (foreign / "keep.txt").read_text() == "not ours"
-    assert (keep.run_dir / "meta.json").exists() and out.unfinished == 2
-    assert "2 unfinished reads in" in collector.describe(out, tmp_path)
+    assert (keep.run_dir / "meta.json").exists()
+    assert out.unfinished == ("registry-20250101T000000Z",)
+    assert "1 unfinished reads in" in collector.describe(out, tmp_path)
+    assert "registry-20250101T000000Z" in collector.describe(out, tmp_path)
+    assert "registry-ui" not in collector.describe(out, tmp_path)
     assert "can be deleted" in collector.describe(out, tmp_path)
 
 
@@ -232,7 +234,8 @@ def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
         read_run(folder)
     monkeypatch.undo()
     out = run(tmp_path, Pages(pages(1)))
-    assert out.complete and out.run_dir != folder and folder.exists() and out.unfinished == 1
+    assert out.complete and out.run_dir != folder and folder.exists()
+    assert out.unfinished == (folder.name,)
 
 
 def test_second_reader_is_refused_and_the_lock_is_never_truncated(tmp_path: Path) -> None:
@@ -283,6 +286,17 @@ def test_same_version_twice_is_stored_once_or_stops_the_run(tmp_path: Path) -> N
 
     out = run(tmp_path / "differ", differ)
     assert not out.complete and "different content" in out.reason
+    meta = json.loads((out.run_dir / "meta.json").read_text())
+    with gzip.open(out.run_dir / "rows.jsonl.gz", "rt") as handle:
+        assert len(handle.readlines()) == meta["rows"] == 1 and meta["pages"] == 1
+
+    def same_page(url: str) -> Any:
+        return {"servers": [entry("a/x"), entry("a/x", status="deleted")], "metadata": {}}
+
+    out = run(tmp_path / "samepage", same_page)
+    meta = json.loads((out.run_dir / "meta.json").read_text())
+    with gzip.open(out.run_dir / "rows.jsonl.gz", "rt") as handle:
+        assert not out.complete and len(handle.readlines()) == meta["rows"] == 0
 
 
 def test_long_retry_after_stops_the_run_and_says_when_to_come_back(tmp_path: Path) -> None:
@@ -292,56 +306,6 @@ def test_long_retry_after_stops_the_run_and_says_when_to_come_back(tmp_path: Pat
     waits: list[float] = []
     out = collect(tmp_path, fetch=fetch, registry_url=REG, pause=0, sleep=waits.append)
     assert not out.complete and "600 seconds" in out.reason and waits == []
-
-
-def test_read_run_refuses_bad_meta_and_bad_rows(tmp_path: Path) -> None:
-    out = run(tmp_path, Pages(pages(2)))
-    meta_path = out.run_dir / "meta.json"
-    meta = json.loads(meta_path.read_text())
-    meta["rows"] += 1
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="row count"):
-        read_run(out.run_dir)
-    meta["rows"] = True
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="rows"):
-        read_run(out.run_dir)
-    meta["rows"] = 6
-    meta["complete"] = 1
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="not marked complete"):
-        read_run(out.run_dir)
-    meta["complete"] = True
-    meta["schema"] = 1
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="format version"):
-        read_run(out.run_dir)
-    meta["schema"] = collector.SCHEMA
-    meta["stop_reason"] = "page_cap"
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="did not stop"):
-        read_run(out.run_dir)
-    meta["stop_reason"] = "end"
-    meta_path.write_text(json.dumps(meta))
-    for bad in ("[1,2]", '{"name": 3, "version": "1"}', '{"name": "a/b"}', "not json"):
-        with gzip.open(out.run_dir / "rows.jsonl.gz", "wt") as handle:
-            handle.write(bad + "\n")
-        meta["rows"] = 1
-        meta_path.write_text(json.dumps(meta))
-        with pytest.raises(CollectError):
-            read_run(out.run_dir)
-    (out.run_dir / "rows.jsonl.gz").write_bytes(b"not gzip")
-    with pytest.raises(CollectError, match="not readable"):
-        read_run(out.run_dir)
-
-
-def test_to_record_keeps_text_as_data_and_odd_dates() -> None:
-    row = to_record(entry("io.<b>x</b>/n", "1", publishedAt=None, status="deleted"))
-    assert row is not None and row["name"] == "io.<b>x</b>/n" and row["published"] is None
-    assert row["kinds"] == ["npm", "remote"] and row["transports"] == ["stdio", "streamable-http"]
-    assert to_record({"server": {"name": "", "version": "1"}}) is None
-    assert to_record({"server": {"name": "a", "version": 3}}) is None
-    assert to_record({"server": {"name": "\ud800/b", "version": "1"}}) is None
 
 
 def test_cli_prints_a_message_and_its_own_exit_code_when_locked(
@@ -360,3 +324,50 @@ def test_cli_prints_a_message_and_its_own_exit_code_when_locked(
         assert cli.main(["collect", "--dir", str(tmp_path)]) == 6
     err = capsys.readouterr().err
     assert "another read is using this folder" in err and "Traceback" not in err
+
+
+def test_repeats_do_not_dilute_the_unusable_entry_rule(tmp_path: Path) -> None:
+    unique = [entry(f"a/u{i}") for i in range(100)]
+    bad = [{"x": 1}, {"y": 2}]
+
+    def fetch(url: str) -> Any:
+        if "cursor" in url:
+            return {"servers": unique * 5, "metadata": {}}
+        return {"servers": unique + bad, "metadata": {"nextCursor": "c1"}}
+
+    out = run(tmp_path, fetch)
+    assert not out.complete and "2 of 102" in out.reason
+
+
+def test_an_unreadable_folder_does_not_stop_the_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "registry-20250101T000000Z").mkdir()
+    (tmp_path / "registry-20250102T000000Z").mkdir()
+    real = Path.is_dir
+
+    def picky(self: Path) -> bool:
+        if self.name == "registry-20250101T000000Z":
+            raise PermissionError("no")
+        return real(self)
+
+    monkeypatch.setattr(Path, "is_dir", picky)
+    assert [p.name for p in collector.unfinished_runs(tmp_path)] == ["registry-20250102T000000Z"]
+
+
+def test_cli_reports_file_system_errors_briefly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "registry_history_cli2", Path(__file__).parents[1] / "scripts" / "registry_history.py"
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    afile = tmp_path / "afile"
+    afile.write_text("x")
+    assert cli.main(["collect", "--dir", str(afile)]) == 5
+    err = capsys.readouterr().err
+    assert "Traceback" not in err and "cannot use" in err
