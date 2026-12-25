@@ -32,6 +32,10 @@ BASELINE_PATH = Path(__file__).resolve().parents[3] / "docs" / "regrade" / "base
 
 BASELINE_SCHEMA = "McpTrustRegradeBaselineV1"
 FROZEN_SCAN_DATE = "2026-07-04"
+# The frozen file is pinned by hash here, in code. A forged file cannot also forge this line
+# without showing up in a reviewed change. Changing the frozen file on purpose means
+# changing this constant in the same commit.
+FROZEN_SHA256 = "6a476cbe926e2a2f934dba7bfadcd4c1116739609fcff17480cc89188011e6de"
 
 
 class BaselineError(ValueError):
@@ -225,6 +229,9 @@ def main(argv: list[str] | None = None) -> int:
         BASELINE_PATH.write_text(render(baseline), encoding="utf-8")
         print(f"wrote {BASELINE_PATH.name}")
         return 0
+    if _sha256(BASELINE_PATH) != FROZEN_SHA256:
+        print("frozen baseline does not match its pinned hash")
+        return 1
     frozen = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
     missed = frozen_stands_alone(frozen)
     if missed:
