@@ -82,7 +82,7 @@ def read_run(run_dir: Path) -> Run:
     """Load a finished read. Refuses anything not marked complete or not matching its meta."""
     try:
         meta = json.loads((run_dir / META_NAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         raise CollectError("this folder has no readable metadata; it is not a snapshot") from None
     if not isinstance(meta, dict) or meta.get("complete") is not True:
         raise CollectError("this read is not marked complete; it is never compared")
@@ -111,7 +111,7 @@ def read_run(run_dir: Path) -> Run:
                 ):
                     raise CollectError("a row is not a record with a name and version; refused")
                 rows.append(row)
-    except (OSError, EOFError, ValueError, zlib.error):
+    except (OSError, EOFError, ValueError, zlib.error, RecursionError):
         raise CollectError("the data file is not readable; the read is refused") from None
     if len(rows) != meta["rows"]:
         raise CollectError("the data file does not match its row count; the read is refused")
