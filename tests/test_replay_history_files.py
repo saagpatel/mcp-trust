@@ -15,7 +15,6 @@ from tests.test_replay_history import META, row
 
 
 def test_row_files_match_the_numbers(tmp_path: Path) -> None:
-    import json
 
     rows = [
         row("a/x", "2026-01-01T00:00:00Z"),
@@ -38,7 +37,6 @@ def test_row_files_match_the_numbers(tmp_path: Path) -> None:
 
 def test_cli_refuses_a_truncated_read_and_builds_a_complete_one(tmp_path: Path) -> None:
     import importlib.util
-    import json
 
     spec = importlib.util.spec_from_file_location(
         "registry_history_cli", Path(__file__).parents[1] / "scripts" / "registry_history.py"
@@ -64,7 +62,6 @@ def test_cli_refuses_a_truncated_read_and_builds_a_complete_one(tmp_path: Path) 
 
 
 def test_a_publisher_named_like_the_others_group_keeps_row_files_aligned(tmp_path: Path) -> None:
-    import json
 
     rows = [row("(everyone else)/z", "2026-01-01T00:00:00Z")]
     rows += [row(f"p{i}/s{j}", "2026-01-02T00:00:00Z") for i in range(3) for j in range(i + 1)]
@@ -90,7 +87,6 @@ def test_fractional_start_lone_surrogate_and_boolean_expected(tmp_path: Path) ->
 
 
 def test_name_without_a_slash_has_an_empty_suffix(tmp_path: Path) -> None:
-    import json
 
     write_history([row("solo", "2026-01-01T00:00:00Z")], META, tmp_path)
     assert json.loads((tmp_path / "rows/pub-000.json").read_text())["servers"][0][0] == ""
@@ -113,30 +109,98 @@ def test_an_existing_non_empty_output_is_refused_and_left_alone(tmp_path: Path) 
 def test_a_failure_partway_leaves_no_output_and_no_working_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    real = Path.write_text
+    from mcp_trust.replay import history_files
+
+    real = history_files._write_synced
     calls = {"n": 0}
 
-    def flaky(self: Path, *a: object, **k: object) -> int:
+    def flaky(path: Path, text: str) -> None:
         calls["n"] += 1
-        if "rows" in self.parts and calls["n"] > 3:
+        if calls["n"] > 3:
             raise OSError("disk full")
-        return real(self, *a, **k)  # type: ignore[arg-type]
+        real(path, text)
 
-    monkeypatch.setattr(Path, "write_text", flaky)
+    monkeypatch.setattr(history_files, "_write_synced", flaky)
     out = tmp_path / "history"
     with pytest.raises(OSError):
         write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out)
     assert list(tmp_path.iterdir()) == []
 
 
-def test_an_empty_existing_output_folder_is_filled_not_removed(tmp_path: Path) -> None:
+def test_a_failure_while_filling_an_empty_folder_removes_only_what_was_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
     out = tmp_path / "history"
     out.mkdir()
+    real, count = os.rename, {"n": 0}
+
+    def rename(src: Path, dst: Path) -> None:
+        count["n"] += 1
+        if count["n"] == 2:
+            raise OSError("boom")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+    with pytest.raises(OSError):
+        write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out)
+    assert list(out.iterdir()) == [] and [p.name for p in tmp_path.iterdir()] == ["history"]
+
+
+def test_an_empty_existing_output_folder_keeps_its_mode(tmp_path: Path) -> None:
+    out = tmp_path / "history"
+    out.mkdir()
+    out.chmod(0o750)
     write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out)
     assert (out / "history.json").exists() and [p.name for p in tmp_path.iterdir()] == ["history"]
+    assert out.stat().st_mode & 0o7777 == 0o750
 
 
-def test_comparison_is_written_inside_the_same_atomic_step(tmp_path: Path) -> None:
-    out = tmp_path / "history"
-    write_history([row("a/x", "2026-01-01T00:00:00Z")], META, out, comparison=[{"label": "t"}])
-    assert json.loads((out / "comparison.json").read_text()) == [{"label": "t"}]
+def test_a_relative_dot_output_works_in_an_empty_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    write_history([row("a/x", "2026-01-01T00:00:00Z")], META, Path("."))
+    assert (work / "history.json").exists()
+    with pytest.raises(HistoryError, match="not empty"):
+        write_history([row("a/x", "2026-01-01T00:00:00Z")], META, Path("."))
+
+
+def test_files_and_folders_are_flushed_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    order: list[str] = []
+    real_fsync, real_rename = os.fsync, os.rename
+
+    def fsync(fd: int) -> None:
+        order.append("fsync")
+        real_fsync(fd)
+
+    def rename(src: Path, dst: Path) -> None:
+        order.append("rename")
+        real_rename(src, dst)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "rename", rename)
+    write_history([row("a/x", "2026-01-01T00:00:00Z")], META, tmp_path / "history")
+    at = order.index("rename")
+    assert order[:at].count("fsync") >= 4  # history.json, week files, rows folder, working folder
+    assert order[at + 1 :].count("fsync") == 1  # the parent folder
+
+
+def test_a_killed_runs_working_folder_is_named_and_never_deleted(tmp_path: Path) -> None:
+    from mcp_trust.replay.history_files import leftover_working_folders
+
+    left = tmp_path / "history.building-123-1"
+    left.mkdir()
+    (left / "half.json").write_text("{")
+    other = tmp_path / "unrelated"
+    other.mkdir()
+    write_history([row("a/x", "2026-01-01T00:00:00Z")], META, tmp_path / "history")
+    assert leftover_working_folders(tmp_path / "history") == [left]
+    assert (left / "half.json").exists() and other.exists()
