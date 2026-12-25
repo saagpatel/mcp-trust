@@ -1,0 +1,1 @@
+{"scan_status":"connected","schema":"McpTrustRawToolListV1","server_id":"made-up-shell","source":"made-up","tools":[{"description":"Execute a shell command and return its output.","inputSchema":{"properties":{"command":{"type":"string"}},"type":"object"},"name":"run_command"}]}

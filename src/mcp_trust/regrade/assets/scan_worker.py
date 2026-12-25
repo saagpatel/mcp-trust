@@ -60,6 +60,7 @@ def main(path: str) -> None:
                         "category": str(p.category),
                         "confidence": str(p.confidence),
                         "tool": p.tool_name,
+                        "evidence": [str(e) for e in p.evidence],
                     }
                     for p in permissions
                 ],

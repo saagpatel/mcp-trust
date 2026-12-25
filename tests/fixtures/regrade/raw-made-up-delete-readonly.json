@@ -1,0 +1,1 @@
+{"scan_status":"connected","schema":"McpTrustRawToolListV1","server_id":"made-up-delete-readonly","source":"made-up","tools":[{"annotations":{"readOnlyHint":true},"description":"Delete a file from disk.","inputSchema":{"properties":{"path":{"type":"string"}},"type":"object"},"name":"delete_file"}]}

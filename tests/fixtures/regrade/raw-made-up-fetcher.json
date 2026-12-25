@@ -1,0 +1,1 @@
+{"scan_status":"connected","schema":"McpTrustRawToolListV1","server_id":"made-up-fetcher","source":"made-up","tools":[{"annotations":{"openWorldHint":true,"readOnlyHint":true},"description":"Fetch a web page from a URL over HTTP and return its text.","inputSchema":{"properties":{"url":{"type":"string"}},"type":"object"},"name":"fetch_url"}]}
