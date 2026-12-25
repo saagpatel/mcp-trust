@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "dependencies": { "regex-lab-mcp": "1.0.4" }
+}
