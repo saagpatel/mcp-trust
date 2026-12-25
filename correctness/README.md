@@ -12,10 +12,12 @@ answers them well.
 - The package version is the one on the server's trust card.
 - Each question names the documented rule of the server that it rests on.
 - Two sources give the expected answer. Each is a separate computation, or a
-  published value. `python -m scripts.correctness.check` recomputes both for every
+  published value. For a quantity that exists only by definition, such as the imperial
+  gallon, they are two publications of that definition. `python -m scripts.correctness.check` recomputes both for every
   question and fails when either one differs from the stored answer.
 - Text, dates and yes-or-no answers must match exactly. Numbers must match
-  within 1e-9 of their size, contrast ratios within 0.01.
+  within 1e-9 of their size, contrast ratios within 0.0051,
+  which is what rounding to two decimals needs.
 - Where a server's documentation leaves room for another fair answer, the question
   is in the file with `thrown_out` and the reason. It never counts.
 

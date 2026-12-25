@@ -6,12 +6,13 @@ import calendar
 from datetime import date, timedelta
 from typing import Any
 
+SIGN = {"add": 1, "sub": -1}
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
 def _add_datetime(args: dict[str, Any]) -> date:
     start = date.fromisoformat(args["start"])
-    sign = -1 if args.get("op") == "sub" else 1
+    sign = SIGN[args.get("op", "add")]
     months = start.year * 12 + start.month - 1
     months += sign * (args.get("years", 0) * 12 + args.get("months", 0))
     year, month = months // 12, months % 12 + 1
@@ -58,7 +59,7 @@ def from_julian_day(number: int) -> tuple[int, int, int]:
 
 def _add_julian(args: dict[str, Any]) -> int:
     year, month, day = _split(args["start"])
-    sign = -1 if args.get("op") == "sub" else 1
+    sign = SIGN[args.get("op", "add")]
     month += sign * (args.get("years", 0) * 12 + args.get("months", 0))
     while month > 12:
         year, month = year + 1, month - 12

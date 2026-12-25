@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import colorsys
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from typing import Any
@@ -24,11 +23,19 @@ def _wcag_luminance(color: str) -> float:
 
 
 def linear(channel: int) -> Decimal:
-    """IEC 61966-2-1 decoding of one 8-bit channel, to 40 digits."""
-    c = Decimal(channel) / 255
-    if c <= Decimal("0.04045"):
-        return c / Decimal("12.92")
-    return ((c + Decimal("0.055")) / Decimal("1.055")) ** Decimal("2.4")
+    """Linear light of one 8-bit channel, by searching for the value that encodes to it.
+
+    This uses the encoding formula of IEC 61966-2-1, not the decoding one that WCAG prints.
+    """
+    wanted, low, high = Decimal(channel) / 255, Decimal(0), Decimal(1)
+    for _ in range(100):
+        middle = (low + high) / 2
+        if middle <= Decimal("0.0031308"):
+            encoded = middle * Decimal("12.92")
+        else:
+            encoded = Decimal("1.055") * middle ** (1 / Decimal("2.4")) - Decimal("0.055")
+        low, high = (middle, high) if encoded <= wanted else (low, middle)
+    return low
 
 
 def _solve(matrix: list[list[Fraction]], right: list[Fraction]) -> list[Fraction]:
@@ -70,29 +77,6 @@ def _ratio_derived(args: dict[str, Any]) -> Decimal:
         return (light + Decimal("0.05")) / (dark + Decimal("0.05"))
 
 
-def _hsl_text(args: dict[str, Any]) -> str:
-    hue, light, saturation = colorsys.rgb_to_hls(*(c / 255 for c in channels(args["input"])))
-    return f"hsl({hue * 360:.2f}, {saturation * 100:.2f}%, {light * 100:.2f}%)"
-
-
-def _hsl_fractions(args: dict[str, Any]) -> str:
-    """The CSS Color 4 definition of HSL in exact fractions, rounded only at the end."""
-    red, green, blue = (Fraction(c, 255) for c in channels(args["input"]))
-    high, low = max(red, green, blue), min(red, green, blue)
-    light, spread = (high + low) / 2, high - low
-    hue = saturation = Fraction(0)
-    if spread:
-        saturation = (high - light) / min(light, 1 - light)
-        if high == red:
-            hue = (green - blue) / spread + (6 if green < blue else 0)
-        elif high == green:
-            hue = (blue - red) / spread + 2
-        else:
-            hue = (red - green) / spread + 4
-    shown = [f"{float(round(value, 2)):.2f}" for value in (hue * 60, saturation * 100, light * 100)]
-    return f"hsl({shown[0]}, {shown[1]}%, {shown[2]}%)"
-
-
 A = "WCAG 2 relative luminance formula"
 B = "luminance derived from the sRGB primaries and D65 white"
 
@@ -112,5 +96,4 @@ CHECKS = {
     "contrast_3": _at_least("3"),
     "contrast_4.5": _at_least("4.5"),
     "contrast_7": _at_least("7"),
-    "hsl": ("Python colorsys", _hsl_text, "CSS Color 4 definition in fractions", _hsl_fractions),
 }

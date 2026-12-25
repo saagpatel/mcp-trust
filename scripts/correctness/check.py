@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts.correctness import colors, dates, units
+from scripts.correctness import colors, dates, tools, units
 
 ROOT = Path(__file__).resolve().parents[2]
 QUESTIONS = ROOT / "correctness" / "questions"
@@ -61,9 +61,9 @@ def _is_text(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def check_question(question: dict[str, Any], tools: set[str]) -> list[str]:
+def check_question(question: dict[str, Any], listed: set[str]) -> list[str]:
     """Problems with one question. An empty list means that it is sound."""
-    if question.get("tool") not in tools:
+    if question.get("tool") not in listed:
         return ["the server's trust card does not list this tool"]
     if not _is_text(question.get("rule")):
         return ["names no documented rule"]
@@ -74,6 +74,13 @@ def check_question(question: dict[str, Any], tools: set[str]) -> list[str]:
     check = CHECKS.get(question.get("check", ""))
     if check is None:
         return ["names no known check"]
+    fit = tools.FITS.get((question["tool"], question["check"]))
+    if fit is None:
+        return ["the check does not fit the tool"]
+    if set(question.get("arguments") or {}) - fit[0]:
+        return ["has an argument that the check does not know"]
+    if question.get("read") != fit[1]:
+        return ["reads another part of the reply than the check computes"]
     problems = []
     if question.get("sources") != [check.source_a, check.source_b]:
         problems.append("sources do not name the two computations")
@@ -89,7 +96,11 @@ def check_question(question: dict[str, Any], tools: set[str]) -> list[str]:
         (check.source_a, check.compute_a),
         (check.source_b, check.compute_b),
     ):
-        answer = compute(question["arguments"])
+        try:
+            answer = compute(question["arguments"])
+        except (ArithmeticError, LookupError, TypeError, ValueError) as error:
+            problems.append(f"{source} cannot use these arguments: {error!r}")
+            continue
         if not agrees(answer, question["expected"], tolerance, check.share):
             problems.append(f"{source} gives {answer!r}, not {question['expected']!r}")
     return problems
@@ -112,9 +123,9 @@ def check_file(path: Path) -> list[str]:
     ids = [question.get("id") for question in questions]
     if len(set(ids)) != len(ids) or not all(_is_text(name) for name in ids):
         problems.append("question ids are missing or repeated")
-    tools = {tool["name"] for tool in pin["tools"]}
+    listed = {tool["name"] for tool in pin["tools"]}
     for question in questions:
-        problems += [f"{question.get('id')}: {text}" for text in check_question(question, tools)]
+        problems += [f"{question.get('id')}: {text}" for text in check_question(question, listed)]
     return [f"{path.name}: {text}" for text in problems]
 
 

@@ -42,6 +42,12 @@ def test_both_sources_give_every_expected_answer(path: Any) -> None:
         ({"tolerance": {}}, "no usable tolerance"),
         ({"rule": " "}, "no documented rule"),
         ({"tool": "absent"}, "does not list this tool"),
+        ({"arguments": {"start": "1900-02-28", "day": 1}}, "argument that the check does not know"),
+        ({"arguments": {"start": "1900-02-28", "op": "subtract"}}, "cannot use these arguments"),
+        ({"arguments": {}}, "cannot use these arguments"),
+        ({"check": "contrast"}, "does not fit the tool"),
+        ({"read": None}, "reads another part"),
+        ({"read": {"from": "structured", "path": ["weekday"]}}, "reads another part"),
         ({"thrown_out": "unclear"}, "must not carry an expected answer"),
     ],
 )
@@ -86,3 +92,9 @@ def test_julian_days_agree_with_datetime_over_many_dates() -> None:
 
 def test_derived_luminance_weights_round_to_the_wcag_ones() -> None:
     assert [round(float(w), 4) for w in colors.primary_luminances()] == [0.2126, 0.7152, 0.0722]
+
+
+def test_units_of_different_kinds_do_not_convert() -> None:
+    question, tools = _question("nanocalcs-calculators", "us-gallon")
+    question["arguments"]["to"] = "kg"
+    assert "cannot use these arguments" in " ".join(check.check_question(question, tools))
