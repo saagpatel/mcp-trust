@@ -178,7 +178,7 @@ def test_the_page_command_builds_the_comparison_from_the_read_and_refuses_bad_in
     assert spec and spec.loader
     cli = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cli)
-    setattr(cli, "CHECKS", (CHECK,))
+    cli.__dict__["CHECKS"] = (CHECK,)
     assert weekly(tmp_path, SECOND, T2) == 0
     run_dir = sorted(tmp_path.glob("registry-*"))[-1]
     site = tmp_path / "site"
