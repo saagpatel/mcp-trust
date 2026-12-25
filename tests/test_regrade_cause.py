@@ -24,29 +24,53 @@ def receipt(server: str) -> dict[str, Any]:
 
 
 def entry(server: str, label: str) -> dict[str, Any]:
-    r = receipt(server)
-    return cz.entry_from_run(server, r["runs"][label], input_sha256=r["input_sha256"])
+    return cz.entry_from_receipt(receipt(server), label, slug=server)
 
 
-def test_cause_table_for_two_seven_to_three_zero() -> None:
+def calibrated(e: dict[str, Any]) -> dict[str, Any]:
+    """The same numbers treated as calibrated, to test the cause text itself."""
+    return {**e, "calibrated": True}
+
+
+def test_cause_table_shows_three_point_scanner_letters_as_not_comparable() -> None:
     slugs = [h.load_raw(p)["server_id"] for p in RAW]
     olds = {s: entry(s, "v2_7") for s in slugs}
     news = {s: entry(s, "v3_0") for s in slugs}
     rows = {r["slug"]: r for r in cz.build_table(olds, news)}
     clock = rows["made-up-clock"]
-    assert (clock["old_letter"], clock["new_letter"], clock["changed"]) == ("B", "A", True)
-    assert "scanner changed from 2.7.0 to 3.0.0 on the same tool list" in clock["cause"]
-    assert "resting on missing labels" in clock["cause"]
-    ro = rows["made-up-delete-readonly"]
-    assert ro["changed"] and "critical findings 0 to 1" in ro["cause"]
-    assert rows["made-up-reader"]["changed"] is False
+    assert (clock["old_letter"], clock["new_letter"], clock["changed"]) == (
+        "B",
+        cz.NOT_COMPARABLE,
+        None,
+    )
+    assert clock["new_danger"] is None and "not calibrated" in clock["cause"]
+    assert rows["made-up-reader"]["new_letter"] == cz.NOT_COMPARABLE
     for slug in NEVER_GRADED:
         r = rows[slug]
         assert r["new_letter"] == r["old_letter"] == h.NOT_TESTED and r["changed"] is None
         assert r["cause"].startswith("Not tested:") and r["new_danger"] is None
-    for r in rows.values():
-        assert r["cause"]
-    assert "| made-up-clock | B | A | 2.10 | 0.00 |" in cz.render_markdown(list(rows.values()))
+    text = cz.render_markdown(list(rows.values()))
+    assert text.startswith("**Not for publication.**")
+    assert "| made-up-clock | B | not comparable | 2.10 | - |" in text
+    assert "6.12" not in text and "1.08" not in text  # the 3.x numbers stay in the receipts
+
+
+def test_cause_text_names_the_measured_changes_between_calibrated_results() -> None:
+    old, new = entry("made-up-clock", "v2_7"), calibrated(entry("made-up-clock", "v3_0"))
+    row = cz.row(old, new, slug="made-up-clock")
+    assert (row["old_letter"], row["new_letter"], row["changed"]) == ("B", "A", True)
+    assert "scanner changed from 2.7.0 to 3.0.0 on the same tool list" in row["cause"]
+    assert "resting on missing labels" in row["cause"]
+    ro = cz.row(
+        entry("made-up-delete-readonly", "v2_7"),
+        calibrated(entry("made-up-delete-readonly", "v3_0")),
+        slug="made-up-delete-readonly",
+    )
+    assert ro["changed"] and "critical findings 0 to 1" in ro["cause"]
+    same = cz.row(
+        entry("made-up-reader", "v2_7"), entry("made-up-reader", "v2_7"), slug="made-up-reader"
+    )
+    assert same["changed"] is False and same["cause"] == "Same letter and score."
 
 
 def test_a_change_without_any_measured_cause_is_an_error() -> None:
@@ -60,15 +84,87 @@ def test_a_change_without_any_measured_cause_is_an_error() -> None:
 
 
 def test_a_bridge_run_separates_tool_changes_from_scanner_changes() -> None:
-    old = entry("made-up-clock", "v2_7")
-    old = {**old, "input_sha256": None}
+    old = {**entry("made-up-clock", "v2_7"), "input_sha256": None}
     bridge = entry("made-up-clock", "v2_7")
-    new = entry("made-up-clock", "v3_0")
+    new = calibrated(entry("made-up-clock", "v3_0"))
     text = cz.explain(old, new, bridge)
     assert "scanner changed from 2.7.0 to 3.0.0 on the same list" in text
     assert "tool list changed" not in text
-    no_bridge = cz.explain(old, new)
-    assert "cannot be told apart" in no_bridge
+    assert "cannot be told apart" in cz.explain(old, new)
+    moved = {**bridge, "grade": "C", "danger_score": 4.2}
+    assert "The July scanner scores today's list differently" in cz.explain(old, new, moved)
+
+
+def test_a_result_cannot_appear_under_another_servers_name() -> None:
+    sql = entry("made-up-sql", "v2_7")
+    with pytest.raises(cz.CauseError, match="put on this row"):
+        cz.row(entry("made-up-reader", "v2_7"), sql, slug="made-up-reader")
+    with pytest.raises(cz.CauseError, match="belongs to"):
+        cz.entry_from_receipt(receipt("made-up-sql"), "v2_7", slug="made-up-reader")
+    with pytest.raises(cz.CauseError, match="put on this row"):
+        cz.build_table({"made-up-reader": entry("made-up-reader", "v2_7")}, {"made-up-reader": sql})
+
+
+def test_receipts_for_real_entries_need_a_recorded_list_and_a_fresh_scan() -> None:
+    base = receipt("made-up-reader")
+    for slug, source, message in (
+        ("mcp-reference-time", "made-up", "made-up list under a real"),
+        ("mcp-archived-sqlite", "recorded", "policy blocks"),
+    ):
+        forged = {**base, "server_id": slug, "source": source}
+        with pytest.raises(cz.CauseError, match=message):
+            cz.entry_from_receipt(forged, "v2_7", slug=slug)
+    ok = {**base, "server_id": "mcp-reference-time", "source": "recorded"}
+    assert cz.entry_from_receipt(ok, "v2_7", slug="mcp-reference-time")["grade"] == "A"
+    wrong = {**base, "schema": "other"}
+    with pytest.raises(cz.CauseError, match="not a side-by-side"):
+        cz.entry_from_receipt(wrong, "v2_7", slug="made-up-reader")
+
+
+def test_a_letter_that_does_not_follow_from_the_numbers_is_refused() -> None:
+    forged = receipt("made-up-sql")
+    forged["runs"]["v2_7"]["grade"] = "A"
+    with pytest.raises(cz.CauseError, match="does not follow"):
+        cz.entry_from_receipt(forged, "v2_7", slug="made-up-sql")
+    forged = receipt("made-up-sql")
+    forged["runs"]["v2_7"]["danger_score"] = 1.0
+    with pytest.raises(cz.CauseError, match="does not follow"):
+        cz.entry_from_receipt(forged, "v2_7", slug="made-up-sql")
+    forged = receipt("made-up-sql")
+    del forged["runs"]["v2_7"]["dimensions"]["exfiltration"]
+    with pytest.raises(cz.CauseError, match="worked out again"):
+        cz.entry_from_receipt(forged, "v2_7", slug="made-up-sql")
+
+
+def test_only_the_order_changing_is_the_same_letter_and_score(tmp_path: Path) -> None:
+    raw = json.loads((FIX / "raw-made-up-clock.json").read_text(encoding="utf-8"))
+    flipped = {**raw, "tools": list(reversed(raw["tools"]))}
+    paths = []
+    for name, data in (("a", raw), ("b", flipped)):
+        p = tmp_path / f"{name}.json"
+        p.write_text(json.dumps(data), encoding="utf-8")
+        paths.append(p)
+
+    def scanner(path: Path) -> dict[str, Any]:
+        out = receipt("made-up-clock")["runs"]["v2_7"]
+        return {
+            "scanner_version": "2.7.0",
+            "dimensions": out["dimensions"],
+            "annotation_coverage": out["annotation_coverage"],
+            "findings": [
+                {k: f[k] for k in ("rule_id", "category", "confidence", "tool", "evidence")}
+                for f in out["findings"]
+            ],
+            "input_sha256": h.tools_sha256(json.loads(path.read_text())["tools"]),
+            "python": "3.15",
+            "dependencies": {},
+        }
+
+    a, b = (h.side_by_side(p, {"x": (scanner, None)}) for p in paths)
+    assert a["input_sha256"] == b["input_sha256"]
+    old, new = (cz.entry_from_receipt(r, "x", slug="made-up-clock") for r in (a, b))
+    row = cz.row(old, new, slug="made-up-clock")
+    assert row["cause"] == "Same letter and score." and row["changed"] is False
 
 
 def july_entries() -> dict[str, dict[str, Any]]:
@@ -100,7 +196,7 @@ def test_without_a_fresh_result_the_july_letter_is_never_shown_as_new() -> None:
 def test_unchanged_july_results_show_no_change_and_changed_ones_need_a_cause() -> None:
     olds = july_entries()
     same = cz.build_table(olds, fresh(olds))
-    assert {r["cause"] for r in same} == {"No change."}
+    assert {r["cause"] for r in same} == {"Same letter and score."}
     moved = fresh(olds)
     victim = "mcp-reference-time"
     moved[victim]["dimensions"]["file_access"] = 6.0
@@ -141,10 +237,10 @@ def test_a_bridge_that_does_not_match_is_an_error_not_ignored() -> None:
 def test_a_rounded_score_is_not_a_change() -> None:
     old = {**entry("made-up-reader", "v2_7"), "danger_score": 1.2, "scanner_version": "2.4.0"}
     new = {**entry("made-up-reader", "v2_7"), "danger_score": 1.2004, "scanner_version": "2.4.0"}
-    assert cz.explain(old, new) == "No change."
+    assert cz.explain(old, new) == "Same letter and score."
     old5 = {**old, "danger_score": 5.15}
     new5 = {**new, "danger_score": 5.145}
-    assert cz.explain(old5, new5) == "No change."
+    assert cz.explain(old5, new5) == "Same letter and score."
 
 
 def test_unusable_results_are_not_tested_rows() -> None:
@@ -160,6 +256,20 @@ def test_unusable_results_are_not_tested_rows() -> None:
         cz.entry_from_baseline({"slug": "x", "tool_count": 0})
 
 
+def test_markdown_cells_escape_every_special_character() -> None:
+    row = {
+        "slug": "a",
+        "old_letter": "B",
+        "new_letter": "A",
+        "old_danger": 1.0,
+        "new_danger": 1.0,
+        "cause": "back\\slash [link](x) ![img](y) `code` a|b",
+    }
+    line = cz.render_markdown([row]).strip().split("\n")[-1]
+    for raw_char in ("\\\\", "\\[", "\\]", "\\!", "\\`", "\\|"):
+        assert raw_char in line
+
+
 def test_markdown_cells_cannot_forge_rows_or_html() -> None:
     row = {
         "slug": "a|b",
@@ -170,5 +280,61 @@ def test_markdown_cells_cannot_forge_rows_or_html() -> None:
         "cause": "x |\n| forged | F | A | 9.00 | 0.00 | <img src=x onerror=alert(1)>",
     }
     text = cz.render_markdown([row])
-    assert len(text.strip().split("\n")) == 3
+    assert len(text.strip().split("\n")) == 5  # note, blank, header, separator, one row
     assert "<img" not in text and "a\\|b" in text
+
+
+def test_a_recorded_list_outside_the_rescannable_set_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(withheld, "rescannable_published", lambda: {"mcp-reference-fetch"})
+    forged = {**receipt("made-up-reader"), "server_id": "mcp-reference-time", "source": "recorded"}
+    with pytest.raises(cz.CauseError, match="may not be rescanned"):
+        cz.entry_from_receipt(forged, "v2_7", slug="mcp-reference-time")
+
+
+def test_command_builds_the_table_and_never_overwrites(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    recorded = str(FIX / "recorded")
+    out = tmp_path / "table.md"
+    args = ["--old-receipts", recorded, "--old-label", "v2_7"]
+    args += ["--new-receipts", recorded, "--new-label", "v3_0", "--out", str(out)]
+    assert cz.main(args) == 0
+    text = out.read_text(encoding="utf-8")
+    assert (
+        text.startswith("**Not for publication.**")
+        and "| made-up-clock | B | not comparable" in text
+    )
+    assert cz.main(args) == 1 and out.read_text(encoding="utf-8") == text
+
+
+def test_command_with_the_july_baseline_shows_every_entry_as_not_tested(tmp_path: Path) -> None:
+    out = tmp_path / "table.md"
+    code = cz.main(["--new-receipts", str(tmp_path), "--out", str(out)])
+    rows = [r for r in out.read_text(encoding="utf-8").splitlines() if r.startswith("| ")][1:]
+    assert code == 0 and len(rows) == 23
+    assert all("| not tested |" in r and "Not tested:" in r for r in rows)
+
+
+def test_command_fails_on_a_receipt_for_another_server(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    wrong = receipt("made-up-sql")
+    (tmp_path / "made-up-clock.json").write_text(json.dumps(wrong), encoding="utf-8")
+    out = tmp_path / "t.md"
+    code = cz.main(
+        [
+            "--old-receipts",
+            str(FIX / "recorded"),
+            "--old-label",
+            "v2_7",
+            "--new-receipts",
+            str(tmp_path),
+            "--new-label",
+            "v2_7",
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 1 and not out.exists() and "belongs to" in capsys.readouterr().out

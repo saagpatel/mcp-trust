@@ -13,13 +13,17 @@ Rules the generator enforces:
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
+from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
+from mcp_trust.core.models import RiskSummary, Severity
 from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import withheld
-from mcp_trust.regrade.harness import NOT_TESTED
+from mcp_trust.regrade.harness import NOT_TESTED, RECEIPT_SCHEMA
 
 # July scores are stored with two decimals, harness scores with four.
 _EPS = 0.0051
@@ -37,10 +41,58 @@ class CauseError(ValueError):
     """A change in letter or score has no measured cause."""
 
 
-def entry_from_run(
-    slug: str, run: Mapping[str, Any], *, input_sha256: str | None = None
-) -> dict[str, Any]:
-    return {**run, "slug": slug, "input_sha256": input_sha256}
+NOT_COMPARABLE = "not comparable"
+
+
+def entry_from_receipt(receipt: Mapping[str, Any], label: str, *, slug: str) -> dict[str, Any]:
+    """One scanner's entry, built only from a whole receipt that belongs to ``slug``.
+
+    Refuses a receipt for another server, a made-up list under a real entry's name, a
+    recorded list for an entry that may not be rescanned, and a result whose letter or
+    score does not follow from its own numbers.
+    """
+    if receipt.get("schema") != RECEIPT_SCHEMA:
+        raise CauseError(f"{slug}: not a side-by-side receipt")
+    if receipt.get("server_id") != slug:
+        raise CauseError(f"{slug}: the receipt belongs to {receipt.get('server_id')!r}")
+    if slug in withheld.withheld_slugs():
+        raise CauseError("a withheld entry never appears in the table")
+    if slug in bl._load_json(bl.REFRESH_POLICY_PATH)["blocked"]:
+        raise CauseError(f"{slug}: the refresh policy blocks this entry, so it has no fresh scan")
+    real = slug in withheld.catalog_slugs()
+    if receipt.get("source") == "made-up" and real:
+        raise CauseError(f"{slug}: a made-up list under a real entry's name")
+    if receipt.get("source") == "recorded" and slug not in withheld.rescannable_published():
+        raise CauseError(f"{slug}: a recorded list for an entry that may not be rescanned")
+    run = receipt.get("runs", {}).get(label)
+    if not isinstance(run, Mapping):
+        raise CauseError(f"{slug}: the receipt has no run labelled {label!r}")
+    entry = {
+        **run,
+        "slug": slug,
+        "source": receipt["source"],
+        "input_sha256": receipt.get("input_sha256"),
+    }
+    if run.get("status") == "graded":
+        _recheck_letter(entry)
+    return entry
+
+
+def _recheck_letter(entry: Mapping[str, Any]) -> None:
+    """Work the letter and score out again from the numbers; refuse a mismatch."""
+    try:
+        by_severity = {Severity(k): v for k, v in entry["findings_by_severity"].items()}
+        risk = RiskSummary(
+            composite=0,
+            findings_by_severity=by_severity,
+            annotation_coverage=entry["annotation_coverage"],
+            **{d: entry["dimensions"][d] for d in DANGER_DIMENSIONS},
+        )
+        letter, score = str(grade(risk)), round(danger_score(risk), 4)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise CauseError(f"{entry['slug']}: the result cannot be worked out again") from exc
+    if letter != entry.get("grade") or score != entry.get("danger_score"):
+        raise CauseError(f"{entry['slug']}: the letter or score does not follow from the numbers")
 
 
 def entry_from_baseline(server: Mapping[str, Any]) -> dict[str, Any]:
@@ -57,6 +109,8 @@ def entry_from_baseline(server: Mapping[str, Any]) -> dict[str, Any]:
         "dimensions": dict(server["dimensions"]),
         "findings": None,
         "input_sha256": None,
+        "calibrated": True,
+        "source": "baseline",
     }
 
 
@@ -144,7 +198,7 @@ def explain(
 ) -> str:
     """One sentence of measured cause for a graded old/new pair. Raises if none exists."""
     if not _differs(old, new):
-        return "No change."
+        return "Same letter and score."
     old_v, new_v = old["scanner_version"], new["scanner_version"]
     engine_changed = old_v != new_v
     same_input = old["input_sha256"] is not None and old["input_sha256"] == new["input_sha256"]
@@ -168,7 +222,7 @@ def explain(
             )
         parts = []
         if _differs(old, bridge):
-            parts.append(_step(old, bridge, "The tool list changed"))
+            parts.append(_step(old, bridge, "The July scanner scores today's list differently"))
         if _differs(bridge, new):
             parts.append(
                 _step(bridge, new, f"The scanner changed from {old_v} to {new_v} on the same list")
@@ -206,6 +260,9 @@ def row(
     """One table row. ``old`` is the earlier result, ``new`` the fresh one (or None)."""
     if slug in withheld.withheld_slugs():
         raise CauseError("a withheld entry never appears in the table")
+    for side in (old, new, bridge):
+        if side is not None and side.get("slug") != slug:
+            raise CauseError(f"{slug}: a result for {side.get('slug')!r} was put on this row")
     if _graded(new) and not isinstance(new.get("input_sha256"), str):
         raise CauseError(f"{slug}: a fresh result must carry the hash of its saved tool list")
     base: dict[str, Any] = {
@@ -219,6 +276,24 @@ def row(
     if not _graded(new):
         why = (new or {}).get("reason") or reason or "no fresh scan on record"
         return {**base, "cause": f"Not tested: {why}."}
+    if new.get("calibrated") is not True or (_graded(old) and old.get("calibrated") is not True):
+        scanner = (
+            new["scanner_version"] if new.get("calibrated") is not True else old["scanner_version"]
+        )
+        return {
+            **base,
+            "new_letter": NOT_COMPARABLE if new.get("calibrated") is not True else new["grade"],
+            "old_letter": NOT_COMPARABLE
+            if _graded(old) and old.get("calibrated") is not True
+            else base["old_letter"],
+            "old_danger": None
+            if _graded(old) and old.get("calibrated") is not True
+            else base["old_danger"],
+            "cause": (
+                f"Scanner {scanner} grades on a scale the public rubric is not calibrated for, "
+                "so its letter is not shown. The numbers are in the receipt."
+            ),
+        }
     base["new_letter"] = new["grade"]
     base["new_danger"] = new["danger_score"]
     if not _graded(old):
@@ -228,7 +303,7 @@ def row(
     base["cause"] = explain(old, new, bridge)
     if (base["changed"] or abs(old["danger_score"] - new["danger_score"]) > _EPS) and base[
         "cause"
-    ] == "No change.":
+    ] == "Same letter and score.":
         raise CauseError(f"{slug}: change without cause")
     return base
 
@@ -257,12 +332,17 @@ def build_table(
 def render_markdown(rows: list[dict[str, Any]]) -> str:
     def cell(text: Any) -> str:
         out = " ".join(str(text).split())
-        return out.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+        for ch in ("\\", "|", "[", "]", "!", "`"):
+            out = out.replace(ch, "\\" + ch)
+        return out.replace("<", "&lt;").replace(">", "&gt;")
 
     def num(v: float | None) -> str:
         return "-" if v is None else f"{v:.2f}"
 
     lines = [
+        "**Not for publication.** A working comparison for the operator. Letters from a scanner "
+        "the public rubric is not calibrated for (3.x) are shown as not comparable.",
+        "",
         "| Server | Old | New | Old danger | New danger | Cause |",
         "|---|---|---|---|---|---|",
     ]
@@ -272,3 +352,60 @@ def render_markdown(rows: list[dict[str, Any]]) -> str:
             f"| {num(r['old_danger'])} | {num(r['new_danger'])} | {cell(r['cause'])} |"
         )
     return "\n".join(lines) + "\n"
+
+
+def _receipt_entries(directory: Path, label: str, slugs: list[str]) -> dict[str, dict[str, Any]]:
+    out = {}
+    for slug in slugs:
+        path = directory / f"{slug}.json"
+        if path.exists():
+            out[slug] = entry_from_receipt(json.loads(path.read_text("utf-8")), label, slug=slug)
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Build the cause table (Markdown) from a folder of new receipts.
+
+    The earlier side is the frozen July baseline unless --old-receipts is given. An entry
+    with no new receipt is shown as not tested, with the policy reason.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(description=main.__doc__)
+    parser.add_argument("--new-receipts", type=Path, required=True)
+    parser.add_argument("--new-label", default="new")
+    parser.add_argument("--old-receipts", type=Path)
+    parser.add_argument("--old-label", default="old")
+    parser.add_argument("--bridge-receipts", type=Path, help="earlier scanner on the new lists")
+    parser.add_argument("--bridge-label", default="old")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    if args.out.exists():
+        print(f"FAILED: {args.out} already exists; the table is never overwritten")
+        return 1
+    try:
+        if args.old_receipts is None:
+            frozen = json.loads(bl.BASELINE_PATH.read_text(encoding="utf-8"))
+            olds = {s["slug"]: entry_from_baseline(s) for s in frozen["servers"]}
+        else:
+            stems = sorted(p.stem for p in args.old_receipts.glob("*.json"))
+            olds = _receipt_entries(args.old_receipts, args.old_label, stems)
+        slugs = sorted(olds)
+        news = _receipt_entries(args.new_receipts, args.new_label, slugs)
+        bridges = (
+            _receipt_entries(args.bridge_receipts, args.bridge_label, slugs)
+            if args.bridge_receipts
+            else {}
+        )
+        table = render_markdown(build_table(olds, news, bridges, policy_reasons()))
+    except (CauseError, ValueError, OSError) as exc:
+        print(f"FAILED: {type(exc).__name__}: {exc}")
+        return 1
+    with args.out.open("x", encoding="utf-8") as handle:  # never overwrite
+        handle.write(table)
+    print(args.out)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

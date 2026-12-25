@@ -1,9 +1,10 @@
 {
  "analysis_only": "no server was started; the scanner read the saved tool list",
- "input_sha256": "28555b2d0f14e34f8951b0bc24dc4eb68727a8cb67a458524beb1f26c8f39d0a",
+ "input_sha256": "63c2459393ea24df8e4fe51dd615298f4cfff2c4674673ad4864111fa14be8bf",
  "runs": {
   "v2_7": {
    "annotation_coverage": 0.0,
+   "calibrated": true,
    "critical_findings": 0,
    "danger_score": 8.1,
    "dimensions": {
@@ -12,6 +13,49 @@
     "file_access": 0.0,
     "network_access": 1.5,
     "shell_execution": 2.7
+   },
+   "environment": {
+    "dependencies": {
+     "PyJWT": "2.15.1",
+     "PyYAML": "6.0.5",
+     "Pygments": "2.21.1",
+     "annotated-types": "0.8.0",
+     "anyio": "4.16.0",
+     "attrs": "26.1.0",
+     "certifi": "2026.11.20",
+     "cffi": "2.1.1",
+     "click": "8.5.1",
+     "cryptography": "50.0.2",
+     "h11": "0.16.0",
+     "httpcore": "1.0.9",
+     "httpx": "0.29.0",
+     "httpx-sse": "0.4.3",
+     "idna": "3.22",
+     "json5": "0.17.3",
+     "jsonschema": "4.26.0",
+     "jsonschema-specifications": "2025.9.1",
+     "markdown-it-py": "4.4.0",
+     "mcp": "1.30.0",
+     "mcp-audits": "2.7.0",
+     "mdurl": "0.1.2",
+     "pycparser": "3.12",
+     "pydantic": "2.14.4",
+     "pydantic-settings": "2.16.4",
+     "pydantic_core": "2.50.5",
+     "python-dotenv": "1.2.4",
+     "python-multipart": "0.0.37",
+     "referencing": "0.37.0",
+     "rich": "15.0.0",
+     "rpds-py": "2026.12.2",
+     "sse-starlette": "4.0.1",
+     "starlette": "1.11.2",
+     "typing-inspection": "0.4.5",
+     "typing_extensions": "4.16.0",
+     "uvicorn": "0.58.0"
+    },
+    "python": "3.15.0",
+    "requirement": "mcp-audits==2.7.0",
+    "requirement_sha256": null
    },
    "findings": [
     {
@@ -61,11 +105,13 @@
     "medium": 1
    },
    "grade": "F",
+   "input_sha256": "63c2459393ea24df8e4fe51dd615298f4cfff2c4674673ad4864111fa14be8bf",
    "scanner_version": "2.7.0",
    "status": "graded"
   },
   "v3_0": {
    "annotation_coverage": 0.0,
+   "calibrated": false,
    "critical_findings": 0,
    "danger_score": 6.0,
    "dimensions": {
@@ -74,6 +120,48 @@
     "file_access": 0.0,
     "network_access": 0.0,
     "shell_execution": 2.7
+   },
+   "environment": {
+    "dependencies": {
+     "PyJWT": "2.15.1",
+     "PyYAML": "6.0.5",
+     "Pygments": "2.21.1",
+     "annotated-types": "0.8.0",
+     "anyio": "4.16.0",
+     "attrs": "26.1.0",
+     "cffi": "2.1.1",
+     "click": "8.5.1",
+     "cryptography": "50.0.2",
+     "h11": "0.16.0",
+     "httpcore2": "2.18.2",
+     "httpx2": "2.18.2",
+     "idna": "3.22",
+     "json5": "0.17.3",
+     "jsonschema": "4.26.0",
+     "jsonschema-specifications": "2025.9.1",
+     "markdown-it-py": "4.4.0",
+     "mcp": "2.4.1",
+     "mcp-audits": "3.0.0",
+     "mcp-types": "2.4.1",
+     "mdurl": "0.1.2",
+     "opentelemetry-api": "1.46.2",
+     "pycparser": "3.12",
+     "pydantic": "2.14.4",
+     "pydantic_core": "2.50.5",
+     "python-multipart": "0.0.37",
+     "referencing": "0.37.0",
+     "rich": "15.0.0",
+     "rpds-py": "2026.12.2",
+     "sse-starlette": "4.0.1",
+     "starlette": "1.11.2",
+     "truststore": "0.10.5",
+     "typing-inspection": "0.4.5",
+     "typing_extensions": "4.16.0",
+     "uvicorn": "0.58.0"
+    },
+    "python": "3.15.0",
+    "requirement": "mcp-audits==3.0.0",
+    "requirement_sha256": null
    },
    "findings": [
     {
@@ -104,11 +192,13 @@
     "medium": 1
    },
    "grade": "D",
+   "input_sha256": "63c2459393ea24df8e4fe51dd615298f4cfff2c4674673ad4864111fa14be8bf",
    "scanner_version": "3.0.0",
    "status": "graded"
   },
   "v4_0_local": {
    "annotation_coverage": 0.0,
+   "calibrated": false,
    "critical_findings": 0,
    "danger_score": 6.0,
    "dimensions": {
@@ -117,6 +207,48 @@
     "file_access": 0.0,
     "network_access": 0.0,
     "shell_execution": 2.7
+   },
+   "environment": {
+    "dependencies": {
+     "PyJWT": "2.15.1",
+     "PyYAML": "6.0.5",
+     "Pygments": "2.21.1",
+     "annotated-types": "0.8.0",
+     "anyio": "4.16.0",
+     "attrs": "26.1.0",
+     "cffi": "2.1.1",
+     "click": "8.5.1",
+     "cryptography": "50.0.2",
+     "h11": "0.16.0",
+     "httpcore2": "2.18.2",
+     "httpx2": "2.18.2",
+     "idna": "3.22",
+     "json5": "0.17.3",
+     "jsonschema": "4.26.0",
+     "jsonschema-specifications": "2025.9.1",
+     "markdown-it-py": "4.4.0",
+     "mcp": "2.4.1",
+     "mcp-audits": "4.0.0",
+     "mcp-types": "2.4.1",
+     "mdurl": "0.1.2",
+     "opentelemetry-api": "1.46.2",
+     "pycparser": "3.12",
+     "pydantic": "2.14.4",
+     "pydantic_core": "2.50.5",
+     "python-multipart": "0.0.37",
+     "referencing": "0.37.0",
+     "rich": "15.0.0",
+     "rpds-py": "2026.12.2",
+     "sse-starlette": "4.0.1",
+     "starlette": "1.11.2",
+     "truststore": "0.10.5",
+     "typing-inspection": "0.4.5",
+     "typing_extensions": "4.16.0",
+     "uvicorn": "0.58.0"
+    },
+    "python": "3.15.0",
+    "requirement": "/private/tmp/claude-501/s/437370949382/scratchpad/wheel/mcp_audits-4.0.0-py3-none-any.whl",
+    "requirement_sha256": "86676525fc1f8bec1e0216632b7798c08be4f88e5fdd2d9bc667a7f1507fa52c"
    },
    "findings": [
     {
@@ -147,11 +279,12 @@
     "medium": 1
    },
    "grade": "D",
+   "input_sha256": "63c2459393ea24df8e4fe51dd615298f4cfff2c4674673ad4864111fa14be8bf",
    "scanner_version": "4.0.0",
    "status": "graded"
   }
  },
- "schema": "McpTrustSideBySideReceiptV1",
+ "schema": "McpTrustSideBySideReceiptV2",
  "server_id": "made-up-shell",
  "source": "made-up",
  "tool_count": 1

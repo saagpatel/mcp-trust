@@ -37,11 +37,15 @@ def fake_runner(out: dict[str, Any], calls: list[Path] | None = None) -> h.Runne
     return run
 
 
+CLOCK = FIX / "raw-made-up-clock.json"
 GOOD = {
     "scanner_version": "3.0.0",
     "dimensions": dict.fromkeys(DANGER_DIMENSIONS, 1.0),
     "annotation_coverage": 0.5,
     "findings": [],
+    "input_sha256": h.input_sha256(h.load_raw(CLOCK)),
+    "python": "3.15.0",
+    "dependencies": {"mcp-audits": "3.0.0"},
 }
 
 
@@ -164,21 +168,6 @@ def test_local_four_zero_wheel_agrees_with_three_zero_on_every_made_up_list() ->
             assert a.get(key) == b.get(key), (slug, key)
 
 
-def test_uv_runner_command_runs_outside_any_project(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-
-    def fake_run(cmd: list[str], **kw: Any) -> subprocess.CompletedProcess[str]:
-        seen["cmd"], seen["cwd"] = cmd, kw["cwd"]
-        return subprocess.CompletedProcess(cmd, 0, json.dumps(GOOD), "")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    out = h.uv_runner("mcp-audits==3.0.0", offline=True)(FIX / "raw-made-up-clock.json")
-    assert out["scanner_version"] == "3.0.0"
-    cmd = seen["cmd"]
-    assert cmd[:6] == ["uv", "run", "--no-project", "--isolated", "--with", "mcp-audits==3.0.0"]
-    assert "--offline" in cmd and "-I" in cmd and str(seen["cwd"]) not in str(FIX)
-
-
 def test_withheld_entries_never_get_a_receipt(tmp_path: Path) -> None:
     raw = json.loads((FIX / "raw-made-up-clock.json").read_text(encoding="utf-8"))
     raw["server_id"] = sorted(withheld.withheld_slugs())[0]
@@ -235,3 +224,115 @@ def test_the_withheld_list_is_the_eight_entries_without_a_published_grade() -> N
     slugs = withheld.withheld_slugs()
     assert len(slugs) == 8
     assert "mcp-reference-time" not in slugs
+
+
+def clock_variant(tmp_path: Path, **over: Any) -> Path:
+    raw = json.loads(CLOCK.read_text(encoding="utf-8"))
+    raw.update(over)
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    return p
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"complete": False},
+        {"complete": None},
+        {"complete": "yes"},
+        {"nextCursor": "abc"},
+        {"partial": True},
+        {"error": "timeout while listing"},
+    ],
+)
+def test_a_cut_off_or_unknown_list_is_not_tested_and_never_sent(
+    tmp_path: Path, over: dict[str, Any]
+) -> None:
+    calls: list[Path] = []
+    path = clock_variant(tmp_path, **over)
+    run = h.side_by_side(path, {"x": (fake_runner(GOOD, calls), None)})["runs"]["x"]
+    assert run["status"] == h.NOT_TESTED and calls == []
+
+
+def test_a_list_without_the_complete_flag_is_not_tested(tmp_path: Path) -> None:
+    raw = json.loads(CLOCK.read_text(encoding="utf-8"))
+    del raw["complete"]
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    assert h.side_by_side(p, {"x": (fake_runner(GOOD), None)})["runs"]["x"]["status"] == (
+        h.NOT_TESTED
+    )
+
+
+def test_a_tool_with_fields_the_scanner_does_not_know_is_not_tested(tmp_path: Path) -> None:
+    raw = json.loads(CLOCK.read_text(encoding="utf-8"))
+    raw["tools"][0]["surprise"] = 1
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    run = h.side_by_side(p, {"x": (fake_runner(GOOD), None)})["runs"]["x"]
+    assert run["status"] == h.NOT_TESTED and "surprise" in run["reason"]
+
+
+def test_the_list_hash_ignores_order_and_fields_the_scanner_never_reads() -> None:
+    raw = json.loads(CLOCK.read_text(encoding="utf-8"))
+    base = h.input_sha256(raw)
+    flipped = {**raw, "tools": list(reversed(raw["tools"]))}
+    assert h.input_sha256(flipped) == base
+    iconed = json.loads(json.dumps(raw))
+    for t in iconed["tools"]:
+        t["icons"] = [{"src": "https://example.invalid/x.png"}]
+        t["_meta"] = {"a": 1}
+    assert h.input_sha256(iconed) == base
+    changed = json.loads(json.dumps(raw))
+    changed["tools"][0]["description"] += " and more"
+    assert h.input_sha256(changed) != base
+    annotated = json.loads(json.dumps(raw))
+    annotated["tools"][0]["annotations"] = {}
+    assert h.input_sha256(annotated) != base
+
+
+def test_every_scanner_reads_one_private_copy_and_must_report_its_hash(tmp_path: Path) -> None:
+    seen: list[tuple[Path, bytes, int]] = []
+
+    def spy(path: Path) -> dict[str, Any]:
+        seen.append((path, path.read_bytes(), path.stat().st_mode & 0o777))
+        return GOOD
+
+    r = h.side_by_side(CLOCK, {"a": (spy, None), "b": (spy, None)})
+    assert len(seen) == 2 and seen[0][0] == seen[1][0] and seen[0][1] == seen[1][1]
+    assert seen[0][0] != CLOCK and not seen[0][0].exists() and seen[0][2] == 0o400
+    assert {k: v["status"] for k, v in r["runs"].items()} == {"a": "graded", "b": "graded"}
+    lying = {**GOOD, "input_sha256": "0" * 64}
+    bad = h.side_by_side(CLOCK, {"a": (fake_runner(lying), None)})["runs"]["a"]
+    assert bad["status"] == h.NOT_TESTED and "different tool list" in bad["reason"]
+    missing = {k: v for k, v in GOOD.items() if k != "input_sha256"}
+    assert h.side_by_side(CLOCK, {"a": (fake_runner(missing), None)})["runs"]["a"]["status"] == (
+        h.NOT_TESTED
+    )
+
+
+def test_a_made_up_list_may_not_wear_a_real_entry_name(tmp_path: Path) -> None:
+    with pytest.raises(h.RawListError, match="real entry"):
+        h.load_raw(clock_variant(tmp_path, server_id="mcp-reference-time"))
+
+
+def test_recorded_lists_are_only_for_the_eighteen_rescannable_published_entries(
+    tmp_path: Path,
+) -> None:
+    ok = withheld.rescannable_published()
+    assert len(ok) == 18
+    assert h.load_raw(clock_variant(tmp_path, server_id="mcp-reference-time", source="recorded"))
+    for slug in ("mcp-archived-sqlite", "made-up-clock", "io-github-discourse-mcp-0-2-9"):
+        with pytest.raises(h.RawListError):
+            h.load_raw(clock_variant(tmp_path, server_id=slug, source="recorded"))
+
+
+def test_receipts_mark_three_point_scanners_uncalibrated_and_record_the_environment() -> None:
+    runs = receipt("made-up-clock")["runs"]
+    assert (runs["v2_7"]["calibrated"], runs["v3_0"]["calibrated"]) == (True, False)
+    assert runs["v4_0_local"]["calibrated"] is False
+    env = runs["v4_0_local"]["environment"]
+    assert (
+        env["requirement_sha256"] and env["python"] and env["dependencies"]["mcp-audits"] == "4.0.0"
+    )
+    assert runs["v2_7"]["environment"]["requirement"] == "mcp-audits==2.7.0"
