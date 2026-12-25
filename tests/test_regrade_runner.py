@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -39,7 +40,7 @@ def fake_uv(tmp_path: Path, body: str) -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     exe = bin_dir / "uv"
-    exe.write_text("#!/usr/bin/env python3\n" + body, encoding="utf-8")
+    exe.write_text(f"#!{sys.executable}\n" + body, encoding="utf-8")
     exe.chmod(0o755)
     return bin_dir
 
@@ -133,7 +134,7 @@ def test_a_list_that_cannot_be_graded_still_gets_its_not_tested_receipt(
     assert {r["status"] for r in written["runs"].values()} == {h.NOT_TESTED}
 
 
-@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
 def test_a_signal_ends_the_scanner_process_group_too(tmp_path: Path, sig: signal.Signals) -> None:
     pidfile = tmp_path / "child.pid"
     bin_dir = fake_uv(
@@ -148,7 +149,7 @@ def test_a_signal_ends_the_scanner_process_group_too(tmp_path: Path, sig: signal
         f"runner.uv_runner('mcp-audits==3.0.0')(Path({str(CLOCK)!r}))\n"
     )
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
-    parent = subprocess.Popen(["python3", "-c", code], env=env, start_new_session=True)  # noqa: S603, S607
+    parent = subprocess.Popen([sys.executable, "-c", code], env=env, start_new_session=True)  # noqa: S603, S607
     for _ in range(100):
         if pidfile.exists() and pidfile.read_text():
             break
@@ -164,3 +165,27 @@ def test_a_signal_ends_the_scanner_process_group_too(tmp_path: Path, sig: signal
         time.sleep(0.1)
     os.kill(child, signal.SIGKILL)
     raise AssertionError("the scanner's child survived the signal")
+
+
+def test_failed_lines_say_why_and_a_note_marks_the_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def slow(path: Path) -> dict[str, Any]:
+        raise subprocess.TimeoutExpired("uv", 1)
+
+    def crash(path: Path) -> dict[str, Any]:
+        raise RuntimeError("worker exited 1")
+
+    out = tmp_path / "out"
+    for fake, reason in ((slow, "the scanner timed out"), (crash, "the scanner run failed")):
+        monkeypatch.setattr(runner, "uv_runner", lambda req, f=fake, **k: f)
+        assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 1
+        line = capsys.readouterr().out
+        assert line.startswith("FAILED raw-made-up-clock.json") and reason in line
+        assert "old (" in line and "new (" in line
+        assert reason in (out / "made-up-clock.failed").read_text(encoding="utf-8")
+    monkeypatch.setattr(runner, "uv_runner", lambda req, **k: fake_runner(GOOD))
+    assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 0
+    assert not (out / "made-up-clock.failed").exists()  # a good retry clears the note
+    assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 1  # receipt exists
+    assert not (out / "made-up-clock.failed").exists()  # and is not called a failed scan

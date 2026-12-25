@@ -21,20 +21,24 @@ from mcp_trust.regrade.harness import (
     untested_reason,
 )
 
+FAILED_SUFFIX = ".failed"
 WORKER = Path(__file__).parent / "assets" / "scan_worker.py"
 _ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR")
 
 
-def _raise_on_sigterm() -> Any:
-    """Turn SIGTERM into KeyboardInterrupt while a scanner runs (main thread only)."""
+def _raise_on_termination() -> dict[int, Any]:
+    """Turn SIGTERM and SIGHUP into KeyboardInterrupt while a scanner runs (main thread only)."""
 
     def stop(signum: int, frame: Any) -> None:
         raise KeyboardInterrupt
 
-    try:
-        return signal.signal(signal.SIGTERM, stop)
-    except ValueError:  # not the main thread
-        return None
+    previous: dict[int, Any] = {}
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        try:
+            previous[signum] = signal.signal(signum, stop)
+        except ValueError:  # not the main thread
+            break
+    return previous
 
 
 def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False) -> Runner:
@@ -64,7 +68,7 @@ def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False
                 env=env,
                 start_new_session=True,
             )
-            previous = _raise_on_sigterm()
+            previous = _raise_on_termination()
             try:
                 stdout, _ = proc.communicate(timeout=timeout)
             except BaseException:  # timeout, Ctrl-C, SIGTERM: end the whole process group
@@ -72,8 +76,8 @@ def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False
                 proc.wait()
                 raise
             finally:
-                if previous is not None:
-                    signal.signal(signal.SIGTERM, previous)
+                for signum, handler in previous.items():
+                    signal.signal(signum, handler)
         if proc.returncode != 0:
             raise RuntimeError(f"scanner worker exited {proc.returncode}")
         out = json.loads(stdout)
@@ -94,9 +98,25 @@ def _refuse_missing_results(path: Path, receipt: Mapping[str, Any]) -> None:
     """
     if untested_reason(load_raw(path)) is not None:
         return
-    missing = [k for k, run in receipt["runs"].items() if run["status"] == NOT_TESTED]
+    missing = [
+        f"{label} ({run.get('reason')})"
+        for label, run in sorted(receipt["runs"].items())
+        if run["status"] == NOT_TESTED
+    ]
     if missing:
-        raise RuntimeError(f"no result from scanner run(s): {', '.join(sorted(missing))}")
+        raise RuntimeError(f"no result from scanner run(s): {'; '.join(missing)}")
+
+
+def _record_failure(out: Path, path: Path, exc: Exception) -> None:
+    """Leave a note that this list was scanned and failed, so a table can tell it from
+    a list nobody scanned. Not a receipt: it holds only the reason."""
+    if isinstance(exc, FileExistsError):
+        return  # the receipt already exists; the list did not fail
+    try:
+        slug = load_raw(path)["server_id"]
+        (out / f"{slug}{FAILED_SUFFIX}").write_text(f"{exc}\n", encoding="utf-8")
+    except (RawListError, OSError, ValueError, KeyError):
+        pass
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -125,8 +145,10 @@ def main(argv: list[str] | None = None) -> int:
                 handle.write(json.dumps(result, indent=1, sort_keys=True) + "\n")
         except (RawListError, FileExistsError, OSError, ValueError, RuntimeError) as exc:
             print(f"FAILED {path.name}: {type(exc).__name__}: {exc}")
+            _record_failure(args.out, path, exc)
             failed += 1
             continue
+        (args.out / f"{result['server_id']}{FAILED_SUFFIX}").unlink(missing_ok=True)
         print(target)
     return 1 if failed else 0
 
