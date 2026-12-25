@@ -65,7 +65,15 @@ It runs on Sundays at 04:30 local time (or at the next wake). Log:
 ## Build the page
 
     uv run --no-sync python scripts/registry_history.py page \
-      --data "$HOME/Library/Application Support/mcp-trust/census/<run folder>/history" --out site
+      --data "$HOME/Library/Application Support/mcp-trust/census/<run folder>/history" \
+      --run "$HOME/Library/Application Support/mcp-trust/census/<run folder>" --out site
 
-This writes `site/boom/` and refuses if that folder already exists. The page needs scripts from its own folder, so `deploy/vercel.json`
-gives `/boom` a script policy of `'self'` and leaves the rest of the site at `'none'`.
+This writes `site/boom/` and refuses if that folder already exists. It is built in a working
+folder and renamed, so a failure leaves nothing half-built. The history file is checked first;
+the page checks it again and shows an error instead of an empty table. `--run` adds the two-date
+comparison, with our unit and the other tracker's unit (not confirmed), to the page.
+
+The page loads its own script, and the site's default policy forbids all scripts. Without the
+change in `deploy/vercel.json` (the pull request that gives `/boom` a script policy of `'self'`
+and leaves every other path at `'none'`) the page shows only its "Loading" notice. Deploy the
+page and that change together.
