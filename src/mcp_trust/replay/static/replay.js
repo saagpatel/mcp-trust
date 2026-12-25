@@ -25,10 +25,12 @@
     e.title = visible(text);
     return e;
   };
+  const clip = (s, n = 80) => (s.length > n ? `${s.slice(0, n)}…` : s);
+  let lastCell = null;
   const isInt = (v) => Number.isInteger(v);
   const intArray = (a, n) => Array.isArray(a) && a.length === n && a.every(isInt);
   function check(h) {
-    if (!h || h.schema !== 1 || !Array.isArray(h.frames) || h.frames.length < 1) return false;
+    if (!h || h.schema !== 2 || !Array.isArray(h.frames) || h.frames.length < 1) return false;
     const n = h.frames.length;
     if (!h.frames.every((f) => f && typeof f.t === 'string' && !Number.isNaN(Date.parse(f.t)))) return false;
     if (!h.total || !intArray(h.total.c, n) || !intArray(h.total.a, n) || !intArray(h.total.d, n)) return false;
@@ -137,6 +139,7 @@
         const td = make('td', 'n', button, zero);
         return { kind, button, zero, td, shown: -1 };
       });
+      cells.forEach((c) => { c.button.dataset.cell = `${i}:${c.kind}`; });
       const tr = make('tr', '', th, ...cells.map((c) => c.td));
       cells[0].button.addEventListener('click', () => openRows('present', i, cells[0].button));
       cells[1].button.addEventListener('click', () => openRows('arrived', i, cells[1].button));
@@ -148,6 +151,7 @@
 
   function updateTable() {
     const had = $('top').contains(document.activeElement);
+    const keep = lastCell;
     const wording = { c: 'servers listed by', a: 'servers arrived for', d: 'servers left for' };
     const order = [];
     G.forEach((g, i) => {
@@ -181,7 +185,14 @@
     $('top').querySelector('tbody').append(...order.map((i) => table[i].tr));
     const now = document.activeElement;
     // A hidden row or button gives up focus only at the next style pass, so check it by hand.
-    if (had && (!$('top').contains(now) || now.hidden || now.closest('tr')?.hidden)) focusTable();
+    if (had && (!$('top').contains(now) || now.hidden || now.closest('tr')?.hidden)) {
+      const [row] = (keep || '').split(':').map(Number);
+      const same = keep ? document.querySelector(`#top button[data-cell="${keep}"]`) : null;
+      const sameRow = table[row] && table[row].tr.hidden === false ? table[row].tr.querySelector('button:not([hidden])') : null;
+      const again = same && !same.hidden && !same.closest('tr').hidden ? same : sameRow;
+      if (again) again.focus({ preventScroll: true });
+      else focusTable();
+    }
   }
 
   function render() {
@@ -241,7 +252,7 @@
     const head = $('rows-title');
     const list = $('rows-list');
     const more = $('rows-more');
-    const who = i === null ? 'everyone' : i === G.length - 1 ? 'the other publishers' : visible(G[i].id);
+    const who = i === null ? 'everyone' : i === G.length - 1 ? 'the other publishers' : clip(visible(G[i].id));
     const f = H.frames[k0];
     list.replaceChildren();
     more.hidden = true;
@@ -288,7 +299,7 @@
   function closeRows() {
     token++;
     $('rows').hidden = true;
-    if (opener && document.contains(opener) && !opener.hidden && !opener.closest('[hidden]')) opener.focus();
+    if (opener && opener !== canvas && document.contains(opener) && !opener.hidden && !opener.closest('[hidden]')) opener.focus();
     else focusTable();
     opener = null;
   }
@@ -334,6 +345,7 @@
       timer = setInterval(() => (k >= n - 1 ? stop() : setWeek(k + 1)), 160);
     });
     reduced.addEventListener('change', () => { play.hidden = reduced.matches; if (reduced.matches) stop(); });
+    $('top').addEventListener('focusin', (e) => { const b = e.target.closest && e.target.closest('button'); if (b && b.dataset.cell) lastCell = b.dataset.cell; });
     $('rows-close').addEventListener('click', closeRows);
     $('rows').addEventListener('keydown', (e) => e.key === 'Escape' && closeRows());
     canvas.addEventListener('click', (e) => {
