@@ -76,20 +76,6 @@ def test_comparison_text_is_escaped() -> None:
     )
 
 
-def test_only_the_boom_path_may_run_scripts() -> None:
-    config = json.loads((Path(__file__).parents[1] / "deploy" / "vercel.json").read_text())
-    policies = {}
-    for rule in config["headers"]:
-        for header in rule["headers"]:
-            if header["key"] == "Content-Security-Policy":
-                policies[rule["source"]] = header["value"]
-    assert len(policies) == 2
-    for source, value in policies.items():
-        assert ("script-src 'self'" in value) == source.startswith("/boom")
-        assert "script-src 'none'" in value or source.startswith("/boom")
-        assert "connect-src 'self'" in value and "unsafe-eval" not in value
-
-
 def test_the_page_builder_refuses_to_overwrite_an_existing_boom_folder(built: Path) -> None:
     with pytest.raises(FileExistsError):
         write_page(built.parent.parent / "data", built.parent)
@@ -186,3 +172,17 @@ def test_a_comparison_given_at_build_time_is_shown_with_its_unit_sentence(tmp_pa
     write_page(base, tmp_path / "site", comparison)
     html = (tmp_path / "site" / "boom" / "index.html").read_text()
     assert "distinct server names still listed" in html and "unit not confirmed" in html
+
+
+def test_only_the_boom_path_may_run_scripts() -> None:
+    config = json.loads((Path(__file__).parents[1] / "deploy" / "vercel.json").read_text())
+    policies = {}
+    for rule in config["headers"]:
+        for header in rule["headers"]:
+            if header["key"] == "Content-Security-Policy":
+                policies[rule["source"]] = header["value"]
+    assert len(policies) == 2
+    for source, value in policies.items():
+        assert ("script-src 'self'" in value) == source.startswith("/boom")
+        assert "script-src 'none'" in value or source.startswith("/boom")
+        assert "connect-src 'self'" in value and "unsafe-eval" not in value
