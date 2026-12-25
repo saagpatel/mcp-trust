@@ -29,8 +29,9 @@ META = {
     "pages": 3,
     "rows": 1,
 }
-AS_OF = parse_time(META["started_at"])
-assert AS_OF is not None
+_started = parse_time(META["started_at"])
+assert _started is not None
+AS_OF: datetime = _started
 
 
 def row(
@@ -152,9 +153,15 @@ def test_odd_dates_are_set_aside_and_counted() -> None:
     assert history(rows)["notes"]["departure_before_birth_set_to_birth"] == 1
 
 
-def test_future_deletion_time_falls_back_then_is_set_aside() -> None:
-    rows = [row("a/x", "2026-01-01T00:00:00Z", status="deleted", changed="2030-01-01T00:00:00Z")]
-    assert build_lives(rows, AS_OF).lives == []
+def test_any_deletion_stamped_after_the_read_began_keeps_the_server_listed() -> None:
+    rows = [
+        row("a/far", "2026-01-01T00:00:00Z", status="deleted", changed="2030-01-01T00:00:00Z"),
+        row("a/just", "2026-01-01T00:00:00Z", status="deleted", changed="2026-03-04T12:20:00.4Z"),
+        row("a/ok", "2026-01-01T00:00:00Z"),
+    ]
+    h = build_history(rows, META)  # the read ended 12:20:00
+    assert h["listed_at_read"] == 3 and h["servers"] == 3
+    assert h["notes"]["deletions_after_read_start_kept_listed"] == 2
 
 
 def test_missing_status_counts_as_listed_with_a_note() -> None:
@@ -198,7 +205,7 @@ def test_top_publishers_and_everyone_else_add_up() -> None:
     ]
     h = history(rows)
     assert len(h["groups"]) == 201 and h["groups"][-1]["id"] == "(everyone else)"
-    assert h["other_publishers"] == 30
+    assert h["other_publishers"][-1] == 30 and h["publishers"][-1] == 230
     assert sum(g["servers"] for g in h["groups"]) == h["servers"]
     assert [sum(g["a"][k] for g in h["groups"]) for k in range(len(h["frames"]))] == h["total"]["a"]
 
@@ -310,3 +317,42 @@ def test_comparison_states_its_unit_and_does_not_confirm_the_other() -> None:
     (res,) = compare(rows, META, [Check("t", datetime(2026, 2, 1, tzinfo=UTC), 1, "t")])
     assert "distinct server names" in res.our_unit and res.notes == {}
     assert res.check.their_unit == "unit not confirmed"
+
+
+def test_every_weeks_largest_publishers_are_named_and_counted_per_week(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from mcp_trust.replay import history as module
+
+    monkeypatch.setattr(module, "TOP_PUBLISHERS", 3)
+    monkeypatch.setattr(module, "WEEKLY_TOP", 2)
+    rows: list[dict[str, Any]] = []
+    start = datetime(2026, 1, 4, tzinfo=UTC)  # a Sunday
+    for week in range(12):
+        when = (start + timedelta(weeks=week, hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        gone = (start + timedelta(weeks=week + 1, hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        for f in range(10):
+            rows.append(row(f"fill{f}/s{week}", when))
+        for n in range(30):
+            rows.append(row(f"burst{week}/s{n}", when, status="deleted", changed=gone))
+    meta = {**META, "started_at": "2026-04-30T00:00:00Z", "ended_at": "2026-04-30T00:10:00Z"}
+    h = build_history(rows, meta)
+    lives = build_lives(rows, parse_time(meta["started_at"]) or AS_OF).lives
+    times = [parse_time(f["t"]) for f in h["frames"]]
+    named = {g["id"]: g for g in h["groups"][:-1]}
+    for k, moment in enumerate(times):
+        assert moment is not None
+        direct: dict[str, int] = {}
+        for life in lives:
+            if life.birth <= moment and (life.departure is None or life.departure > moment):
+                pub = life.name.split("/")[0]
+                direct[pub] = direct.get(pub, 0) + 1
+        top2 = sorted(direct.values(), reverse=True)[:2]
+        for pub, count in direct.items():
+            if count >= top2[-1]:
+                assert pub in named, (k, pub)
+        for pub, g in named.items():
+            assert sum(g["a"][: k + 1]) - sum(g["d"][: k + 1]) == direct.get(pub, 0)
+        assert h["publishers"][k] == len(direct)
+        listed_named = sum(1 for pub in named if direct.get(pub, 0) > 0)
+        assert h["other_publishers"][k] == len(direct) - listed_named

@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "dependencies": { "nanocalcs-mcp": "0.2.1" }
+}

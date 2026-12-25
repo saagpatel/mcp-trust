@@ -12,6 +12,7 @@ import pytest
 from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import cause as cz
 from mcp_trust.regrade import harness as h
+from mcp_trust.regrade import withheld
 
 FIX = Path(__file__).parent / "fixtures" / "regrade"
 RAW = sorted(FIX.glob("raw-*.json"))
@@ -120,7 +121,7 @@ def test_policy_reasons_cover_the_nine_excluded_entries() -> None:
 def test_withheld_entries_never_get_a_row() -> None:
     old = entry("made-up-clock", "v2_7")
     with pytest.raises(cz.CauseError, match="withheld"):
-        cz.row(old, old, slug=sorted(bl.withheld_slugs())[0])
+        cz.row(old, old, slug=sorted(withheld.withheld_slugs())[0])
 
 
 def test_a_bridge_that_does_not_match_is_an_error_not_ignored() -> None:

@@ -24,7 +24,7 @@ from typing import Any
 from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
 from mcp_trust.core.models import RiskSummary, Severity, _validate_slug_value
 from mcp_trust.engine.mcpaudit import _severity_for
-from mcp_trust.regrade import baseline as bl
+from mcp_trust.regrade import withheld
 
 RAW_SCHEMA = "McpTrustRawToolListV1"
 RECEIPT_SCHEMA = "McpTrustSideBySideReceiptV1"
@@ -49,7 +49,7 @@ def load_raw(path: Path) -> dict[str, Any]:
     if not isinstance(raw, dict) or raw.get("schema") != RAW_SCHEMA:
         raise RawListError("not a raw tool list")
     server_id = _validate_slug_value(str(raw.get("server_id")))
-    if server_id in bl.withheld_slugs():
+    if server_id in withheld.withheld_slugs():
         raise RawListError("a withheld entry never gets a new result")
     if raw.get("source") not in SOURCES:
         raise RawListError("source must be made-up or recorded")

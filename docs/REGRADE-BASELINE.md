@@ -35,15 +35,11 @@ published. The 23 and the 8 split the same 31 by whether a grade is shown.
 
 For the regrade this means: 18 published entries can be rescanned in a
 container. The other 5 published entries (archived and unsupported, four also credential-dependent) get a
-"not tested" row with that reason unless Saagar decides otherwise. The 8
+"not tested" row with that reason unless the operator decides otherwise. The 8
 withheld entries stay withheld and do not appear in any new table or data file.
 
 ## Notes for readers of the data
 
-- Six entries never changed letter under 20,000 weight nudges: Adeu, Raven,
-  Basic Memory, the AWS knowledge base server, git and time. The firmness page
-  shows all 23, and tests run the Python and JavaScript grading copies on the
-  same inputs.
 - No published entry is held down by the critical cap today. Every entry with a
   critical finding already scores F. The cap matters only when weights or findings change.
 - `danger_score` in the snapshot is rounded to two decimals. Letters come from

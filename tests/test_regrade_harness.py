@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 
-from mcp_trust.regrade import baseline as bl
+from mcp_trust.core.grading import DANGER_DIMENSIONS
 from mcp_trust.regrade import harness as h
+from mcp_trust.regrade import withheld
 
 FIX = Path(__file__).parent / "fixtures" / "regrade"
 RAW = sorted(FIX.glob("raw-*.json"))
@@ -38,7 +39,7 @@ def fake_runner(out: dict[str, Any], calls: list[Path] | None = None) -> h.Runne
 
 GOOD = {
     "scanner_version": "3.0.0",
-    "dimensions": dict.fromkeys(bl.DANGER_DIMENSIONS, 1.0),
+    "dimensions": dict.fromkeys(DANGER_DIMENSIONS, 1.0),
     "annotation_coverage": 0.5,
     "findings": [],
 }
@@ -180,7 +181,7 @@ def test_uv_runner_command_runs_outside_any_project(monkeypatch: pytest.MonkeyPa
 
 def test_withheld_entries_never_get_a_receipt(tmp_path: Path) -> None:
     raw = json.loads((FIX / "raw-made-up-clock.json").read_text(encoding="utf-8"))
-    raw["server_id"] = sorted(bl.withheld_slugs())[0]
+    raw["server_id"] = sorted(withheld.withheld_slugs())[0]
     p = tmp_path / "x.json"
     p.write_text(json.dumps(raw), encoding="utf-8")
     with pytest.raises(h.RawListError, match="withheld"):
@@ -228,3 +229,9 @@ def test_a_huge_integer_is_not_tested_not_a_crash() -> None:
     path = FIX / "raw-made-up-clock.json"
     run = h.run_one(fake_runner(out), path, h.load_raw(path), expect_version=None)
     assert run["status"] == h.NOT_TESTED
+
+
+def test_the_withheld_list_is_the_eight_entries_without_a_published_grade() -> None:
+    slugs = withheld.withheld_slugs()
+    assert len(slugs) == 8
+    assert "mcp-reference-time" not in slugs

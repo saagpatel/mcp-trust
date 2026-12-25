@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mcp_trust.regrade import baseline as bl
+from mcp_trust.regrade import withheld
 from mcp_trust.regrade.harness import NOT_TESTED
 
 # July scores are stored with two decimals, harness scores with four.
@@ -203,7 +204,7 @@ def row(
     bridge: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One table row. ``old`` is the earlier result, ``new`` the fresh one (or None)."""
-    if slug in bl.withheld_slugs():
+    if slug in withheld.withheld_slugs():
         raise CauseError("a withheld entry never appears in the table")
     if _graded(new) and not isinstance(new.get("input_sha256"), str):
         raise CauseError(f"{slug}: a fresh result must carry the hash of its saved tool list")

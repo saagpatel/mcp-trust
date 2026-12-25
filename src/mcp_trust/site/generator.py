@@ -9,6 +9,7 @@ static site:
 - ``ui/methodology/index.html``        — grading methodology (governance)
 - ``ui/dispute/index.html``            — dispute / right-of-reply policy
 - ``ui/corrections/index.html``        — public corrections log
+- ``ui/right-answers/index.html``      — correctness exam, only with results
 - ``404.html``                         — generic not-found page
 
 Paths mirror the absolute links the ``web`` renderers already emit, so on a
@@ -25,6 +26,7 @@ from __future__ import annotations
 import json
 import shutil
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,12 +38,15 @@ from mcp_trust.api.web import (
     render_dispute,
     render_methodology,
     render_not_found,
+    render_right_answers,
 )
 from mcp_trust.core.drift import corpus_history_totals
 from mcp_trust.core.governance import FreshnessState, assess_scan_freshness
 from mcp_trust.core.models import ScanRecord, TrustGrade
 from mcp_trust.core.provenance import DEMO_DISCLOSURE, ScanProvenance, classify
 from mcp_trust.core.public_projection import project_public_summary
+from mcp_trust.core.right_answers import RightAnswers, shown_results
+from mcp_trust.rubric import is_uncalibrated_engine
 from mcp_trust.site.badges import badge_payload
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
@@ -91,6 +96,7 @@ def generate_site(
     corrections: list[dict] | None = None,
     masked_slugs: set[str] | None = None,
     masked_scan_succeeded_slugs: set[str] | None = None,
+    right_answers: Mapping[str, RightAnswers] | None = None,
 ) -> SiteBuild:
     """Generate the static catalog from *conn* into *out_dir*.
 
@@ -118,6 +124,11 @@ def generate_site(
         Operator-masked slugs with a verified, grade-free proof of scan success.
         These render the neutral review state even though their grade-bearing
         scan rows were deliberately removed from the publication database.
+    right_answers:
+        Correctness exam results by slug. They add one catalog column and one page,
+        and touch no grade, badge or detail page. Without any, nothing is added.
+        Results of operator-masked servers are left out. A result for another package or
+        version than the catalog entry stops the build.
     """
     out_dir = Path(out_dir)
     base_url = base_url.rstrip("/")
@@ -133,6 +144,7 @@ def generate_site(
     scan_repo = ScanRepository(conn)
 
     servers = server_repo.list()
+    shown = shown_results(right_answers, servers, masked_slugs)
     latest_readback = scan_repo.latest_all_readback()
     latest = latest_readback.records
 
@@ -153,12 +165,22 @@ def generate_site(
     for srv in servers:
         scan = latest.get(srv.slug)
         unknown_scan = srv.slug in latest_readback.unreadable_slugs
+        newer_engine_scan = False
+        if scan is not None and is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+            # Same fail-closed path as an unreadable record: no grade, no detail.
+            scan = None
+            unknown_scan = True
+            newer_engine_scan = True
         unknown_history = False
         if unknown_scan:
             history = []
         else:
             try:
-                history = scan_repo.history(srv.slug)
+                history = [
+                    item
+                    for item in scan_repo.history(srv.slug)
+                    if not is_uncalibrated_engine(item.engine_name, item.engine_version)
+                ]
             except (TypeError, ValueError):
                 history = []
                 unknown_history = True
@@ -219,6 +241,7 @@ def generate_site(
                 unknown_scan=unknown_scan,
                 unknown_history=unknown_history,
                 history=history,
+                newer_engine_scan=newer_engine_scan,
             ),
         )
         pages.append(detail_path)
@@ -246,7 +269,12 @@ def generate_site(
     index_path = out_dir / "index.html"
     _write(
         index_path,
-        render_catalog(rows, banner=DEMO_DISCLOSURE if demo_count else None, now=now),
+        render_catalog(
+            rows,
+            banner=DEMO_DISCLOSURE if demo_count else None,
+            now=now,
+            right_answers=shown,
+        ),
     )
     pages.append(index_path)
 
@@ -261,6 +289,11 @@ def generate_site(
     ):
         page_path = out_dir.joinpath(*rel_path)
         _write(page_path, content)
+        pages.append(page_path)
+
+    if shown:
+        page_path = out_dir / "ui" / "right-answers" / "index.html"
+        _write(page_path, render_right_answers(shown))
         pages.append(page_path)
 
     notfound_path = out_dir / "404.html"
