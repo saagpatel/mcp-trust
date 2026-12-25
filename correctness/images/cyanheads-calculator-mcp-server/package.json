@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "dependencies": { "@cyanheads/calculator-mcp-server": "0.5.3" }
+}

@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "dependencies": { "regex-le-mcp": "2.6.0" }
+}

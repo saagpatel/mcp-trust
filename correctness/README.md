@@ -28,3 +28,11 @@ No server was started to write the questions.
 
 The format is `correctness-questions/1`, the input of the correctness exam example
 in [mcp-kit](https://github.com/saagpatel/mcp-kit).
+
+## Running the exam
+
+`python scripts/run_correctness_exam.py PATH_TO_MCP_KIT NEW_FOLDER` builds one image per
+server and runs every questions file twice, always in containers without a network. It
+needs a running Docker. It first shows with a homemade server that the container is
+closed, and stops when it cannot. `images/` holds the pinned versions and hashes. Building
+runs no code of the examined packages.

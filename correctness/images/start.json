@@ -1,0 +1,13 @@
+{
+  "aimsise-color-engine-mcp": "color-engine-mcp",
+  "archerkattri-mathlas": "mathlas-mcp",
+  "clouatre-labs-math-mcp-learning-server": "math-mcp-learning-server",
+  "cyanheads-calculator-mcp-server": "calculator-mcp-server",
+  "daedalus-mcp-hashlib": "mcp-hashlib",
+  "nanocalcs-calculators": "nanocalcs-mcp",
+  "nolindnaidoo-regex-le": "regex-le-mcp",
+  "ryudi84-regex-lab": "regex-lab-mcp",
+  "samueldharshi-proofmark-hash": "proofmark-hash",
+  "socraticstatic-chart-color-audit": "chart-color-audit mcp",
+  "vince-gonzalez-colorblind": "colorblind-mcp"
+}
