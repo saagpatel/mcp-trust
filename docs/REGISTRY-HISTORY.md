@@ -39,9 +39,11 @@ The output says how many unfinished reads (folders with no
 the run stops as incomplete and says how long to wait. A run is marked incomplete when more
 than 1% of entries are unusable, or when the same server version shows up twice with
 different content. It is also incomplete when a page has another number of entries than it says,
-or when more than 1% of the names in the newest earlier complete copy are gone. The registry keeps
-deleted servers in its list, so names normally stay. The earlier copy then remains the one to
-compare with. Copies made before this rule (format 3) can still be read, but nothing is checked
+or when more than 1% of the names, or of the versions, in the newest earlier copy that can be read
+are gone. The registry keeps deleted servers in its list, so both normally stay. The earlier copy
+then remains the one to compare with. When there are earlier copies and none of them can be read, a
+read is incomplete too, and the job names what to move away. A copy whose start lies in the future
+is named and left out. Copies made before this rule (format 3) can still be read, but nothing is checked
 against them: the first complete read in format 4 starts the comparison, and its note says "No
 comparison yet". If the registry really dropped the names, move the older copies to another folder
 and read again.
@@ -59,7 +61,7 @@ There is no overall time limit for a run (every request has its own). A stuck ru
 folder lock until it is stopped, and the next run then says that another read is using the
 folder (exit 6). Stop the stuck process, then run again.
 
-If the newest earlier copy cannot be read, the job says so and tries the one before. A complete
+If the newest earlier copy cannot be read, the job says so and takes the one before. A complete
 read that has no history (for example a converted one) is named, with the `build` command to
 make one.
 

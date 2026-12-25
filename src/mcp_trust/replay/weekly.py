@@ -23,7 +23,7 @@ from mcp_trust.replay.collector import (
     baseline,
     collect,
     describe,
-    previous_copies,
+    earlier_copies,
 )
 from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
@@ -248,14 +248,12 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
         )
     stem, source, started = outcome.run_dir.name, str(new.meta["source"]), read_started(new.meta)
     assert started is not None  # The collector wrote it a moment ago.
-    for older in previous_copies(data_dir, started, source):
+    for older in earlier_copies(data_dir, started, source).folders:
         if not (older / "history" / "history.json").exists():
             build = ["uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"]
             build += ["--run", str(older), "--out", str(older / "history")]
             print(f"complete read {older.name} has no history; build one with: {shlex.join(build)}")
     earlier = baseline(data_dir, started, source)
-    for line in earlier.unusable:
-        print(line)
     note = data_dir / f"changes-{stem}.md"
     if earlier.folder is None or earlier.run is None:
         _write_atomic(note, NO_COMPARISON)

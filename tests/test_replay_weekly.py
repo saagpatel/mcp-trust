@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from mcp_trust.replay.collector import baseline, collect, previous_copies
+from mcp_trust.replay.collector import baseline, collect, earlier_copies
 from mcp_trust.replay.compare import Check
 from mcp_trust.replay.fetcher import CollectError, Transient
 from mcp_trust.replay.history import HistoryError
@@ -250,12 +250,44 @@ def test_odd_folders_are_no_baseline_and_no_trouble(
     shutil.copytree(good, tmp_path / "registry-20990101T000000Z")
     (tmp_path / "registry-notes").mkdir()
     before = datetime.fromisoformat(T2)
-    found = [folder.name for folder in previous_copies(tmp_path, before, REG)]
-    assert found == ["registry-20990101T000000Z", f"{good.name}-2", good.name]
+    earlier = earlier_copies(tmp_path, before, REG)
+    found = [folder.name for folder in earlier.folders]
+    assert found == ["registry-20990101T000000Z", no_rows.name, f"{good.name}-2", good.name]
+    assert earlier.unreadable == tuple(f"registry-202601{day}T000000Z" for day in (16, 17, 18, 20))
+    assert earlier.future == ("registry-20260121T000000Z",)
     (tmp_path / found[0] / "rows.jsonl.gz").write_bytes(b"damaged")
     assert weekly(tmp_path, SECOND, T2) == 0
     out = capsys.readouterr().out
-    assert f"copy {found[0]} could not be used" in out and f"compared with {found[1]}" in out
+    for name in (*found[:2], *earlier.unreadable):
+        assert out.count(f"copy {name} could not be used") == 1
+    assert out.count("copy registry-20260121T000000Z is left out: its start is in the future") == 1
+    assert f"compared with {found[2]}" in out
+
+
+@pytest.mark.parametrize("part", ["rows.jsonl.gz", "meta.json"])
+def test_a_read_that_no_copy_can_check_is_not_complete(
+    part: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert weekly(tmp_path, SECOND, T1) == 0
+    (only,) = tmp_path.glob("registry-*")
+    (only / part).write_bytes((only / part).read_bytes()[:-20])
+    assert weekly(tmp_path, FIRST[:1], T2) == 3
+    out = capsys.readouterr().out
+    assert "no earlier copy can be read" in out and f"copy {only.name} could not be used" in out
+    assert "move what cannot be used to another folder" in out
+    # Once it is moved away, the next read starts over.
+    only.rename(tmp_path / "moved")
+    assert weekly(tmp_path, FIRST, "2026-02-12T00:00:00+00:00") == 0
+
+
+def test_lost_versions_are_noticed_when_every_name_is_still_there(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    versions = [entry("a/one", f"1.0.{number:03}") for number in range(200)]
+    assert weekly(tmp_path, versions, T1) == 0
+    assert weekly(tmp_path, versions[:150], T2) == 3
+    assert "50 of the 200 versions in registry-" in capsys.readouterr().out
+    assert weekly(tmp_path, versions[2:], "2026-02-12T00:00:00+00:00") == 0
 
 
 def test_a_second_weekly_run_in_the_same_second_leaves_the_first_alone(tmp_path: Path) -> None:
@@ -345,7 +377,7 @@ def test_an_unreadable_newest_copy_falls_back_to_the_one_before(
     (middle / "rows.jsonl.gz").write_bytes(b"damaged")
     assert weekly(tmp_path, SECOND, "2026-02-12T00:00:00+00:00") == 0
     out = capsys.readouterr().out
-    assert "could not be used" in out and "trying the one before" in out
+    assert f"copy {middle.name} could not be used" in out
     (note,) = tmp_path.glob("changes-registry-20260212*.md")
     assert "2026-01-15T00:00:00Z" in note.read_text()
     assert not list(tmp_path.glob("*.tmp-*"))
