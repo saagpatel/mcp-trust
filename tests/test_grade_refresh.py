@@ -683,7 +683,9 @@ def test_engine_materialization_ready_receipt_repeats_and_is_private(
 
     assert receipt["status"] == "READY"
     assert receipt["safe_to_execute"] is True
-    assert len(receipt["distribution_binding"]["modules"]) == 5
+    assert [item["module"] for item in receipt["distribution_binding"]["modules"]] == list(
+        engine_runtime.MCP_AUDIT_RUNTIME_MODULES
+    )
     assert verification["state"] == "READY"
     assert verification["receipt_valid"] is True
     assert verification["materialization_ready"] is True
