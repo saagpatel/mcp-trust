@@ -46,6 +46,7 @@ from mcp_trust.core.models import ScanRecord, TrustGrade
 from mcp_trust.core.provenance import DEMO_DISCLOSURE, ScanProvenance, classify
 from mcp_trust.core.public_projection import project_public_summary
 from mcp_trust.core.right_answers import RightAnswers, shown_results
+from mcp_trust.rubric import is_uncalibrated_engine
 from mcp_trust.site.badges import badge_payload
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
@@ -164,12 +165,22 @@ def generate_site(
     for srv in servers:
         scan = latest.get(srv.slug)
         unknown_scan = srv.slug in latest_readback.unreadable_slugs
+        newer_engine_scan = False
+        if scan is not None and is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+            # Same fail-closed path as an unreadable record: no grade, no detail.
+            scan = None
+            unknown_scan = True
+            newer_engine_scan = True
         unknown_history = False
         if unknown_scan:
             history = []
         else:
             try:
-                history = scan_repo.history(srv.slug)
+                history = [
+                    item
+                    for item in scan_repo.history(srv.slug)
+                    if not is_uncalibrated_engine(item.engine_name, item.engine_version)
+                ]
             except (TypeError, ValueError):
                 history = []
                 unknown_history = True
@@ -230,6 +241,7 @@ def generate_site(
                 unknown_scan=unknown_scan,
                 unknown_history=unknown_history,
                 history=history,
+                newer_engine_scan=newer_engine_scan,
             ),
         )
         pages.append(detail_path)

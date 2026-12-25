@@ -45,6 +45,7 @@ from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
 from mcp_trust.core.provenance import ScanProvenance, classify
 from mcp_trust.core.right_answers import ShownResult
+from mcp_trust.rubric import is_uncalibrated_engine
 
 _log = logging.getLogger(__name__)
 
@@ -585,6 +586,7 @@ def _provenance_card(
     *,
     masked_scan_succeeded: bool = False,
     unknown_scan: bool = False,
+    newer_engine_scan: bool = False,
 ) -> str:
     """Provenance & dispute card: how this entry got listed, exactly what was
     scanned, and the standing dispute path for the graded party."""
@@ -597,7 +599,14 @@ def _provenance_card(
         "<li><strong>Listing basis:</strong> operator-listed from a public catalog. "
         "This entry was not submitted by its vendor.</li>"
     ]
-    if unknown_scan:
+    if unknown_scan and newer_engine_scan:
+        items.append(
+            f"<li><strong>Scan target:</strong> the configured {escape(str(kind))} "
+            f"target <code>{ref}</code>. The newest stored scan was made with a newer "
+            "engine whose grading scale is not settled yet, so no grade or scan "
+            "provenance is served and older evidence is not used as a fallback.</li>"
+        )
+    elif unknown_scan:
         items.append(
             f"<li><strong>Scan target:</strong> the configured {escape(str(kind))} "
             f"target <code>{ref}</code>. The newest stored scan record is unreadable, "
@@ -748,13 +757,21 @@ def _methodology_floor(
     # rubric's own design — say so where the reader sees the letter, not only
     # in the transparency caveat below.
     cannot_verify = transparency_level == "low" and grade.upper() in {"D", "F"}
-    unverified_line = (
-        "<li>Because this server declares few or no tool-behavior annotations, "
-        f"its {grade_up} reflects risk <strong>inferred from spec defaults</strong> — "
-        "read it as <em>cannot verify safe</em>, not <em>known dangerous</em>.</li>"
-        if cannot_verify
-        else ""
-    )
+    if cannot_verify and is_uncalibrated_engine(engine_name, engine_version):
+        unverified_line = (
+            "<li>This server declares few or no tool-behavior annotations. This "
+            "engine version is outside the calibrated rubric, so the grade is not "
+            "inferred from spec defaults and is not comparable with grades from "
+            "earlier engine versions.</li>"
+        )
+    elif cannot_verify:
+        unverified_line = (
+            "<li>Because this server declares few or no tool-behavior annotations, "
+            f"its {grade_up} reflects risk <strong>inferred from spec defaults</strong> — "
+            "read it as <em>cannot verify safe</em>, not <em>known dangerous</em>.</li>"
+        )
+    else:
+        unverified_line = ""
     return (
         '<div class="card">'
         '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
@@ -1043,6 +1060,7 @@ def render_detail(
     unknown_scan: bool = False,
     unknown_history: bool = False,
     history: Sequence[ScanRecord] = (),
+    newer_engine_scan: bool = False,
 ) -> str:
     """Render the detail page for one server.
 
@@ -1127,6 +1145,8 @@ def render_detail(
         if scanned_at_raw
         else "Verified; details withheld"
         if masked_scan_succeeded
+        else "Withheld — scanned with a newer engine"
+        if unknown_scan and newer_engine_scan
         else "Unreadable — status UNKNOWN"
         if unknown_scan
         else "Never"
@@ -1139,9 +1159,10 @@ def render_detail(
         )
 
     if unknown_scan:
-        status_chip = (
-            f'<span class="chip" style="background:{_GRADE_CSS["unscanned"]}">'
-            "UNKNOWN — stored evidence unreadable</span>"
+        status_chip = f'<span class="chip" style="background:{_GRADE_CSS["unscanned"]}">' + (
+            "UNKNOWN — scanned with a newer engine, grading scale not settled</span>"
+            if newer_engine_scan
+            else "UNKNOWN — stored evidence unreadable</span>"
         )
     elif masked:
         status_chip = (
@@ -1228,10 +1249,16 @@ def render_detail(
         hero += (
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
             'border-left:3px solid #8b949e;padding-left:0.75rem">'
-            "<strong>UNKNOWN:</strong> the newest stored scan record could not be "
-            "validated. No grade, findings, or provenance are served, and an older "
-            "grade is not substituted."
-            "</p>"
+            + (
+                "<strong>UNKNOWN:</strong> the newest stored scan was made with a newer "
+                "engine whose grading scale is not settled yet. No grade, findings, or "
+                "provenance are served, and an older grade is not substituted."
+                if newer_engine_scan
+                else "<strong>UNKNOWN:</strong> the newest stored scan record could not be "
+                "validated. No grade, findings, or provenance are served, and an older "
+                "grade is not substituted."
+            )
+            + "</p>"
         )
     elif masked_scan_succeeded and record is None:
         hero += (
@@ -1254,11 +1281,21 @@ def render_detail(
 
     # Low transparency is a caveat, NOT a danger verdict — state it plainly.
     if transparency == "low":
+        newer_engine = record is not None and is_uncalibrated_engine(
+            record.engine_name, record.engine_version
+        )
+        low_basis = (
+            "behavior annotations. This engine version is outside the calibrated "
+            "rubric, so the danger score is not inferred from spec defaults and is "
+            "not comparable with earlier grades. "
+            if newer_engine
+            else "behavior annotations, so the danger score is inferred from defaults. "
+        )
         hero += (
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
             'border-left:3px solid #f08030;padding-left:0.75rem">'
             "<strong>Low transparency:</strong> this server declares few or no tool "
-            "behavior annotations, so the danger score is inferred from defaults. "
+            f"{low_basis}"
             "Treat as <em>cannot verify safe</em> — not necessarily dangerous."
             "</p>"
         )
@@ -1343,8 +1380,13 @@ def render_detail(
         )
     elif unknown_scan:
         findings_table = (
-            '<p style="color:#57606a;font-size:0.9rem">UNKNOWN — stored finding '
-            "evidence is unreadable; no clean finding claim is available.</p>"
+            '<p style="color:#57606a;font-size:0.9rem">UNKNOWN — '
+            + (
+                "the newest scan used a newer engine whose grading scale is not settled; "
+                if newer_engine_scan
+                else "stored finding evidence is unreadable; "
+            )
+            + "no clean finding claim is available.</p>"
         )
     elif findings:
         finding_rows: list[str] = []
@@ -1416,6 +1458,7 @@ def render_detail(
         record,
         masked_scan_succeeded=masked_scan_succeeded,
         unknown_scan=unknown_scan,
+        newer_engine_scan=newer_engine_scan,
     )
 
     # --- Back link ---
@@ -1594,9 +1637,11 @@ def render_methodology(*, history_totals: HistoryTotals | None = None) -> str:
         "annotations. It is reported <strong>alongside</strong> the danger grade, "
         "never folded into it. "
         f"High ≥ {high:.0%}, medium ≥ {medium:.0%}, otherwise low. "
-        "A low-transparency server's danger grade is inferred from spec defaults, "
-        "so a low grade there means <em>cannot verify safe</em> — not "
-        "<em>known dangerous</em>."
+        "For records scanned by engine versions before 3, a low-transparency "
+        "server's danger grade is inferred from spec defaults, so a low grade "
+        "there means <em>cannot verify safe</em> — not <em>known dangerous</em>. "
+        "From engine 3 on, missing labels are not counted as danger and grades "
+        "are not comparable with earlier ones."
         "</p>"
         "</div>"
         '<div class="card">'
