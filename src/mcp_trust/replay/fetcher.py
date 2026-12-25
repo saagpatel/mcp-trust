@@ -1,9 +1,15 @@
 """Bounded reads of the registry's public list: one page per call, never off its host.
 
 Only the registry's own host and port are reached, over HTTPS, with no redirects
-elsewhere. Failures worth retrying raise ``Transient``; a wait longer than a run will
-spend raises ``RetryLater``; anything final raises ``CollectError``. A page that arrives
-short of its declared length, or too slowly, is a retryable error, never a page.
+elsewhere. Failures worth retrying raise ``Transient`` (it carries the server's
+Retry-After seconds when it sent a plain number); anything final raises ``CollectError``.
+A page that arrives short of its declared length, or too slowly, is a retryable error,
+never a page.
+
+Time limits, stated plainly: the response headers wait at most the 30 second connection
+timeout. The body has an overall deadline per page, checked after every read; one read
+waits at most the same 30 seconds, so a page is cut off after the deadline plus at most
+30 seconds.
 """
 
 from __future__ import annotations
@@ -12,7 +18,6 @@ import gzip
 import http.client
 import io
 import json
-import math
 import time
 import urllib.error
 import urllib.request
@@ -31,14 +36,6 @@ USER_AGENT = "mcp-registry-history-reader"
 
 class CollectError(RuntimeError):
     """A read cannot continue and cannot be retried."""
-
-
-class Busy(CollectError):
-    """Another read holds the folder lock."""
-
-
-class RetryLater(CollectError):
-    """The registry asked for a longer wait than a run will spend."""
 
 
 class Transient(Exception):
@@ -60,13 +57,13 @@ def _port(parts: Any) -> int:
 
 
 def _retry_after(header: str | None) -> float | None:
-    if not header or not header.isascii():
+    """Seconds from a Retry-After made only of ASCII digits; dates and anything else: None."""
+    if header is None:
         return None
-    try:
-        wait = float(header)
-    except ValueError:
+    text = header.strip()
+    if not text or not text.isascii() or not text.isdigit() or len(text) > 9:
         return None
-    return wait if math.isfinite(wait) and wait >= 0 else None
+    return float(int(text))
 
 
 def http_fetcher(
@@ -122,6 +119,7 @@ def http_fetcher(
         except ValueError:
             raise CollectError("registry sent an unusable response header or redirect") from None
         if declared is not None:
+            declared = declared.strip()
             if not declared.isascii() or not declared.isdigit() or len(declared) > 12:
                 raise Transient("bad Content-Length")
             if len(raw) != int(declared):
@@ -140,12 +138,12 @@ def http_fetcher(
 
 
 def _read_body(response: Any, clock: Callable[[], float], deadline: float) -> bytes:
-    """Read in chunks against an overall deadline for the page; over the cap is final."""
+    """Read what has arrived, chunk by chunk, against an overall deadline for the page."""
     limit = clock() + deadline
     chunks: list[bytes] = []
     size = 0
     while True:
-        chunk = response.read(CHUNK)
+        chunk = response.read1(CHUNK)
         if not chunk:
             return b"".join(chunks)
         chunks.append(chunk)
