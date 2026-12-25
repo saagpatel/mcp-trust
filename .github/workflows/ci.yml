@@ -41,6 +41,9 @@ jobs:
       - name: Check project
         run: make check
 
+      - name: Check the real scan engine
+        run: make check-engine
+
   # Branch protection requires a single check named `test`; it passes only when every
   # Python lane above passed.
   test:
