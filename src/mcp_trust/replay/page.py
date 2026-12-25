@@ -9,6 +9,7 @@ page only through the script's textContent calls.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 from html import escape
 from importlib import resources
@@ -78,10 +79,12 @@ def render_index(history: dict[str, Any], comparison: list[dict[str, Any]]) -> s
 <main class="boom">
 <h1>{escape(TITLE)}</h1>
 <p class="lede">The public list of MCP servers grew very fast. Drag the slider to replay it.
-Each bubble is a publisher. Its area is the number of servers it lists that week.
+Each coloured bubble is one publisher. The grey bubble is all other publishers together.
+Area is the number of servers listed that week. All times on this page are UTC.
 <span id="span"></span></p>
 <noscript><p class="panel">This page needs JavaScript to draw the replay. Nothing is loaded from other sites.</p></noscript>
-<p id="error" class="panel" hidden>The history file could not be loaded.</p>
+<p id="loading" class="panel">Loading. If this stays here, the browser is blocking the page's own script.</p>
+<p id="error" class="panel" role="alert" hidden>The history file could not be loaded.</p>
 <div id="ready" hidden>
 <section class="panel" aria-label="Replay controls">
 <div class="controls">
@@ -96,11 +99,16 @@ Each bubble is a publisher. Its area is the number of servers it lists that week
 <div><div class="big" id="arrived"></div><div class="label">arrived that week</div></div>
 <div><div class="big" id="left"></div><div class="label">left that week</div></div>
 </div>
-<p class="small">Click any number to see the names behind it. Click a bubble to see that publisher.</p>
+<p class="small">The listed number takes you to the table. The arrived and left numbers, and the numbers in
+the table, open the names behind them. Click a coloured bubble to see its publisher.</p>
 </section>
 <canvas id="bubbles" role="img" aria-label="Publisher bubbles"></canvas>
-<h2>Largest publishers that week</h2>
+<h2>Publishers that week, largest first</h2>
+<p class="small" id="top-note">Every publisher with a listed, arriving or leaving server that week is here, so
+the table can be used without the bubbles.</p>
+<div class="tablewrap" role="region" aria-labelledby="top-note" tabindex="0">
 <table id="top" tabindex="-1"><thead><tr><th>Publisher</th><th>Listed</th><th>Arrived</th><th>Left</th></tr></thead><tbody></tbody></table>
+</div>
 <section id="rows" class="panel" hidden aria-label="Rows">
 <h3 id="rows-title" tabindex="-1" aria-live="polite"></h3><p id="rows-note" class="small"></p>
 <ol id="rows-list"></ol><button id="rows-more" type="button" hidden></button>
@@ -113,13 +121,13 @@ Each bubble is a publisher. Its area is the number of servers it lists that week
 <li>Edits to an entry can be lost. The registry keeps the latest state of each entry, so an earlier edit leaves no trace here.</li>
 <li>A rename looks like one server leaving and another arriving.</li>
 <li>This is how the registry looks today when read back in time. It is not what people saw then.</li>
-<li>Weeks end on Sunday at 00:00 UTC. The last step is the moment of the read.</li>
-<li>For any two steps, the later count equals the earlier count, plus arrivals, minus departures, exactly. We check this for the total, for each of the top 200 publishers, and for everyone else as one group.</li>
+<li>Weeks end on Sunday at 00:00. The last step ends at the moment of the read and covers less than a week. <span id="last-step"></span></li>
+<li>For any two steps, the later count equals the earlier count, plus arrivals, minus departures, exactly. We check this for the total, for each named publisher and for everyone else as one group. Named publishers are the 200 with the most names ever, plus every publisher that was among the 20 largest in any week.</li>
 <li>No listed server was contacted. Only the registry's public list was read.</li>
 </ul>
 {_comparison(comparison)}
 <h2>Data</h2>
-<p>This data comes from the Official MCP Registry, read on {when} UTC
+<p>This data comes from the Official MCP Registry, read on {when}
 ({escape(str(read.get("pages", "?")))} pages, {escape(str(read.get("rows", "?")))} version rows).
 Its terms dedicate registry data to the public domain (CC0 1.0). Names are shown as plain text.
 This page is not affiliated with the registry.
@@ -132,22 +140,80 @@ See the <a href="https://registry.modelcontextprotocol.io/" rel="noopener">regis
 """
 
 
-def write_page(data_dir: Path, out_dir: Path) -> dict[str, int]:
-    """Write ``boom/`` into ``out_dir`` from a history folder; returns byte sizes."""
+def check_history(history: Any) -> None:
+    """Refuse a history file whose shape the page cannot draw (the page checks it again)."""
+    bad = ValueError("the history file is not in the expected shape")
+    if not isinstance(history, dict) or history.get("schema") != 1:
+        raise bad
+    frames = history.get("frames")
+    if not isinstance(frames, list) or not frames:
+        raise bad
+    n = len(frames)
+
+    def ints(values: Any) -> bool:
+        return (
+            isinstance(values, list)
+            and len(values) == n
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in values)
+        )
+
+    total = history.get("total")
+    groups = history.get("groups")
+    if not isinstance(total, dict) or not all(ints(total.get(k)) for k in ("c", "a", "d")):
+        raise bad
+    if not ints(history.get("publishers")) or not ints(history.get("other_publishers")):
+        raise bad
+    if not isinstance(groups, list) or not groups:
+        raise bad
+    for g in groups:
+        if not isinstance(g, dict) or not isinstance(g.get("id"), str):
+            raise bad
+        if not ints(g.get("a")) or not ints(g.get("d")):
+            raise bad
+
+
+def _new_sibling(out_dir: Path) -> Path:
+    for counter in range(1, 1000):
+        sibling = out_dir / f"boom.building-{os.getpid()}-{counter}"
+        try:
+            sibling.mkdir(parents=True, exist_ok=False)
+        except FileExistsError:
+            continue
+        return sibling
+    raise FileExistsError("could not allocate a working folder")
+
+
+def write_page(
+    data_dir: Path, out_dir: Path, comparison: list[dict[str, Any]] | None = None
+) -> dict[str, int]:
+    """Write ``boom/`` into ``out_dir`` from a history folder; returns byte sizes.
+
+    The page is built in a working folder next to ``boom/`` and renamed into place, so a failure
+    leaves no half-built ``boom/``. An existing ``boom/`` is refused. ``comparison`` is shown when
+    given; otherwise a ``comparison.json`` in the history folder is used if there is one.
+    """
     history = json.loads((data_dir / "history.json").read_text(encoding="utf-8"))
-    comp_path = data_dir / "comparison.json"
-    comparison = json.loads(comp_path.read_text(encoding="utf-8")) if comp_path.exists() else []
+    check_history(history)
+    if comparison is None:
+        comp_path = data_dir / "comparison.json"
+        comparison = json.loads(comp_path.read_text(encoding="utf-8")) if comp_path.exists() else []
     target = out_dir / "boom"
-    if target.exists():
+    if target.exists() or target.is_symlink():
         raise FileExistsError(f"{target} already exists; move it away first")
-    target.mkdir(parents=True)
-    (target / "index.html").write_text(render_index(history, comparison), encoding="utf-8")
-    static = resources.files("mcp_trust.replay") / "static"
-    for name in ("replay.js", "replay.css"):
-        (target / name).write_text((static / name).read_text(encoding="utf-8"), encoding="utf-8")
-    shutil.copy2(data_dir / "history.json", target / "history.json")
-    if (data_dir / "rows").is_dir():
-        shutil.copytree(data_dir / "rows", target / "rows")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work = _new_sibling(out_dir)
+    try:
+        (work / "index.html").write_text(render_index(history, comparison), encoding="utf-8")
+        static = resources.files("mcp_trust.replay") / "static"
+        for name in ("replay.js", "replay.css"):
+            (work / name).write_text((static / name).read_text(encoding="utf-8"), encoding="utf-8")
+        shutil.copy2(data_dir / "history.json", work / "history.json")
+        if (data_dir / "rows").is_dir():
+            shutil.copytree(data_dir / "rows", work / "rows")
+        os.rename(work, target)
+    except BaseException:
+        shutil.rmtree(work, ignore_errors=True)
+        raise
     sizes = {p.name: p.stat().st_size for p in target.glob("*") if p.is_file()}
     sizes["rows_total"] = sum(p.stat().st_size for p in target.glob("rows/*"))
     return sizes
