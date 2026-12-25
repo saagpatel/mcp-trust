@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -262,3 +264,29 @@ def test_the_job_prints_the_comparison_and_names_reads_without_history(
     out = capsys.readouterr().out
     assert "jan 20: ours" in out and "theirs 2" in out
     assert f"complete read {old.name} has no history" in out and "registry_history.py build" in out
+
+
+def test_the_printed_build_command_can_be_pasted_when_the_folder_has_a_space(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = tmp_path / "Application Support"
+    old = read(folder, FIRST, T1)
+    assert weekly(folder, SECOND, T2) == 0
+    (line,) = [x for x in capsys.readouterr().out.splitlines() if "build one with: " in x]
+    command = shlex.split(line.partition("build one with: ")[2])
+    assert command[1:] == ["build", "--run", str(old), "--out", str(old / "history")]
+
+
+def test_an_unfinished_change_note_is_named_and_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = "changes-registry-20260101T000000Z.md.tmp-"
+    left = tmp_path / f"{name}999999999"
+    others = [tmp_path / f"{name}{os.getpid()}", tmp_path / "changes-mine.md.tmp-999999999"]
+    for path in (left, *others):
+        path.write_text("half", encoding="utf-8")
+    assert weekly(tmp_path, FIRST, T1) == 0
+    out = capsys.readouterr().out
+    assert f"left over from an earlier killed run, can be deleted by hand: {left}\n" in out
+    assert not any(str(path) in out for path in others)
+    assert all(path.exists() for path in (left, *others))

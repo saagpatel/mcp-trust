@@ -30,6 +30,8 @@ refuses a folder that is not empty, so a file that appears there meanwhile is ne
 runs cannot mix their histories. The only thing a run ever removes is its own working folder, and
 only when that run fails. A run that is killed leaves its working folder: `build` names such
 folders (exact name, owner process no longer running) so they can be deleted by hand.
+A run that is killed while it writes the change note leaves `changes-<read>.md.tmp-<pid>`, and the
+next `weekly` run names that file in the same way.
 Nothing here deletes anything the run did not create.
 The output says how many unfinished reads (folders with no
 `meta.json`) can be deleted by hand. If the registry asks for a wait longer than a minute,
@@ -56,8 +58,8 @@ make one.
 
 ## How much space it uses
 
-Each weekly copy is about 17 MB of compressed rows plus its history folder (about 7 MB), so
-roughly 17 MB a week and 0.9 GB a year of rows. Nothing is removed: old copies and folders stay
+Each weekly copy is about 11 MB of compressed rows plus its history folder (about 7 MB), so
+roughly 18 MB a week and 0.9 GB a year. Nothing is removed: old copies and folders stay
 until you delete them by hand.
 
 ## Turn it on (changes this Mac)
