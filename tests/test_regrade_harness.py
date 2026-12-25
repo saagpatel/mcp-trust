@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 from mcp_trust.regrade import baseline as bl
-from mcp_trust.regrade import cause as cz
 from mcp_trust.regrade import harness as h
 
 FIX = Path(__file__).parent / "fixtures" / "regrade"
@@ -20,12 +19,12 @@ NEVER_GRADED = {"made-up-never-ran", "made-up-no-tools"}
 
 
 def receipt(server: str) -> dict[str, Any]:
-    return json.loads((FIX / "receipts" / f"{server}.json").read_text(encoding="utf-8"))
+    return json.loads((FIX / "recorded" / f"{server}.json").read_text(encoding="utf-8"))
 
 
 def entry(server: str, label: str) -> dict[str, Any]:
     r = receipt(server)
-    return cz.entry_from_run(server, r["runs"][label], input_sha256=r["input_sha256"])
+    return {**r["runs"][label], "slug": server, "input_sha256": r["input_sha256"]}
 
 
 def fake_runner(out: dict[str, Any], calls: list[Path] | None = None) -> h.Runner:
@@ -177,3 +176,55 @@ def test_uv_runner_command_runs_outside_any_project(monkeypatch: pytest.MonkeyPa
     cmd = seen["cmd"]
     assert cmd[:6] == ["uv", "run", "--no-project", "--isolated", "--with", "mcp-audits==3.0.0"]
     assert "--offline" in cmd and "-I" in cmd and str(seen["cwd"]) not in str(FIX)
+
+
+def test_withheld_entries_never_get_a_receipt(tmp_path: Path) -> None:
+    raw = json.loads((FIX / "raw-made-up-clock.json").read_text(encoding="utf-8"))
+    raw["server_id"] = sorted(bl.withheld_slugs())[0]
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(h.RawListError, match="withheld"):
+        h.load_raw(p)
+
+
+def test_unknown_scan_status_is_rejected(tmp_path: Path) -> None:
+    raw = json.loads((FIX / "raw-made-up-clock.json").read_text(encoding="utf-8"))
+    raw["scan_status"] = "x |\n| forged | F | A | 9.00 | 0.00 | <img src=x>"
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    with pytest.raises(h.RawListError):
+        h.load_raw(p)
+
+
+@pytest.mark.parametrize(
+    "finding",
+    [
+        {"rule_id": "R", "category": "destructive", "confidence": None, "tool": "t"},
+        {"rule_id": "R", "category": "destructive", "confidence": "hgih", "tool": "t"},
+        {"rule_id": "R", "category": None, "confidence": "high", "tool": "t"},
+        {"rule_id": "R", "category": "madeup", "confidence": "high", "tool": "t"},
+        {"rule_id": 5, "category": "destructive", "confidence": "high", "tool": "t"},
+        {
+            "rule_id": "R",
+            "category": "destructive",
+            "confidence": "high",
+            "tool": "t",
+            "evidence": [1],
+        },
+    ],
+)
+def test_a_malformed_finding_makes_the_run_not_tested(finding: dict[str, Any]) -> None:
+    out = {**GOOD, "findings": [finding]}
+    path = FIX / "raw-made-up-clock.json"
+    assert (
+        h.run_one(fake_runner(out), path, h.load_raw(path), expect_version=None)["status"]
+        == h.NOT_TESTED
+    )
+
+
+def test_a_huge_integer_is_not_tested_not_a_crash() -> None:
+    out = copy.deepcopy(GOOD)
+    out["dimensions"]["file_access"] = 10**400
+    path = FIX / "raw-made-up-clock.json"
+    run = h.run_one(fake_runner(out), path, h.load_raw(path), expect_version=None)
+    assert run["status"] == h.NOT_TESTED

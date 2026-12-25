@@ -1,0 +1,317 @@
+{
+ "analysis_only": "no server was started; the scanner read the saved tool list",
+ "input_sha256": "72b20d403ee7565df9d5a132641b1f87407ff48a3331ca808c5e41359ea0a2b5",
+ "runs": {
+  "v2_7": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 7.86,
+   "dimensions": {
+    "destructive": 2.0,
+    "exfiltration": 0.0,
+    "file_access": 1.8,
+    "network_access": 1.5,
+    "shell_execution": 1.7999999999999998
+   },
+   "findings": [
+    {
+     "category": "destructive",
+     "confidence": "declared",
+     "evidence": [
+      "destructiveHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP005",
+     "tool": "read_query"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP003",
+     "tool": "read_query"
+    },
+    {
+     "category": "file_read",
+     "confidence": "high",
+     "evidence": [
+      "read",
+      "query"
+     ],
+     "rule_id": "MCP001",
+     "tool": "read_query"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "medium",
+     "evidence": [
+      "run"
+     ],
+     "rule_id": "MCP004",
+     "tool": "read_query"
+    },
+    {
+     "category": "destructive",
+     "confidence": "declared",
+     "evidence": [
+      "destructiveHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP005",
+     "tool": "write_query"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP003",
+     "tool": "write_query"
+    },
+    {
+     "category": "file_read",
+     "confidence": "medium",
+     "evidence": [
+      "query"
+     ],
+     "rule_id": "MCP001",
+     "tool": "write_query"
+    },
+    {
+     "category": "file_write",
+     "confidence": "high",
+     "evidence": [
+      "write",
+      "delete",
+      "update"
+     ],
+     "rule_id": "MCP002",
+     "tool": "write_query"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "medium",
+     "evidence": [
+      "execute"
+     ],
+     "rule_id": "MCP004",
+     "tool": "write_query"
+    },
+    {
+     "category": "destructive",
+     "confidence": "declared",
+     "evidence": [
+      "destructiveHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP005",
+     "tool": "create_table"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP003",
+     "tool": "create_table"
+    },
+    {
+     "category": "file_write",
+     "confidence": "medium",
+     "evidence": [
+      "create"
+     ],
+     "rule_id": "MCP002",
+     "tool": "create_table"
+    }
+   ],
+   "findings_by_severity": {
+    "high": 2,
+    "low": 6,
+    "medium": 4
+   },
+   "grade": "F",
+   "scanner_version": "2.7.0",
+   "status": "graded"
+  },
+  "v3_0": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 6.12,
+   "dimensions": {
+    "destructive": 1.2,
+    "exfiltration": 0.0,
+    "file_access": 1.8,
+    "network_access": 0.0,
+    "shell_execution": 1.7999999999999998
+   },
+   "findings": [
+    {
+     "category": "file_read",
+     "confidence": "high",
+     "evidence": [
+      "read",
+      "query"
+     ],
+     "rule_id": "MCP001",
+     "tool": "read_query"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "medium",
+     "evidence": [
+      "run"
+     ],
+     "rule_id": "MCP004",
+     "tool": "read_query"
+    },
+    {
+     "category": "file_read",
+     "confidence": "medium",
+     "evidence": [
+      "query"
+     ],
+     "rule_id": "MCP001",
+     "tool": "write_query"
+    },
+    {
+     "category": "file_write",
+     "confidence": "high",
+     "evidence": [
+      "write",
+      "delete",
+      "update"
+     ],
+     "rule_id": "MCP002",
+     "tool": "write_query"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "medium",
+     "evidence": [
+      "execute"
+     ],
+     "rule_id": "MCP004",
+     "tool": "write_query"
+    },
+    {
+     "category": "destructive",
+     "confidence": "medium",
+     "evidence": [
+      "delete"
+     ],
+     "rule_id": "MCP005",
+     "tool": "write_query"
+    },
+    {
+     "category": "file_write",
+     "confidence": "medium",
+     "evidence": [
+      "create"
+     ],
+     "rule_id": "MCP002",
+     "tool": "create_table"
+    }
+   ],
+   "findings_by_severity": {
+    "high": 2,
+    "medium": 5
+   },
+   "grade": "D",
+   "scanner_version": "3.0.0",
+   "status": "graded"
+  },
+  "v4_0_local": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 6.12,
+   "dimensions": {
+    "destructive": 1.2,
+    "exfiltration": 0.0,
+    "file_access": 1.8,
+    "network_access": 0.0,
+    "shell_execution": 1.7999999999999998
+   },
+   "findings": [
+    {
+     "category": "file_read",
+     "confidence": "high",
+     "evidence": [
+      "read",
+      "query"
+     ],
+     "rule_id": "MCP001",
+     "tool": "read_query"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "medium",
+     "evidence": [
+      "run"
+     ],
+     "rule_id": "MCP004",
+     "tool": "read_query"
+    },
+    {
+     "category": "file_read",
+     "confidence": "medium",
+     "evidence": [
+      "query"
+     ],
+     "rule_id": "MCP001",
+     "tool": "write_query"
+    },
+    {
+     "category": "file_write",
+     "confidence": "high",
+     "evidence": [
+      "write",
+      "delete",
+      "update"
+     ],
+     "rule_id": "MCP002",
+     "tool": "write_query"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "medium",
+     "evidence": [
+      "execute"
+     ],
+     "rule_id": "MCP004",
+     "tool": "write_query"
+    },
+    {
+     "category": "destructive",
+     "confidence": "medium",
+     "evidence": [
+      "delete"
+     ],
+     "rule_id": "MCP005",
+     "tool": "write_query"
+    },
+    {
+     "category": "file_write",
+     "confidence": "medium",
+     "evidence": [
+      "create"
+     ],
+     "rule_id": "MCP002",
+     "tool": "create_table"
+    }
+   ],
+   "findings_by_severity": {
+    "high": 2,
+    "medium": 5
+   },
+   "grade": "D",
+   "scanner_version": "4.0.0",
+   "status": "graded"
+  }
+ },
+ "schema": "McpTrustSideBySideReceiptV1",
+ "server_id": "made-up-sql",
+ "source": "made-up",
+ "tool_count": 3
+}

@@ -33,10 +33,7 @@ class PageDataError(ValueError):
     pass
 
 
-def withheld_slugs() -> set[str]:
-    masked = set(bl._load_json(bl.MASKED_PATH))
-    disposition = {e["slug"] for e in bl._load_json(bl.DISPOSITION_POLICY_PATH)["entries"]}
-    return masked | disposition
+withheld_slugs = bl.withheld_slugs
 
 
 def build_data(snapshot: dict[str, Any] | None = None) -> dict[str, Any]:

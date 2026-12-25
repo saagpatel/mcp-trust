@@ -1,0 +1,158 @@
+{
+ "analysis_only": "no server was started; the scanner read the saved tool list",
+ "input_sha256": "28555b2d0f14e34f8951b0bc24dc4eb68727a8cb67a458524beb1f26c8f39d0a",
+ "runs": {
+  "v2_7": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 8.1,
+   "dimensions": {
+    "destructive": 2.0,
+    "exfiltration": 1.5,
+    "file_access": 0.0,
+    "network_access": 1.5,
+    "shell_execution": 2.7
+   },
+   "findings": [
+    {
+     "category": "destructive",
+     "confidence": "declared",
+     "evidence": [
+      "destructiveHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP005",
+     "tool": "run_command"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=null (spec default: true)"
+     ],
+     "rule_id": "MCP003",
+     "tool": "run_command"
+    },
+    {
+     "category": "shell_execution",
+     "confidence": "high",
+     "evidence": [
+      "run_command",
+      "shell",
+      "command",
+      "run",
+      "execute"
+     ],
+     "rule_id": "MCP004",
+     "tool": "run_command"
+    },
+    {
+     "category": "exfiltration",
+     "confidence": "medium",
+     "evidence": [
+      "output"
+     ],
+     "rule_id": "MCP006",
+     "tool": "run_command"
+    }
+   ],
+   "findings_by_severity": {
+    "high": 1,
+    "low": 2,
+    "medium": 1
+   },
+   "grade": "F",
+   "scanner_version": "2.7.0",
+   "status": "graded"
+  },
+  "v3_0": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 6.0,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 1.5,
+    "file_access": 0.0,
+    "network_access": 0.0,
+    "shell_execution": 2.7
+   },
+   "findings": [
+    {
+     "category": "shell_execution",
+     "confidence": "high",
+     "evidence": [
+      "run_command",
+      "shell",
+      "command",
+      "run",
+      "execute"
+     ],
+     "rule_id": "MCP004",
+     "tool": "run_command"
+    },
+    {
+     "category": "exfiltration",
+     "confidence": "medium",
+     "evidence": [
+      "output"
+     ],
+     "rule_id": "MCP006",
+     "tool": "run_command"
+    }
+   ],
+   "findings_by_severity": {
+    "high": 1,
+    "medium": 1
+   },
+   "grade": "D",
+   "scanner_version": "3.0.0",
+   "status": "graded"
+  },
+  "v4_0_local": {
+   "annotation_coverage": 0.0,
+   "critical_findings": 0,
+   "danger_score": 6.0,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 1.5,
+    "file_access": 0.0,
+    "network_access": 0.0,
+    "shell_execution": 2.7
+   },
+   "findings": [
+    {
+     "category": "shell_execution",
+     "confidence": "high",
+     "evidence": [
+      "run_command",
+      "shell",
+      "command",
+      "run",
+      "execute"
+     ],
+     "rule_id": "MCP004",
+     "tool": "run_command"
+    },
+    {
+     "category": "exfiltration",
+     "confidence": "medium",
+     "evidence": [
+      "output"
+     ],
+     "rule_id": "MCP006",
+     "tool": "run_command"
+    }
+   ],
+   "findings_by_severity": {
+    "high": 1,
+    "medium": 1
+   },
+   "grade": "D",
+   "scanner_version": "4.0.0",
+   "status": "graded"
+  }
+ },
+ "schema": "McpTrustSideBySideReceiptV1",
+ "server_id": "made-up-shell",
+ "source": "made-up",
+ "tool_count": 1
+}

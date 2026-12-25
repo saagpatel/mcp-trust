@@ -141,6 +141,13 @@ def reconcile_counts() -> dict[str, Any]:
     return counts
 
 
+def withheld_slugs() -> set[str]:
+    """Entries that have no published grade: operator-masked plus keep-masked dispositions."""
+    masked = set(_load_json(MASKED_PATH))
+    disposition = {e["slug"] for e in _load_json(DISPOSITION_POLICY_PATH)["entries"]}
+    return masked | disposition
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
