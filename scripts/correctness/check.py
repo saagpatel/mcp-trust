@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from scripts.correctness import arithmetic, colors, dates, hashes, tools, units, vision
+from scripts.correctness import arithmetic, colors, dates, hashes, patterns, tools, units, vision
 
 ROOT = Path(__file__).resolve().parents[2]
 QUESTIONS = ROOT / "correctness" / "questions"
@@ -38,7 +38,7 @@ class Check:
 
 CHECKS: dict[str, Check] = {
     name: Check(*spec)
-    for module in (arithmetic, colors, dates, hashes, units, vision)
+    for module in (arithmetic, colors, dates, hashes, patterns, units, vision)
     for name, spec in module.CHECKS.items()
 }
 

@@ -1,7 +1,7 @@
 # Correctness questions
 
 These files hold questions with provable answers for catalog servers that compute
-things, such as dates, units, contrast, hashes, arithmetic and colour vision. They are for one purpose: to find out
+things, such as dates, units, contrast, hashes, arithmetic, colour vision and regular expressions. They are for one purpose: to find out
 whether a server's answers are right. The safety grade does not use them.
 
 No results are stored here. The questions say nothing about whether a server
@@ -24,6 +24,8 @@ answers them well.
   the examples show two. Where no precision is documented and the factors differ, the
   question is thrown out.
 - A simulated colour is asked only where rounding and cutting off give the same result.
+- A reply that was cut off is no answer. One thing cannot be seen: a list of matches
+  that ends early at the end of a line, or inside the last group, still has the known form.
 - Where a server's documentation leaves room for another fair answer, the question
   is in the file with `thrown_out` and the reason. It never counts.
 
