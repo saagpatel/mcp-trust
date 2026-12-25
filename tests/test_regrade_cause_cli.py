@@ -104,3 +104,19 @@ def test_the_july_file_is_checked_against_its_pinned_hash(
     out = tmp_path / "t.md"
     assert cause_cli.main(["--new-receipts", str(tmp_path), "--out", str(out)]) == 1
     assert "pinned hash" in capsys.readouterr().out and not out.exists()
+
+
+def test_the_table_tells_a_failed_scan_from_nobody_scanning(tmp_path: Path) -> None:
+    folder = tmp_path / "new"
+    folder.mkdir()
+    (folder / "ai-adeu-adeu-1-7-1.failed").write_text("no result: the scanner timed out\n")
+    out = tmp_path / "t.md"
+    assert cause_cli.main(["--new-receipts", str(folder), "--out", str(out)]) == 0
+    rows = {
+        line.split("|")[1].strip(): line
+        for line in out.read_text("utf-8").splitlines()
+        if "|" in line
+    }
+    assert "its scan failed (no result: the scanner timed out)" in rows["ai-adeu-adeu-1-7-1"]
+    assert "nobody has scanned it" in rows["ai-ravenmcp-raven-mcp-1-3-3"]
+    assert "its scan failed" not in rows["ai-ravenmcp-raven-mcp-1-3-3"]

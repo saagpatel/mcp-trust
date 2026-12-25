@@ -285,7 +285,11 @@ def row(
         "changed": None,
     }
     if not _graded(new):
-        why = (new or {}).get("reason") or reason or "no fresh scan on record"
+        why = (
+            (new or {}).get("reason")
+            or reason
+            or "nobody has scanned it (no receipt and no failure note)"
+        )
         return {**base, "cause": f"Not tested: {why}."}
     if new.get("calibrated") is not True or (_graded(old) and old.get("calibrated") is not True):
         scanner = (

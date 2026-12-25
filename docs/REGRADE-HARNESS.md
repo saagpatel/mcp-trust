@@ -21,21 +21,31 @@ Every row for 3.0.0 reads "not comparable" and the table says so: **with scanner
 settled, so the table cannot explain changes to 3.x yet.** The 3.x numbers stay
 in the receipts.
 
-For real lists, leave out `--old-receipts` so the earlier side is the frozen
-July baseline (the command checks that file against its pinned hash), and add the
-bridge: the scanner that made the July grades (2.4.0) on the new lists, in its
-own folder.
+For real lists (the files in `lists/`), leave out `--old-receipts` so the
+earlier side is the frozen July baseline (the command checks that file against
+its pinned hash). The commands use their own folders, so they work after the
+block above:
 
 ```bash
 uv run python -m mcp_trust.regrade.runner lists/*.json \
-  --old mcp-audits==2.4.0 --new mcp-audits==2.7.0 --out /tmp/regrade/bridge
-uv run python -m mcp_trust.regrade.cause_cli --new-receipts /tmp/regrade/new --new-label new \
-  --bridge-receipts /tmp/regrade/bridge --bridge-label old --out /tmp/regrade/table.md
+  --old mcp-audits==2.7.0 --new mcp-audits==3.0.0 --out /tmp/regrade/real-new
+uv run python -m mcp_trust.regrade.runner lists/*.json \
+  --old mcp-audits==2.4.0 --new mcp-audits==2.7.0 --out /tmp/regrade/real-bridge
+uv run python -m mcp_trust.regrade.cause_cli \
+  --new-receipts /tmp/regrade/real-new --new-label new \
+  --bridge-receipts /tmp/regrade/real-bridge --bridge-label old \
+  --out /tmp/regrade/real-table.md
 ```
 
-The bridge folder's `new` run is not used. The command stops on a missing
-folder or a broken receipt, and names every receipt that matches no earlier
-entry (and so was not used) instead of writing a table.
+The first grades the real lists with the new scanner (label `new`; the 2.7.0
+run is label `old`). The second is the bridge: the scanner that made the July
+grades (2.4.0, label `old`) on the same lists; its `new` run is not used. The
+third builds the table. The command stops on a missing folder or a broken
+receipt, and names every receipt that matches no earlier entry (and so was not
+used) instead of writing a table. When the runner fails on a list it writes no
+receipt but leaves a `.failed` note with the reason, so the table can say "its
+scan failed (reason)" for that entry and "nobody has scanned it" for an entry
+with neither a receipt nor a note.
 
 Every command refuses to overwrite its output, so give it an empty folder. The
 runner goes on after a bad list and exits nonzero if any list failed; a list

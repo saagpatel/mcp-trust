@@ -33,6 +33,19 @@ def _receipt_entries(
     return out
 
 
+def _failure_notes(directory: Path, slugs: list[str], news: dict[str, Any]) -> dict[str, str]:
+    """Entries whose scan was tried and failed (the runner leaves a note, not a receipt)."""
+    out = {}
+    for slug in slugs:
+        note = directory / f"{slug}.failed"
+        if slug not in news and note.is_file():
+            first = note.read_text(encoding="utf-8").strip().splitlines()[:1]
+            out[slug] = (
+                "its scan failed (" + (first[0][:200] if first else "no reason recorded") + ")"
+            )
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     """Build the cause table (Markdown) from a folder of new receipts.
 
@@ -73,7 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         if unused:
             names = ", ".join(sorted(unused))
             raise CauseError(f"receipts that match no earlier entry were not used: {names}")
-        table = render_markdown(build_table(olds, news, bridges, policy_reasons()))
+        reasons = {**_failure_notes(args.new_receipts, slugs, news), **policy_reasons()}
+        table = render_markdown(build_table(olds, news, bridges, reasons))
     except (CauseError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         print(f"FAILED: {type(exc).__name__}: {exc}")
         return 1
