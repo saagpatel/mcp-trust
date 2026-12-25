@@ -356,7 +356,7 @@
     $('span').textContent = `From ${fmt(H.total.c[0])} servers on ${day(a.t)} to ${fmt(H.total.c[n - 1])} on ${day(z.t)}.`;
     if (z.partial && n > 1) {
       const hours = Math.round((Date.parse(z.t) - Date.parse(H.frames[n - 2].t)) / 3600000);
-      $('last-step').textContent = `The last step is a partial week. It covers only ${Math.floor(hours / 24)} days and ${hours % 24} hours.`;
+      $('last-step').textContent = `The last step ends at the moment of the read and covers only ${Math.floor(hours / 24)} days and ${hours % 24} hours.`;
     }
     $('ready').hidden = false;
     fit();
