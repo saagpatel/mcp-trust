@@ -6,7 +6,7 @@ import fcntl
 import gzip
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -56,7 +56,10 @@ class Pages:
         self.urls.append(url)
         query = parse_qs(urlsplit(url).query)
         index = int(query["cursor"][0].removeprefix("c")) if "cursor" in query else 0
-        body: dict[str, Any] = {"servers": self.pages[index], "metadata": {"count": 1}}
+        body: dict[str, Any] = {
+            "servers": self.pages[index],
+            "metadata": {"count": len(self.pages[index])},
+        }
         if index + 1 < len(self.pages):
             body["metadata"]["nextCursor"] = f"c{index + 1}"
         return body
@@ -67,7 +70,9 @@ def pages(n: int) -> list[list[Any]]:
 
 
 def run(tmp: Path, fetch: Any, **kw: Any) -> collector.Outcome:
-    kw.setdefault("now", lambda: FIXED)
+    # Each run in a folder starts a minute after the one before it.
+    moment = FIXED + timedelta(minutes=len(list(tmp.glob("registry-*"))))
+    kw.setdefault("now", lambda: moment)
     return collect(tmp, fetch=fetch, registry_url=REG, pause=0, sleep=lambda _s: None, **kw)
 
 
@@ -107,15 +112,16 @@ def test_page_cap_marks_truncated_and_refuses(tmp_path: Path) -> None:
         read_run(out.run_dir)
 
 
-def test_two_runs_in_the_same_second_get_their_own_folders(tmp_path: Path) -> None:
-    first = run(tmp_path, Pages(pages(2)))
+def test_a_second_run_in_the_same_second_is_refused_before_it_fetches(tmp_path: Path) -> None:
+    now = lambda: FIXED  # noqa: E731
+    # An incomplete read is no copy to compare with, but its folder is taken.
+    first = run(tmp_path, Pages(pages(2)), now=now, max_pages=1)
     before = (first.run_dir / "rows.jsonl.gz").read_bytes()
-    second = run(tmp_path, Pages(pages(6)), max_pages=1)
-    third = run(tmp_path, Pages(pages(3)))
-    assert len({first.run_dir, second.run_dir, third.run_dir}) == 3
-    assert second.run_dir.name.endswith("-2") and third.run_dir.name.endswith("-3")
+    asked: list[str] = []
+    with pytest.raises(CollectError, match="a run with this start time exists already"):
+        run(tmp_path, asked.append, now=now)
+    assert asked == [] and [p.name for p in tmp_path.glob("registry-*")] == [first.run_dir.name]
     assert (first.run_dir / "rows.jsonl.gz").read_bytes() == before
-    assert read_run(first.run_dir).meta["pages"] == 2 and len(read_run(third.run_dir).rows) == 9
 
 
 def test_cursor_repeated_anywhere_in_the_run_ends_it(tmp_path: Path) -> None:
@@ -204,7 +210,7 @@ def test_unfinished_folders_are_left_alone_counted_and_never_read(tmp_path: Path
     keep = run(tmp_path, Pages(pages(2)))
     broken = tmp_path / "registry-20250101T000000Z"
     broken.mkdir()
-    (broken / "rows.jsonl.gz").write_bytes(b"half")
+    (broken / "rows.jsonl.gz.part").write_bytes(b"half")
     foreign = tmp_path / "registry-ui"
     foreign.mkdir()
     (foreign / "keep.txt").write_text("not ours")
@@ -234,9 +240,14 @@ def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
     with pytest.raises(CollectError):
         read_run(folder)
     monkeypatch.undo()
-    out = run(tmp_path, Pages(pages(1)))
-    assert out.complete and out.run_dir != folder and folder.exists()
-    assert out.unfinished == (folder.name,)
+    # Rows under their final name without metadata: a copy that nobody can understand.
+    asked: list[str] = []
+    with pytest.raises(CollectError, match=f"copy {folder.name} could not be used"):
+        run(tmp_path, asked.append)
+    assert asked == [] and [p.name for p in tmp_path.glob("registry-*")] == [folder.name]
+    (tmp_path / "aside").mkdir()
+    folder.rename(tmp_path / "aside" / folder.name)
+    assert run(tmp_path, Pages(pages(1))).complete
 
 
 def test_second_reader_is_refused_and_the_lock_is_never_truncated(tmp_path: Path) -> None:
@@ -349,12 +360,19 @@ def test_an_unreadable_folder_is_skipped_not_listed_as_deletable(tmp_path: Path)
     (locked / "meta.json").write_text("{}")
     (tmp_path / "registry-20250102T000000Z").mkdir()
     locked.chmod(0)
+    renamed = tmp_path / "called differently"
+    renamed.mkdir(mode=0)
     try:
         assert [p.name for p in collector.unfinished_runs(tmp_path)] == [
             "registry-20250102T000000Z"
         ]
-        assert good.run_dir.exists()
+        found = collector.choose_baseline(tmp_path, FIXED + timedelta(hours=1), REG)
+        assert found.folder == good.run_dir
+        assert [line.split(" could")[0] for line in found.unusable] == [
+            f"copy {folder.name}" for folder in (renamed, locked)
+        ]
     finally:
+        renamed.chmod(0o700)
         locked.chmod(0o700)
 
 
@@ -374,3 +392,12 @@ def test_cli_reports_file_system_errors_briefly(
     assert cli.main(["collect", "--dir", str(afile)]) == 5
     err = capsys.readouterr().err
     assert "Traceback" not in err and "cannot use" in err
+
+
+@pytest.mark.parametrize("count", [0, 2, 100, True, "1", 1.0])
+def test_a_page_with_another_count_than_it_says_ends_the_read(tmp_path: Path, count: Any) -> None:
+    page = {"servers": [entry("a/b")], "metadata": {"count": count}}
+    out = run(tmp_path, lambda url: page)
+    assert not out.complete and f"says it has {count!r} entries and has 1" in out.reason
+    # The count is optional in the registry API.
+    assert run(tmp_path, lambda url: {**page, "metadata": {"count": None}}).complete

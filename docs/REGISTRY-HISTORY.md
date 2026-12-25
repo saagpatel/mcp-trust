@@ -12,7 +12,9 @@ the machine and out of git.
    `~/Library/Application Support/mcp-trust/census/`. The folder holds `rows.jsonl.gz`,
    written and renamed first, and `meta.json` (page count, start and end time, and a
    `complete` flag), written last. A folder without `meta.json` is not a snapshot. Each run
-   has its own folder and never writes over an older one. A lock allows one run at a time.
+   has its own folder and never writes over an older one. It is refused before it fetches
+   anything when that folder exists, or when a complete copy of the same registry in the current
+   format has the same start second. A lock allows one run at a time.
 3. Only when `complete` is true: writes `history/` inside that run folder (history, row files and the
    two-date check), then compares with the newest earlier complete copy and writes
    `changes-<time>.md`.
@@ -33,11 +35,29 @@ folders (exact name, owner process no longer running) so they can be deleted by 
 A run that is killed while it writes the change note leaves `changes-<read>.md.tmp-<pid>`, and the
 next `weekly` run names that file in the same way.
 Nothing here deletes anything the run did not create.
-The output says how many unfinished reads (folders with no
-`meta.json`) can be deleted by hand. If the registry asks for a wait longer than a minute,
+The output says how many unfinished reads (folders that
+are empty or hold only `rows.jsonl.gz.part`) can be deleted by hand. If the registry asks for a wait longer than a minute,
 the run stops as incomplete and says how long to wait. A run is marked incomplete when more
 than 1% of entries are unusable, or when the same server version shows up twice with
-different content.
+different content. It is also incomplete when a page has another number of entries than it says,
+or when more than 1% of the names, or of the versions, in the newest earlier copy that can be read
+are gone. The registry keeps deleted servers in its list, so both normally stay. The earlier copy
+then remains the one to compare with.
+
+The earlier copy is chosen once, before anything is fetched. A copy is passed over only when its own
+`meta.json` says why: another registry, an older format or an incomplete read. Anything else that
+looks like a copy and cannot be used is named, and so is an entry that cannot be opened to look. If a
+start lies in the future, check this Mac's clock before you move the copy. The rows are
+opened from the newest copy on until one can be read, so damage in an older copy is not noticed.
+When there are copies and none can be used, the job stops before it fetches anything (exit 5),
+because nothing could check the new read: move what is named to another folder and run again. When
+the chosen copy is moved or changed before the note is written, the job stops with a message and
+writes no note.
+
+Copies made before this rule (format 3) can still be read, but nothing is checked
+against them: the first complete read in format 4 starts the comparison, and its note says "No
+comparison yet". If the registry really dropped the names, move the older copies to another folder
+and read again.
 
 ## Try it by hand
 
@@ -52,9 +72,9 @@ There is no overall time limit for a run (every request has its own). A stuck ru
 folder lock until it is stopped, and the next run then says that another read is using the
 folder (exit 6). Stop the stuck process, then run again.
 
-If the newest earlier copy cannot be read, the job says so and tries the one before. A complete
-read that has no history (for example a converted one) is named, with the `build` command to
-make one.
+If the newest earlier copy cannot be read, the job says so and takes the one before. If
+the copy it takes, or an older one in the current format, has no history, that copy is named with the
+`build` command to make one. Copies in format 3 are not named; `build` still works on them.
 
 ## How much space it uses
 
