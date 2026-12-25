@@ -310,6 +310,28 @@ def repository_outer_timeout_seconds(connector_timeout: float) -> float:
     return connector_timeout + max(1.0, min(5.0, connector_timeout * 0.1))
 
 
+# How the error text of mcp-audits begins, and what is shown for it. The text itself is
+# never shown: it can hold what the server wrote, paths and secrets.
+_FAILURE_REASONS = (
+    ("MCPError: Connection closed", "the server closed the connection"),
+    ("MCPError: ", "the server answered with an error"),
+    ("protocol_error: ", "the server broke the MCP protocol"),
+    ("[Errno 2] ", "the command was not found"),
+    ("TimeoutError: runtime attestation release", "the container inspection took too long"),
+    ("TypeError: ", "the scanner reported a fault in its own code (TypeError)"),
+    ("AttributeError: ", "the scanner reported a fault in its own code (AttributeError)"),
+)
+
+
+def failure_reason(reported: object) -> str:
+    """One fixed sentence part for the error text of mcp-audits."""
+    if isinstance(reported, str):
+        for beginning, reason in _FAILURE_REASONS:
+            if reported.startswith(beginning):
+                return reason
+    return "for a reason that is not on the known list"
+
+
 # The parameters of ``ServerConnector._list_capabilities`` in mcp-audits 3.x and 4.0.
 _LISTING_PARAMETERS = ("session", "server_name", "probe", "previous", "after_call", "capture")
 
@@ -443,7 +465,10 @@ class MCPAuditEngine:
             if isinstance(connect_error, (KeyboardInterrupt, SystemExit)):
                 raise connect_error
             if isinstance(connect_error, TimeoutError):
-                logger.warning("mcp-audits connect exceeded the outer deadline: %s", connect_error)
+                logger.warning(
+                    "mcp-audits connect exceeded the outer deadline: %s",
+                    type(connect_error).__name__,
+                )
                 raise ScanTimeoutError(
                     "Could not scan: configured connection timeout expired.",
                     hard_termination_evidence=(
@@ -451,7 +476,7 @@ class MCPAuditEngine:
                         if cleanup_evidence == "CONTAINER_ABSENCE_VERIFIED"
                         else "UNKNOWN"
                     ),
-                ) from connect_error
+                ) from None
             if isinstance(connect_error, DockerSandboxRuntimeReadbackError):
                 failed_controls = connect_error.failed_controls
                 diagnostic = (
@@ -591,15 +616,19 @@ class MCPAuditEngine:
         except ScanTimeoutError:
             raise
         except TimeoutError as exc:
-            logger.warning("mcp-audits connect timed out for %r: %s", source.reference, exc)
+            logger.warning(
+                "mcp-audits connect timed out for %r: %s", source.reference, type(exc).__name__
+            )
             raise ScanTimeoutError(
                 f"Could not scan {source.reference!r}: configured connection timeout expired."
-            ) from exc
+            ) from None
         except ScanError:
             raise
         except Exception as exc:
-            logger.warning("mcp-audits connect failed for %r: %s", source.reference, exc)
-            raise ScanError(f"Failed to connect to {source.reference!r}: {exc}") from exc
+            # Only the type, and "from None": the text can hold private data.
+            kind = type(exc).__name__
+            logger.warning("mcp-audits connect failed for %r: %s", source.reference, kind)
+            raise ScanError(f"Failed to connect to {source.reference!r}: {kind}") from None
 
         status = getattr(audit, "connection_status", None)
         if status == "timeout":
@@ -614,7 +643,8 @@ class MCPAuditEngine:
             )
         if status == "failed":
             raise ScanError(
-                f"Could not scan {source.reference!r}: connection {status}. "
+                f"Could not scan {source.reference!r}: connection failed, "
+                f"{failure_reason(getattr(audit, 'connection_error', None))}. "
                 "A trust grade requires a successful connection to enumerate tools."
             )
         # "partial" means that a list was cut off. A status this code does not know is
@@ -672,12 +702,13 @@ class MCPAuditEngine:
             )
             evidence = _build_evidence(audit)
         except Exception as exc:
-            logger.warning("mcp-audits analyze/map failed for %r: %s", source.reference, exc)
+            kind = type(exc).__name__
+            logger.warning("mcp-audits analyze/map failed for %r: %s", source.reference, kind)
             raise ScanError(
                 f"mcp-audits returned an unexpected result shape while scanning "
-                f"{source.reference!r}: {exc}. The installed mcp-audits version is "
+                f"{source.reference!r}: {kind}. The installed mcp-audits version is "
                 "likely incompatible with this registry build."
-            ) from exc
+            ) from None
 
         if unread:
             raise ScanError(
