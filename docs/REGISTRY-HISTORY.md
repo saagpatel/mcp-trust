@@ -78,8 +78,11 @@ It runs on Sundays at 04:30 local time (or at the next wake). Log:
 
 How the last run ended is in `~/Library/Application Support/mcp-trust/registry-history-receipt.json`
 (`observed_at`, `completed`, `exit_code`), so a monitor can tell a failed or missing run even after a
-restart. After a hard kill the file stays as it was and only gets older: treat one older than 8 days
-as a missed run.
+restart. After a hard kill, or if the job cannot start at all, the file stays as it was and only
+gets older: treat one older than 9 days as a missed run.
+
+To start a run now that also writes this file: `launchctl kickstart
+gui/$(id -u)/com.mcp-trust.registry-history`. The command under "Try it by hand" does not write it.
 
 ## Turn it off
 

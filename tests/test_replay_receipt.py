@@ -93,6 +93,18 @@ def test_a_receipt_that_cannot_be_written_fails_the_run(
     assert cli.main(["weekly", "--dir", str(tmp_path), "--receipt", str(target)]) == 5
 
 
+def test_a_failed_write_leaves_no_half_finished_file(
+    cli: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_: object) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(cli.os, "replace", refuse)
+    with pytest.raises(OSError, match="read-only"):
+        cli.write_receipt(tmp_path / "receipt.json", 0)
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_the_scheduled_job_asks_for_the_receipt_the_docs_name() -> None:
     template = ROOT / "deploy/launchd/com.mcp-trust.registry-history.plist.template"
     job = plistlib.loads(template.read_bytes())
