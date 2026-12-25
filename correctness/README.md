@@ -11,6 +11,8 @@ answers them well.
 
 - The package version is the one on the server's trust card.
 - Each question names the documented rule of the server that it rests on.
+  After "Form:" it says how the reply must look. Field names and forms come from the
+  published code. A reply in any other form is no answer, never a wrong one.
 - Two sources give the expected answer. Each is a separate computation, or a
   published value. For a quantity that exists only by definition, such as the imperial
   gallon, they are two publications of that definition. `python -m scripts.correctness.check` recomputes both for every
