@@ -130,6 +130,7 @@ def write_history(
     out_dir: Path,
     *,
     with_rows: bool = True,
+    comparison: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     out_dir = Path(os.path.abspath(out_dir))
     if out_dir.is_symlink():
@@ -147,6 +148,11 @@ def write_history(
             sibling / "history.json",
             json.dumps(history, separators=(",", ":"), sort_keys=True, allow_nan=False) + "\n",
         )
+        if comparison is not None:
+            _write_synced(
+                sibling / "comparison.json",
+                json.dumps(comparison, indent=1, allow_nan=False) + "\n",
+            )
         if with_rows:
             as_of = read_started(meta)
             assert as_of is not None

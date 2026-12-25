@@ -4,12 +4,15 @@
     uv run python scripts/registry_history.py collect [--dir DIR]
     uv run python scripts/registry_history.py build --run RUN_DIR --out DIR
     uv run python scripts/registry_history.py compare --run RUN_DIR
+    uv run python scripts/registry_history.py page --data HISTORY_DIR --out SITE_DIR
+    uv run python scripts/registry_history.py weekly [--dir DIR]
 
 One request at a time, with a pause and backoff. A run that stops early is marked
 incomplete and the next run starts over. Raw copies stay on this machine, out of git.
 
 Exit codes: 0 done, 2 wrong command line, 3 incomplete read, 4 a compared date is outside the
-tolerance, 5 refused input or an unusable folder, 6 another read is running.
+tolerance (the compare command only; the weekly job prints the result and goes on), 5 refused
+input or an unusable folder, 6 another read is running.
 """
 
 from __future__ import annotations
@@ -28,8 +31,10 @@ from mcp_trust.replay.collector import (
 )
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
 from mcp_trust.replay.history import HistoryError
-from mcp_trust.replay.history_files import leftover_working_folders, write_history
+from mcp_trust.replay.history_files import leftover_working_folders
+from mcp_trust.replay.page import write_page
 from mcp_trust.replay.snapshot import read_run
+from mcp_trust.replay.weekly import publish_outputs, run_weekly
 
 # Two numbers stated by another public tracker (apitracker.io/mcp-growth, read Dec 24 2026).
 # Only these two figures are used; none of its series is copied.
@@ -73,14 +78,43 @@ def _main(argv: list[str] | None = None) -> int:
     built.add_argument("--no-rows", action="store_true")
     cmp = sub.add_parser("compare", help="compare two dates with another tracker")
     cmp.add_argument("--run", type=Path, required=True)
+    pg = sub.add_parser("page", help="write the replay page from a history folder")
+    pg.add_argument("--data", type=Path, required=True)
+    pg.add_argument("--out", type=Path, required=True)
+    wk = sub.add_parser("weekly", help="the weekly job: copy, history, what changed")
+    wk.add_argument("--dir", type=Path, default=DEFAULT_DIR.expanduser())
     args = parser.parse_args(argv)
+    if args.command == "weekly":
+        try:
+            return run_weekly(args.dir, list(CHECKS))
+        except Busy as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 6
+        except (CollectError, HistoryError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 5
+    if args.command == "page":
+        try:
+            if not (args.data / "history.json").exists():
+                raise HistoryError(
+                    f"{args.data} has no history.json; if it belongs to a complete read, build "
+                    "one with: scripts/registry_history.py build --run RUN_DIR --out DIR"
+                )
+            print(write_page(args.data, args.out))
+        except (FileExistsError, ValueError, CollectError, HistoryError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 5
+        finally:
+            for left in leftover_working_folders(args.out):
+                print(f"left over from an earlier killed build, can be deleted by hand: {left}")
+        return 0
     if args.command in ("build", "compare"):
         try:
             run = read_run(args.run)
             if args.command == "build":
                 try:
-                    history = write_history(
-                        run.rows, run.meta, args.out, with_rows=not args.no_rows
+                    history = publish_outputs(
+                        run, args.out, list(CHECKS), with_rows=not args.no_rows
                     )
                 finally:
                     for left in leftover_working_folders(args.out):
