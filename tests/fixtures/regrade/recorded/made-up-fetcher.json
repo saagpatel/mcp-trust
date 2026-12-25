@@ -1,0 +1,239 @@
+{
+ "analysis_only": "no server was started; the scanner read the saved tool list",
+ "input_sha256": "fe35cdb652c562a67b86d658028bd5b72954f4bae9608303ecb80aa9a6f59d43",
+ "runs": {
+  "v2_7": {
+   "annotation_coverage": 1.0,
+   "calibrated": true,
+   "critical_findings": 0,
+   "danger_score": 2.7,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 0.0,
+    "file_access": 1.0,
+    "network_access": 1.5,
+    "shell_execution": 0.0
+   },
+   "environment": {
+    "dependencies": {
+     "PyJWT": "2.15.1",
+     "PyYAML": "6.0.5",
+     "Pygments": "2.21.1",
+     "annotated-types": "0.8.0",
+     "anyio": "4.16.0",
+     "attrs": "26.1.0",
+     "certifi": "2026.11.20",
+     "cffi": "2.1.1",
+     "click": "8.5.1",
+     "cryptography": "50.0.2",
+     "h11": "0.16.0",
+     "httpcore": "1.0.9",
+     "httpx": "0.29.0",
+     "httpx-sse": "0.4.3",
+     "idna": "3.22",
+     "json5": "0.17.3",
+     "jsonschema": "4.26.0",
+     "jsonschema-specifications": "2025.9.1",
+     "markdown-it-py": "4.4.0",
+     "mcp": "1.30.0",
+     "mcp-audits": "2.7.0",
+     "mdurl": "0.1.2",
+     "pycparser": "3.12",
+     "pydantic": "2.14.4",
+     "pydantic-settings": "2.16.4",
+     "pydantic_core": "2.50.5",
+     "python-dotenv": "1.2.4",
+     "python-multipart": "0.0.37",
+     "referencing": "0.37.0",
+     "rich": "15.0.0",
+     "rpds-py": "2026.12.2",
+     "sse-starlette": "4.0.1",
+     "starlette": "1.11.2",
+     "typing-inspection": "0.4.5",
+     "typing_extensions": "4.16.0",
+     "uvicorn": "0.58.0"
+    },
+    "python": "3.15.0",
+    "requirement": "mcp-audits==2.7.0",
+    "requirement_sha256": null
+   },
+   "findings": [
+    {
+     "category": "file_read",
+     "confidence": "declared",
+     "evidence": [
+      "readOnlyHint=true"
+     ],
+     "rule_id": "MCP001",
+     "tool": "fetch_url"
+    },
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=true"
+     ],
+     "rule_id": "MCP003",
+     "tool": "fetch_url"
+    }
+   ],
+   "findings_by_severity": {
+    "low": 2
+   },
+   "grade": "B",
+   "input_sha256": "fe35cdb652c562a67b86d658028bd5b72954f4bae9608303ecb80aa9a6f59d43",
+   "scanner_version": "2.7.0",
+   "status": "graded"
+  },
+  "v3_0": {
+   "annotation_coverage": 1.0,
+   "calibrated": false,
+   "critical_findings": 0,
+   "danger_score": 1.5,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 0.0,
+    "file_access": 0.0,
+    "network_access": 1.5,
+    "shell_execution": 0.0
+   },
+   "environment": {
+    "dependencies": {
+     "PyJWT": "2.15.1",
+     "PyYAML": "6.0.5",
+     "Pygments": "2.21.1",
+     "annotated-types": "0.8.0",
+     "anyio": "4.16.0",
+     "attrs": "26.1.0",
+     "cffi": "2.1.1",
+     "click": "8.5.1",
+     "cryptography": "50.0.2",
+     "h11": "0.16.0",
+     "httpcore2": "2.18.2",
+     "httpx2": "2.18.2",
+     "idna": "3.22",
+     "json5": "0.17.3",
+     "jsonschema": "4.26.0",
+     "jsonschema-specifications": "2025.9.1",
+     "markdown-it-py": "4.4.0",
+     "mcp": "2.4.1",
+     "mcp-audits": "3.0.0",
+     "mcp-types": "2.4.1",
+     "mdurl": "0.1.2",
+     "opentelemetry-api": "1.46.2",
+     "pycparser": "3.12",
+     "pydantic": "2.14.4",
+     "pydantic_core": "2.50.5",
+     "python-multipart": "0.0.37",
+     "referencing": "0.37.0",
+     "rich": "15.0.0",
+     "rpds-py": "2026.12.2",
+     "sse-starlette": "4.0.1",
+     "starlette": "1.11.2",
+     "truststore": "0.10.5",
+     "typing-inspection": "0.4.5",
+     "typing_extensions": "4.16.0",
+     "uvicorn": "0.58.0"
+    },
+    "python": "3.15.0",
+    "requirement": "mcp-audits==3.0.0",
+    "requirement_sha256": null
+   },
+   "findings": [
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=true"
+     ],
+     "rule_id": "MCP003",
+     "tool": "fetch_url"
+    }
+   ],
+   "findings_by_severity": {
+    "low": 1
+   },
+   "grade": "A",
+   "input_sha256": "fe35cdb652c562a67b86d658028bd5b72954f4bae9608303ecb80aa9a6f59d43",
+   "scanner_version": "3.0.0",
+   "status": "graded"
+  },
+  "v4_0_local": {
+   "annotation_coverage": 1.0,
+   "calibrated": false,
+   "critical_findings": 0,
+   "danger_score": 1.5,
+   "dimensions": {
+    "destructive": 0.0,
+    "exfiltration": 0.0,
+    "file_access": 0.0,
+    "network_access": 1.5,
+    "shell_execution": 0.0
+   },
+   "environment": {
+    "dependencies": {
+     "PyJWT": "2.15.1",
+     "PyYAML": "6.0.5",
+     "Pygments": "2.21.1",
+     "annotated-types": "0.8.0",
+     "anyio": "4.16.0",
+     "attrs": "26.1.0",
+     "cffi": "2.1.1",
+     "click": "8.5.1",
+     "cryptography": "50.0.2",
+     "h11": "0.16.0",
+     "httpcore2": "2.18.2",
+     "httpx2": "2.18.2",
+     "idna": "3.22",
+     "json5": "0.17.3",
+     "jsonschema": "4.26.0",
+     "jsonschema-specifications": "2025.9.1",
+     "markdown-it-py": "4.4.0",
+     "mcp": "2.4.1",
+     "mcp-audits": "4.0.0",
+     "mcp-types": "2.4.1",
+     "mdurl": "0.1.2",
+     "opentelemetry-api": "1.46.2",
+     "pycparser": "3.12",
+     "pydantic": "2.14.4",
+     "pydantic_core": "2.50.5",
+     "python-multipart": "0.0.37",
+     "referencing": "0.37.0",
+     "rich": "15.0.0",
+     "rpds-py": "2026.12.2",
+     "sse-starlette": "4.0.1",
+     "starlette": "1.11.2",
+     "truststore": "0.10.5",
+     "typing-inspection": "0.4.5",
+     "typing_extensions": "4.16.0",
+     "uvicorn": "0.58.0"
+    },
+    "python": "3.15.0",
+    "requirement": "mcp_audits-4.0.0-py3-none-any.whl",
+    "requirement_sha256": "86676525fc1f8bec1e0216632b7798c08be4f88e5fdd2d9bc667a7f1507fa52c"
+   },
+   "findings": [
+    {
+     "category": "network",
+     "confidence": "declared",
+     "evidence": [
+      "openWorldHint=true"
+     ],
+     "rule_id": "MCP003",
+     "tool": "fetch_url"
+    }
+   ],
+   "findings_by_severity": {
+    "low": 1
+   },
+   "grade": "A",
+   "input_sha256": "fe35cdb652c562a67b86d658028bd5b72954f4bae9608303ecb80aa9a6f59d43",
+   "scanner_version": "4.0.0",
+   "status": "graded"
+  }
+ },
+ "schema": "McpTrustSideBySideReceiptV2",
+ "server_id": "made-up-fetcher",
+ "source": "made-up",
+ "tool_count": 1
+}

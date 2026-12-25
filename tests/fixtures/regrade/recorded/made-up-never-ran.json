@@ -1,0 +1,25 @@
+{
+ "analysis_only": "no server was started; the scanner read the saved tool list",
+ "input_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+ "runs": {
+  "v2_7": {
+   "reason": "the server did not run to the end of tool listing (failed)",
+   "scanner_version": null,
+   "status": "not tested"
+  },
+  "v3_0": {
+   "reason": "the server did not run to the end of tool listing (failed)",
+   "scanner_version": null,
+   "status": "not tested"
+  },
+  "v4_0_local": {
+   "reason": "the server did not run to the end of tool listing (failed)",
+   "scanner_version": null,
+   "status": "not tested"
+  }
+ },
+ "schema": "McpTrustSideBySideReceiptV2",
+ "server_id": "made-up-never-ran",
+ "source": "made-up",
+ "tool_count": 0
+}
