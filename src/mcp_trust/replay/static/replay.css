@@ -37,6 +37,10 @@ button.num { border: 0; background: none; color: var(--accent); padding: 0.1rem 
 #rows ol { margin: 0.6rem 0 0.6rem 1.4rem; max-height: 22rem; overflow: auto; font-size: 0.85rem; }
 .name { unicode-bidi: isolate; font-family: ui-monospace, Menlo, monospace; display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 #rows li { overflow-wrap: anywhere; }
+#rows .name { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+#rows-title { overflow-wrap: anywhere; }
+.skip { position: absolute; left: -9999px; }
+.skip:focus { position: static; display: inline-block; margin: 0.4rem 0; }
 #top { table-layout: fixed; }
 #top th:not([scope=row]):not(:first-child) { width: 5.5rem; }
 .boom th[scope=row] .name { display: block; max-width: none; }

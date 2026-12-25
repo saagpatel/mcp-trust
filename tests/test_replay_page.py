@@ -125,7 +125,11 @@ def _write_history_folder(tmp: Path, mutate: Any = None) -> Path:
 
 def test_odd_history_files_are_refused_and_leave_no_folder(tmp_path: Path) -> None:
     mutations: list[Any] = [
-        lambda d: d.update(schema=2),
+        lambda d: d.update(schema=1),
+        lambda d: d["frames"][0].update(t="soon"),
+        lambda d: d["frames"][0].update(t="2026-01-01T00:00:00"),
+        lambda d: d["frames"][0].pop("partial"),
+        lambda d: d.update(other_publishers=5),
         lambda d: d["total"]["c"].pop(),
         lambda d: d["groups"][0]["a"].append(1),
         lambda d: d.update(publishers=[1]),
@@ -177,3 +181,23 @@ def test_a_comparison_given_at_build_time_is_shown_with_its_unit_sentence(tmp_pa
     write_page(base, tmp_path / "site", comparison)
     html = (tmp_path / "site" / "boom" / "index.html").read_text()
     assert "distinct server names still listed" in html and "unit not confirmed" in html
+
+
+def test_the_working_folder_is_beside_the_site_folder_never_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    base = _write_history_folder(tmp_path)
+    out = tmp_path / "site"
+    seen: list[Path] = []
+    real = os.rename
+
+    def spy(src: Any, dst: Any) -> None:
+        seen.append(Path(src))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", spy)
+    write_page(base, out)
+    assert seen[0].parent == tmp_path and seen[0].name.startswith("site.building-")
+    assert [p.name for p in out.iterdir()] == ["boom"]

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from datetime import datetime
 from html import escape
 from importlib import resources
 from pathlib import Path
@@ -38,7 +39,7 @@ NOTE_LABELS = {
 
 def _notes(history: dict[str, Any]) -> str:
     items = [
-        f"<li>{escape(str(n))} {escape(NOTE_LABELS.get(k, k))}.</li>"
+        f"<li>{escape(str(n))} {escape(NOTE_LABELS.get(str(k), str(k)))}.</li>"
         for k, n in history.get("notes", {}).items()
     ]
     return (
@@ -100,15 +101,17 @@ Area is the number of servers listed that week. All times on this page are UTC.
 <div><div class="big" id="left"></div><div class="label">left that week</div></div>
 </div>
 <p class="small">The listed number takes you to the table. The arrived and left numbers, and the numbers in
-the table, open the names behind them. Click a coloured bubble to see its publisher.</p>
+the table, open the names behind them. Click a coloured bubble to see its publisher; the bubbles cannot be reached by keyboard, so use the table.</p>
 </section>
 <canvas id="bubbles" role="img" aria-label="Publisher bubbles"></canvas>
 <h2>Publishers that week, largest first</h2>
-<p class="small" id="top-note">Every publisher with a listed, arriving or leaving server that week is here, so
-the table can be used without the bubbles.</p>
+<p class="small" id="top-note">Every named publisher that week is here; all others are together in one row.
+The table has the same numbers as the bubbles and can be used without them.</p>
+<a class="skip" href="#after-table">Skip the table</a>
 <div class="tablewrap" role="region" aria-labelledby="top-note" tabindex="0">
 <table id="top" tabindex="-1"><thead><tr><th>Publisher</th><th>Listed</th><th>Arrived</th><th>Left</th></tr></thead><tbody></tbody></table>
 </div>
+<div id="after-table" tabindex="-1"></div>
 <section id="rows" class="panel" hidden aria-label="Rows">
 <h3 id="rows-title" tabindex="-1" aria-live="polite"></h3><p id="rows-note" class="small"></p>
 <ol id="rows-list"></ol><button id="rows-more" type="button" hidden></button>
@@ -143,11 +146,20 @@ See the <a href="https://registry.modelcontextprotocol.io/" rel="noopener">regis
 def check_history(history: Any) -> None:
     """Refuse a history file whose shape the page cannot draw (the page checks it again)."""
     bad = ValueError("the history file is not in the expected shape")
-    if not isinstance(history, dict) or history.get("schema") != 1:
+    if not isinstance(history, dict) or history.get("schema") != 2:
         raise bad
     frames = history.get("frames")
     if not isinstance(frames, list) or not frames:
         raise bad
+    for frame in frames:
+        if not isinstance(frame, dict) or not isinstance(frame.get("partial"), bool):
+            raise bad
+        try:
+            moment = datetime.fromisoformat(str(frame.get("t")))
+        except ValueError:
+            raise bad from None
+        if moment.tzinfo is None:
+            raise bad
     n = len(frames)
 
     def ints(values: Any) -> bool:
@@ -174,7 +186,7 @@ def check_history(history: Any) -> None:
 
 def _new_sibling(out_dir: Path) -> Path:
     for counter in range(1, 1000):
-        sibling = out_dir / f"boom.building-{os.getpid()}-{counter}"
+        sibling = out_dir.with_name(f"{out_dir.name}.building-{os.getpid()}-{counter}")
         try:
             sibling.mkdir(parents=True, exist_ok=False)
         except FileExistsError:
@@ -194,22 +206,25 @@ def write_page(
     """
     history = json.loads((data_dir / "history.json").read_text(encoding="utf-8"))
     check_history(history)
-    if comparison is None:
-        comp_path = data_dir / "comparison.json"
-        comparison = json.loads(comp_path.read_text(encoding="utf-8")) if comp_path.exists() else []
+    comp_path = data_dir / "comparison.json"
+    shown: list[dict[str, Any]] = (
+        comparison
+        if comparison is not None
+        else (json.loads(comp_path.read_text(encoding="utf-8")) if comp_path.exists() else [])
+    )
     target = out_dir / "boom"
     if target.exists() or target.is_symlink():
         raise FileExistsError(f"{target} already exists; move it away first")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    work = _new_sibling(out_dir)
+    work = _new_sibling(out_dir)  # beside the site folder, never inside it: it could be deployed
     try:
-        (work / "index.html").write_text(render_index(history, comparison), encoding="utf-8")
+        (work / "index.html").write_text(render_index(history, shown), encoding="utf-8")
         static = resources.files("mcp_trust.replay") / "static"
         for name in ("replay.js", "replay.css"):
             (work / name).write_text((static / name).read_text(encoding="utf-8"), encoding="utf-8")
         shutil.copy2(data_dir / "history.json", work / "history.json")
         if (data_dir / "rows").is_dir():
             shutil.copytree(data_dir / "rows", work / "rows")
+        out_dir.mkdir(parents=True, exist_ok=True)
         os.rename(work, target)
     except BaseException:
         shutil.rmtree(work, ignore_errors=True)

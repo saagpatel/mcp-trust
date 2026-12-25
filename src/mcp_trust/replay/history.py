@@ -30,7 +30,8 @@ rule is exact for every pair of frames i < j::
 where arrivals[k] are births in (frame[k-1], frame[k]] and departures[k] are
 departures in the same span. Frame 0 counts everything from the start of time.
 A last partial frame at the moment of the read keeps the history up to date. The rule is
-checked for the total, for each of the top 200 publishers, and for everyone else as one group.
+checked for the total, for each named publisher (every group in ``groups`` but the last; 459 on
+the live read) and for everyone else as one group.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from typing import Any
 
 from mcp_trust.replay.snapshot import SCHEMA as SNAPSHOT_SCHEMA
 
-SCHEMA = 1
+SCHEMA = 2  # 2: other_publishers is a list with one number per frame (it was one number)
 HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
 TOP_PUBLISHERS = 200
 WEEKLY_TOP = 20  # every week's largest publishers are named, whatever their total
