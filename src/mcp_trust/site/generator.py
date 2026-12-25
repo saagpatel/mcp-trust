@@ -165,10 +165,12 @@ def generate_site(
     for srv in servers:
         scan = latest.get(srv.slug)
         unknown_scan = srv.slug in latest_readback.unreadable_slugs
-        if scan is not None and is_uncalibrated_engine(scan.engine_version):
+        newer_engine_scan = False
+        if scan is not None and is_uncalibrated_engine(scan.engine_name, scan.engine_version):
             # Same fail-closed path as an unreadable record: no grade, no detail.
             scan = None
             unknown_scan = True
+            newer_engine_scan = True
         unknown_history = False
         if unknown_scan:
             history = []
@@ -177,7 +179,7 @@ def generate_site(
                 history = [
                     item
                     for item in scan_repo.history(srv.slug)
-                    if not is_uncalibrated_engine(item.engine_version)
+                    if not is_uncalibrated_engine(item.engine_name, item.engine_version)
                 ]
             except (TypeError, ValueError):
                 history = []
@@ -239,6 +241,7 @@ def generate_site(
                 unknown_scan=unknown_scan,
                 unknown_history=unknown_history,
                 history=history,
+                newer_engine_scan=newer_engine_scan,
             ),
         )
         pages.append(detail_path)

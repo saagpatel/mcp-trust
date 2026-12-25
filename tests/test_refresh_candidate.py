@@ -781,12 +781,18 @@ def _candidate(
     scanner=_stub_scanner,
     receipt_writer=None,
     now: datetime = FIXED_NOW,
+    prior_scans: tuple[ScanRecord, ...] = (),
 ) -> Path:
     db_path, seed_path, masked_path = _inputs(
         tmp_path,
         slugs=slugs,
         masked=masked,
     )
+    if prior_scans:
+        prior_conn = connect(db_path)
+        for prior in prior_scans:
+            ScanRepository(prior_conn).record(prior)
+        prior_conn.close()
     return create_refresh_candidate(
         source_db=db_path,
         seed_path=seed_path,
@@ -2984,7 +2990,9 @@ def test_missing_receipt_is_explicit_and_not_fresh(tmp_path: Path) -> None:
 
 def test_engine_major_three_scan_is_refused_as_uncalibrated(tmp_path: Path) -> None:
     def scanner(server: Server) -> EngineResult:
-        return _stub_scanner(server).model_copy(update={"engine_version": "3.0.0"})
+        return _stub_scanner(server).model_copy(
+            update={"engine_name": "mcpaudit", "engine_version": "3.0.0"}
+        )
 
     candidate = _candidate(tmp_path, scanner=scanner)
 
@@ -4580,3 +4588,30 @@ def test_candidate_holding_an_engine_3_grade_is_not_publication_ready(
 
     assert verification["publication_ready"] is False
     assert "engine_rubric_uncalibrated" in verification["errors"]
+
+
+def test_older_engine_3_scan_does_not_leak_as_previous_grade(tmp_path: Path) -> None:
+    older = ScanRecord(
+        id="older-engine-3",
+        server_slug="alpha",
+        engine_name="mcpaudit",
+        engine_version="3.0.0",
+        grade=TrustGrade.F,
+        risk=RiskSummary(composite=9.0),
+        scanned_at=FIXED_NOW - timedelta(days=10),
+    )
+    candidate = _candidate(tmp_path, prior_scans=(older,))
+
+    result = _results(candidate)[0]
+    assert result["state"] == "fresh"
+    assert result.get("previous_grade") is None
+    assert result.get("drift") is None
+    assert "older-engine-3" not in json.dumps(result)
+    verification = verify_refresh_candidate(
+        candidate,
+        now=FIXED_NOW,
+        expected_seed_path=tmp_path / "seed.json",
+        expected_masked_path=tmp_path / "masked.json",
+    )
+    assert "engine_rubric_uncalibrated" not in verification["errors"]
+    assert verification["structural_valid"] is True

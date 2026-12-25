@@ -325,7 +325,7 @@ def _validate_basic_fields(server: dict[str, Any], reasons: set[str]) -> None:
         reasons.add("ENGINE_INVALID")
     if not _nonempty_string(server.get("engine_version")):
         reasons.add("SERVER_FIELD_TYPE_INVALID")
-    elif is_uncalibrated_engine(server.get("engine_version")):
+    elif is_uncalibrated_engine(server.get("engine"), server.get("engine_version")):
         reasons.add("ENGINE_RUBRIC_UNCALIBRATED")
     public_strings = (
         server.get("slug"),

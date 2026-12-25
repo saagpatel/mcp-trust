@@ -74,7 +74,9 @@ def project_public_scan(
     """Project one scan with fail-closed freshness and verdict withholding."""
     if scan is None and not unreadable:
         return None
-    uncalibrated = scan is not None and is_uncalibrated_engine(scan.engine_version)
+    uncalibrated = scan is not None and is_uncalibrated_engine(
+        scan.engine_name, scan.engine_version
+    )
     if unreadable or uncalibrated:
         freshness = assess_scan_freshness(None, now, scan_exists=True)
         return cast(

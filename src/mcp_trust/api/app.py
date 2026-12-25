@@ -37,7 +37,7 @@ from mcp_trust.core.right_answers import (
 )
 from mcp_trust.engine.base import ScanEngine
 from mcp_trust.receipts import write_scan_receipt
-from mcp_trust.rubric import is_uncalibrated_engine
+from mcp_trust.rubric import calibrated_history, is_uncalibrated_engine
 from mcp_trust.site.badges import badge_payload
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -106,11 +106,6 @@ def _authorize_scan_trigger(request: Request, engine: ScanEngine) -> None:
     presented = _presented_scan_token(request)
     if not presented or not secrets.compare_digest(presented, expected):
         raise HTTPException(status_code=401, detail="Valid scan trigger token required.")
-
-
-def _calibrated(history: list[ScanRecord]) -> list[ScanRecord]:
-    """Drop scans from engines the public rubric is not calibrated for."""
-    return [item for item in history if not is_uncalibrated_engine(item.engine_version)]
 
 
 def _public_scan_payload(
@@ -318,7 +313,7 @@ def create_app(
                 "grade_change": None,
             }
         try:
-            history = _calibrated(scan_repo.history(slug))
+            history = calibrated_history(scan_repo.history(slug))
             grade_change: dict[str, Any] | None = None
         except (TypeError, ValueError):
             history = []
@@ -481,21 +476,26 @@ def create_app(
         try:
             latest_scan = scan_repo.latest(slug)
             unknown_scan = False
+            newer_engine_scan = False
         except (TypeError, ValueError):
             history = []
             latest_scan = None
             unknown_scan = True
+            newer_engine_scan = False
             unknown_history = False
         else:
             try:
-                history = _calibrated(scan_repo.history(slug))
+                history = calibrated_history(scan_repo.history(slug))
                 unknown_history = False
             except (TypeError, ValueError):
                 history = []
                 unknown_history = True
-        if latest_scan is not None and is_uncalibrated_engine(latest_scan.engine_version):
+        if latest_scan is not None and is_uncalibrated_engine(
+            latest_scan.engine_name, latest_scan.engine_version
+        ):
             latest_scan = None
             unknown_scan = True
+            newer_engine_scan = True
         base_url = str(request.base_url).rstrip("/")
         return HTMLResponse(
             content=render_detail(
@@ -508,6 +508,7 @@ def create_app(
                 unknown_scan=unknown_scan,
                 unknown_history=unknown_history,
                 history=history,
+                newer_engine_scan=newer_engine_scan,
             )
         )
 

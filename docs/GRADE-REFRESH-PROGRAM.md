@@ -55,10 +55,23 @@ all 9 excluded entries retain their reviewed fail-closed dispositions.
   and a read-only label alone no longer implies a file-read finding. Observed
   on identical tool lists: a database server F 7.86 became D 6.12, an
   unannotated no-op B 2.1 became A 0.0, and a delete tool marked read-only went
-  from A to D. Until the rubric is recalibrated, scans made by engine major 3 or
-  later are refused at candidate admission (`engine-rubric-uncalibrated`) and by
-  the public snapshot validator (`ENGINE_RUBRIC_UNCALIBRATED`); the limit is
-  `MAX_CALIBRATED_ENGINE_MAJOR` in `src/mcp_trust/rubric.py`.
+  from A to D. Until the rubric is recalibrated, scans by the `mcpaudit` engine
+  at major 3 or later, or with a version that is not a clean release number, are
+  refused in every one of these places (other engines, such as the imported
+  trust cards, are not judged by this rubric):
+  - refresh candidate admission (`engine-rubric-uncalibrated`);
+  - the real-refresh preflight, which checks the installed engine first;
+  - the grade-refresh preflight receipt (`engine_rubric_uncalibrated`), and the
+    next action says recalibration comes first;
+  - `verify_refresh_candidate` and publication readiness;
+  - `project_public_scan`, which feeds the API lookup, list, scan response and
+    badge, and the live detail page;
+  - the static site generator (withheld pages say the scan used a newer engine);
+  - history filtering in `api/app.py`, `catalog/snapshot.py` and the refresh
+    drift comparison, so an older 3.x scan never shows up as a previous grade;
+  - `build_snapshot` and the public snapshot validator
+    (`ENGINE_RUBRIC_UNCALIBRATED`).
+  The limit is `MAX_CALIBRATED_ENGINE_MAJOR` in `src/mcp_trust/rubric.py`.
 - A READY preflight now consumes and embeds the independently reproducible
   engine-materialization receipt. Candidate creation and verification revalidate
   that receipt against current installed distribution bytes, closing the former

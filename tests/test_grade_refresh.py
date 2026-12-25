@@ -858,6 +858,26 @@ def test_preflight_binds_verified_engine_materialization(
     assert not any(reason.startswith("engine_materialization") for reason in receipt["reasons"])
 
 
+def test_preflight_receipt_is_blocked_while_the_frozen_engine_is_uncalibrated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    materialization = _ready_engine_receipt(monkeypatch)
+    monkeypatch.setattr(grade_refresh.shutil, "which", lambda _: None)
+
+    receipt = build_preflight_receipt(
+        repo_root=ROOT,
+        seed_path=SEED,
+        masked_path=MASKED,
+        policy_path=POLICY,
+        engine_materialization_receipt=materialization,
+        host_capacity_receipt=host_capacity_receipt(observed_at=NOW),
+        now=NOW,
+    )
+
+    assert "engine_rubric_uncalibrated" in receipt["reasons"]
+    assert receipt["status"] != "READY"
+
+
 def test_preflight_fails_closed_without_engine_materialization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

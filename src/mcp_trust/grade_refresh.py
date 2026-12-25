@@ -42,6 +42,7 @@ from mcp_trust.host_capacity import (
     require_current_host_capacity,
     validate_host_capacity_receipt,
 )
+from mcp_trust.rubric import is_uncalibrated_engine
 
 PREFLIGHT_SCHEMA = "McpTrustGradeRefreshPreflightV3"
 REPEATABILITY_SCHEMA = "McpTrustFixtureRepeatabilityV1"
@@ -2364,6 +2365,8 @@ def build_preflight_receipt(
             capacity_ready = True
         except HostCapacityError:
             reasons.append("host_capacity_receipt_invalid")
+    if is_uncalibrated_engine("mcpaudit", EXPECTED_MCP_AUDITS_VERSION):
+        reasons.append("engine_rubric_uncalibrated")
     engine_materialization: dict[str, Any] | None = None
     if engine_materialization_receipt is None:
         reasons.append("engine_materialization_receipt_missing")

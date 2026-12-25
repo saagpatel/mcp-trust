@@ -38,8 +38,13 @@ from tests.test_runtime_snapshot import _valid_snapshot
 def test_only_clean_releases_at_or_below_the_calibrated_major_pass(
     version: object, blocked: bool
 ) -> None:
-    assert is_uncalibrated_engine(version) is blocked
+    assert is_uncalibrated_engine("mcpaudit", version) is blocked
     assert "not comparable" in UNCALIBRATED_REASON
+
+
+def test_other_engines_are_not_judged_by_this_rubric() -> None:
+    assert is_uncalibrated_engine("mcp-audit-trust", "3.0.0") is False
+    assert is_uncalibrated_engine("stub", "unknown") is False
 
 
 def test_snapshot_with_engine_3_record_is_refused() -> None:

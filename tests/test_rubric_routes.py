@@ -169,6 +169,8 @@ def test_live_detail_page_withholds_the_grade() -> None:
     html = _client().get(f"/ui/servers/{SLUG}").text
     assert "6.12" not in html
     assert "spec defaults" not in html
+    assert "newer engine" in html
+    assert "unreadable" not in html.lower()
 
 
 def test_engine_without_version_metadata_reports_unknown(
@@ -183,3 +185,54 @@ def test_engine_without_version_metadata_reports_unknown(
 
     monkeypatch.setattr(importlib.metadata, "version", missing)
     assert MCPAuditEngine()._installed_version() == "unknown"
+
+
+def _real_scan(version: str, scan_id: str, grade: TrustGrade, days_ago: int) -> ScanRecord:
+    from datetime import timedelta
+
+    return _scan().model_copy(
+        update={
+            "id": scan_id,
+            "engine_version": version,
+            "grade": grade,
+            "scanned_at": datetime.now(tz=UTC) - timedelta(days=days_ago),
+        }
+    )
+
+
+def test_older_engine_3_scan_does_not_leak_through_the_snapshot(tmp_path: Path) -> None:
+    from mcp_trust.catalog.snapshot import build_snapshot
+
+    db = tmp_path / "t.db"
+    conn = connect(str(db))
+    init_schema(conn)
+    ServerRepository(conn).upsert(_server())
+    repo = ScanRepository(conn)
+    repo.record(_real_scan("3.0.0", "older-3", TrustGrade.F, 3))
+    repo.record(_real_scan("2.7.0", "newer-2", TrustGrade.C, 1))
+    conn.commit()
+    conn.close()
+
+    record = build_snapshot(str(db), masked_slugs=frozenset())["servers"][0]
+    assert record["grade"] == "C"
+    assert record["grade_change"] is None
+    assert "older-3" not in json.dumps(record)
+
+
+def test_imported_trust_cards_keep_their_own_engine_and_grade() -> None:
+    conn = connect(":memory:")
+    init_schema(conn)
+    ServerRepository(conn).upsert(_server())
+    card_scan = _scan().model_copy(
+        update={"engine_name": "mcp-audit-trust", "engine_version": "3.0.0"}
+    )
+    ScanRepository(conn).record(card_scan)
+    client = TestClient(create_app(conn=conn, engine=StubEngine()))
+
+    latest = client.get(f"/servers/{SLUG}").json()["latest_scan"]
+    assert latest["grade_withheld"] is False
+    assert latest["grade"] == "D"
+    assert "D" in client.get(f"/servers/{SLUG}/badge.json").json()["message"]
+    page = client.get(f"/ui/servers/{SLUG}").text
+    assert "could not be validated" not in page
+    assert "newer engine" not in page
