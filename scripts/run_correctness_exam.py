@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "correctness" / "images"
 QUESTIONS = ROOT / "correctness" / "questions"
 MIN_FREE_BYTES = 30 * 1024**3
-# The runner gives every container a name that begins with this.
-FIND_CONTAINERS = "docker ps --all --filter name=correctness-exam"
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -47,13 +46,13 @@ def restore_stops(before: dict[int, Any]) -> None:
         signal.signal(number, handler)
 
 
-def run_to_the_end(command: list[str], **options: Any) -> int:
+def run_to_the_end(command: list[str], image: str | None = None, **options: Any) -> int:
     """Run the exam runner. When this script is stopped, let the runner clean up first.
 
     The runner gets its own session, so Ctrl-C in a terminal reaches only this script. It
     is passed on once per signal: the runner removes its container on the first one, and
     a second one makes it give up at once. A third one kills a runner that is frozen, which
-    may leave a container behind. The command that finds it is printed then.
+    may leave a container of ``image`` behind. The command that finds it is printed then.
     """
     stopped = 0
     process: subprocess.Popen[Any] | None = None
@@ -72,12 +71,10 @@ def run_to_the_end(command: list[str], **options: Any) -> int:
         code = runner.wait()
     finally:
         restore_stops(before)
-    if stopped > 2:
-        print(
-            f"A container may still run. Find it with: {FIND_CONTAINERS}\n"
-            "Remove it with: docker rm --force NAME",
-            file=sys.stderr,
-        )
+    if stopped > 2 and image is not None:
+        # Only the runner knew the full name. The image was built for this exam.
+        find = f"docker ps --all --filter name=correctness-exam- --filter ancestor={image}"
+        print(f"a container of this exam may still run; look with: {find}", file=sys.stderr)
     if stopped:
         raise KeyboardInterrupt
     return code
@@ -169,8 +166,26 @@ def check_kit(exam: Path) -> str:
 def _exam(exam: Path, questions: Path, out: Path, *how: str) -> tuple[int, dict[str, Any]]:
     out.unlink(missing_ok=True)
     command = ["node", str(exam / "run.mjs"), "--questions", str(questions), "--out", str(out)]
-    code = run_to_the_end([*command, *how])
+    image = how[1] if how[0] == "--image" else None
+    code = run_to_the_end([*command, *how], image)
     return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+
+
+def remove_container(name: str) -> None:
+    """Make sure that one container is gone. When Docker cannot, say how to do it by hand."""
+    command = ["docker", "rm", "--force", name]
+    gone = False
+    try:
+        done = subprocess.run(command, check=False, capture_output=True, text=True, timeout=30)
+        gone = done.returncode == 0 or "no such container" in done.stderr.lower()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        # Also when another stop signal ends the removal.
+        if not gone:
+            print(
+                f"a container may still run; remove it with: {' '.join(command)}", file=sys.stderr
+            )
 
 
 def prove_no_way_out(exam: Path, out: Path) -> None:
@@ -178,8 +193,13 @@ def prove_no_way_out(exam: Path, out: Path) -> None:
     id_file, questions = out / "homemade.id", exam / "network-questions.json"
     build(["docker", "build", "--iidfile", str(id_file), str(exam)], "the homemade server")
     image = id_file.read_text(encoding="utf-8").strip()
-    wide_open = ["--", "docker", "run", "-i", "--rm", "--init", image]
-    _, control = _exam(exam, questions, out / "network-on.json", *wide_open)
+    # The runner does not manage this container, so it is removed here, also after a stop.
+    name = f"correctness-exam-control-{uuid.uuid4()}"
+    wide_open = ["--", "docker", "run", "-i", "--rm", "--init", "--name", name, image]
+    try:
+        _, control = _exam(exam, questions, out / "network-on.json", *wide_open)
+    finally:
+        remove_container(name)
     if [result.get("answer") for result in control.get("results", [])] != [True]:
         raise ExamError("the control could not reach the outside, so the test proves nothing")
     _, closed = _exam(exam, questions, out / "network-off.json", "--image", image)

@@ -114,6 +114,7 @@ def test_the_exam_stops_unless_the_closed_network_is_shown(
     monkeypatch.setattr(exam, "build", lambda command, what: None)
     answers = iter([(0, {"results": [control]}), (0, {"results": [closed]})])
     monkeypatch.setattr(exam, "_exam", lambda *args: next(answers))
+    monkeypatch.setattr(exam, "remove_container", lambda name: None)
     if problem is None:
         exam.prove_no_way_out(tmp_path, tmp_path)
     else:
@@ -154,8 +155,11 @@ def stop(*_):
     (here / "removed").write_text("")
     sys.exit(130)
 signal.signal(signal.SIGTERM, stop)
-if questions["server"] != "homemade" and (here / "hang").exists():
-    (here / "asked").write_text("x")
+control = questions["server"] == "homemade" and "--image" not in args
+if (control and (here / "hang-control").exists()) or (
+    questions["server"] != "homemade" and (here / "hang").exists()
+):
+    (here / "asked").write_text(" ".join(args))
     time.sleep(60)
 results = [{"id": q["id"], "verdict": "right", "answer": "--image" not in args}
            for q in questions["questions"]]
@@ -293,5 +297,31 @@ def test_a_third_signal_kills_a_frozen_runner(stand_ins: Path) -> None:
     process.send_signal(signal.SIGTERM)
     assert process.wait(timeout=30) == 130
     # The killed runner could not remove its container, so the person has to find it.
+    # The image keeps the containers of other exams on the same Docker out of the list.
     said = (stand_ins / "said").read_text(encoding="utf-8")
-    assert "docker ps --all --filter name=correctness-exam\n" in said
+    assert "--filter name=correctness-exam- --filter ancestor=sha256:a\n" in said
+
+
+@pytest.mark.parametrize("stops", [1, 3])
+@pytest.mark.parametrize("broken", [False, True])
+def test_stopping_during_the_control_removes_exactly_its_container(
+    stops: int, broken: bool, stand_ins: Path
+) -> None:
+    for name in ("hang-control", *(["frozen"] if stops == 3 else [])):
+        (stand_ins / name).write_text("", encoding="utf-8")
+    process = _start(stand_ins, "asked")
+    if broken:
+        (stand_ins / "docker-off").write_text("", encoding="utf-8")
+    for count in range(1, stops + 1):
+        process.send_signal(signal.SIGTERM)
+        if count < stops:
+            _wait_for(stand_ins / f"ignored-{count}")
+    assert process.wait(timeout=30) == 130
+    started = (stand_ins / "asked").read_text(encoding="utf-8")
+    name = re.search(r"--name (correctness-exam-control-[0-9a-f-]{36}) ", started)
+    assert name is not None
+    remove = f"rm --force {name[1]}\n"
+    assert (stand_ins / "docker.log").read_text(encoding="utf-8").endswith(remove)
+    said = (stand_ins / "said").read_text(encoding="utf-8")
+    assert (f"docker {remove}" in said) == broken
+    assert "docker ps" not in said
