@@ -202,7 +202,7 @@ def test_a_whole_exam_records_the_runner_and_the_libraries(stand_ins: Path) -> N
 
 TOO_OLD = (
     "this mcp-kit is too old for these questions; it must record how a reply is read "
-    "(version 0.3.0 or later)"
+    "(version 0.3.0 or later, not released yet)"
 )
 
 

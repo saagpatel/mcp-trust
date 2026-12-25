@@ -39,7 +39,8 @@ def fetch(url: str) -> bytes:
     """The whole file at exactly this address, or an error.
 
     Follows no redirect. Only an answer that states its length can be known to be whole, so
-    one that comes in chunks is refused as well. GitHub states the length.
+    one that comes in chunks is refused as well. GitHub states the length. Proxy settings
+    are not used.
     """
     parts = urlsplit(url)
     connection = CONNECT(parts.netloc, timeout=30)

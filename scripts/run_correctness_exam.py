@@ -157,7 +157,7 @@ def check_kit(exam: Path) -> str:
     if codes != [2, 3] or recorded != [number["read"]]:
         raise ExamError(
             "this mcp-kit is too old for these questions; it must record how a reply is read "
-            "(version 0.3.0 or later)"
+            "(version 0.3.0 or later, not released yet)"
         )
     git = ["git", "-C", str(exam)]
     changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, check=False)
