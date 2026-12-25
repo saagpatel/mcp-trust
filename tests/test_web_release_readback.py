@@ -165,6 +165,13 @@ def test_mcp_trust_release_manifest_passes_without_replacing_local_checks() -> N
     assert '-X POST "$BASE_URL/servers/$SLUG/scan"' in smoke
 
 
+def test_release_manifest_refuses_any_home_folder_path() -> None:
+    routes = json.loads(PRODUCT_MANIFEST_PATH.read_text(encoding="utf-8"))["routes"]
+
+    for route in routes:
+        assert "/Users/" in route["forbidden_sentinels"]
+
+
 def test_status_sentinel_digest_and_body_bound_fail_closed() -> None:
     manifest = _manifest()
     manifest["routes"] = [
