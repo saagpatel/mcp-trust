@@ -76,6 +76,11 @@ Use a stable checkout with dependencies installed (`make setup`).
 It runs on Sundays at 04:30 local time (or at the next wake). Log:
 `~/Library/Logs/mcp-trust-registry-history.log`.
 
+How the last run ended is in `~/Library/Application Support/mcp-trust/registry-history-receipt.json`
+(`observed_at`, `completed`, `exit_code`), so a monitor can tell a failed or missing run even after a
+restart. After a hard kill the file stays as it was and only gets older: treat one older than 8 days
+as a missed run.
+
 ## Turn it off
 
     launchctl bootout gui/$(id -u)/com.mcp-trust.registry-history
