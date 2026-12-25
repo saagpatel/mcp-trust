@@ -43,3 +43,11 @@ def test_style_keeps_names_isolated_and_narrow_screens_usable() -> None:
     css = _text("replay.css")
     assert "unicode-bidi: isolate" in css and "text-overflow: ellipsis" in css
     assert ".site-header { flex-wrap: wrap" in css and "max-width: 360px" in css
+
+
+def test_focus_goes_to_the_table_and_long_names_are_clipped_or_wrapped() -> None:
+    js, css = _text("replay.js"), _text("replay.css")
+    assert "opener !== canvas" in js and "focusin" in js and "clip(" in js
+    assert "schema !== 2" in js
+    assert "#rows .name { white-space: normal" in css and "line-clamp: 4" in css
+    assert ".skip:focus" in css
