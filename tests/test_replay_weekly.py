@@ -115,8 +115,9 @@ def test_weekly_writes_history_comparison_and_changes(tmp_path: Path) -> None:
     assert weekly(tmp_path, FIRST, T1) == 0
     assert weekly(tmp_path, SECOND, T2) == 0
     assert len(list(tmp_path.glob("registry-*/rows.jsonl.gz"))) == 2
-    assert (tmp_path / "history-latest" / "history.json").exists()
-    comparison = json.loads((tmp_path / "history-latest" / "comparison.json").read_text())
+    newest = sorted(tmp_path.glob("registry-*"))[-1]
+    assert (newest / "history" / "history.json").exists()
+    comparison = json.loads((newest / "history" / "comparison.json").read_text())
     assert comparison[0]["label"] == "jan 20"
     (changes,) = tmp_path.glob("changes-*.md")
     assert "Servers listed" in changes.read_text()
@@ -125,16 +126,27 @@ def test_weekly_writes_history_comparison_and_changes(tmp_path: Path) -> None:
 def test_truncated_read_is_marked_and_never_compared(tmp_path: Path) -> None:
     first = read(tmp_path, FIRST, T1)
     assert weekly(tmp_path, SECOND, T2, fail_after=1) == 3
-    assert not list(tmp_path.glob("changes-*.md")) and not (tmp_path / "history-latest").exists()
+    assert not list(tmp_path.glob("changes-*.md")) and not list(tmp_path.glob("registry-*/history"))
     bad = sorted(tmp_path.glob("registry-*"))[-1]
     assert json.loads((bad / "meta.json").read_text())["complete"] is False
     assert previous_complete(tmp_path, "registry-9999") == first
 
 
-def test_next_weekly_run_starts_over_and_deletes_a_folder_without_metadata(tmp_path: Path) -> None:
+def test_next_weekly_run_starts_over_and_leaves_an_unfinished_folder_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     leftover = tmp_path / "registry-20260101T000000Z"
     leftover.mkdir()
     (leftover / "rows.jsonl.gz").write_bytes(b"half")
     assert weekly(tmp_path, SECOND, T2) == 0
-    assert not leftover.exists()
-    assert len(read_run(next(tmp_path.glob("registry-*"))).rows) == len(SECOND)
+    assert leftover.exists() and "1 unfinished reads in" in capsys.readouterr().out
+    done = [p for p in tmp_path.glob("registry-*") if (p / "meta.json").exists()]
+    assert len(done) == 1 and len(read_run(done[0]).rows) == len(SECOND)
+
+
+def test_weekly_deletes_nothing_it_did_not_make(tmp_path: Path) -> None:
+    foreign = tmp_path / "history-latest"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("mine")
+    assert weekly(tmp_path, FIRST, T1) == 0
+    assert (foreign / "keep.txt").read_text() == "mine"

@@ -130,7 +130,7 @@ def write_page(data_dir: Path, out_dir: Path) -> dict[str, int]:
     comparison = json.loads(comp_path.read_text(encoding="utf-8")) if comp_path.exists() else []
     target = out_dir / "boom"
     if target.exists():
-        shutil.rmtree(target)
+        raise FileExistsError(f"{target} already exists; move it away first")
     target.mkdir(parents=True)
     (target / "index.html").write_text(render_index(history, comparison), encoding="utf-8")
     static = resources.files("mcp_trust.replay") / "static"

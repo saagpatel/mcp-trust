@@ -89,3 +89,8 @@ def test_comparison_text_is_escaped() -> None:
         and "<i>" not in html.split("Set aside")[1]
         and "<u>d</u>" not in html
     )
+
+
+def test_the_page_builder_refuses_to_overwrite_an_existing_boom_folder(built: Path) -> None:
+    with pytest.raises(FileExistsError):
+        write_page(built.parent.parent / "data", built.parent)

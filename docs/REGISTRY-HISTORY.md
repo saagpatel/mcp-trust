@@ -13,15 +13,20 @@ the machine and out of git.
    written and renamed first, and `meta.json` (page count, start and end time, and a
    `complete` flag), written last. A folder without `meta.json` is not a snapshot. Each run
    has its own folder and never writes over an older one. A lock allows one run at a time.
-3. Only when `complete` is true: rebuilds `history-latest/` (history, row files and the
+3. Only when `complete` is true: writes `history/` inside that run folder (history, row files and the
    two-date check), then compares with the newest earlier complete copy and writes
    `changes-<time>.md`.
 
 A read that stops early is marked `complete: false`. It is never rebuilt, never checked
-and never compared. The next run deletes any folder that has no
-`meta.json` and starts from page one.
+and never compared. The next run starts from page one in a new folder.
 
-Exit codes: 0 done, 3 incomplete read, 5 refused input.
+Exit codes: 0 done, 3 incomplete read, 5 refused input, 6 another read is running.
+
+Nothing here deletes anything. The output says how many unfinished reads (folders with no
+`meta.json`) can be deleted by hand. If the registry asks for a wait longer than a minute,
+the run stops as incomplete and says how long to wait. A run is marked incomplete when more
+than 1% of entries are unusable, or when the same server version shows up twice with
+different content.
 
 ## Try it by hand
 
@@ -51,7 +56,7 @@ It runs on Sundays at 04:30 local time (or at the next wake). Log:
 ## Build the page
 
     uv run --no-sync python scripts/registry_history.py page \
-      --data "$HOME/Library/Application Support/mcp-trust/census/history-latest" --out site
+      --data "$HOME/Library/Application Support/mcp-trust/census/<run folder>/history" --out site
 
-This writes `site/boom/`. The page needs scripts from its own folder, so `deploy/vercel.json`
+This writes `site/boom/` and refuses if that folder already exists. The page needs scripts from its own folder, so `deploy/vercel.json`
 gives `/boom` a script policy of `'self'` and leaves the rest of the site at `'none'`.

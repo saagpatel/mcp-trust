@@ -59,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "weekly":
         try:
             return run_weekly(args.dir, list(CHECKS))
+        except Busy as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 6
         except (CollectError, HistoryError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 5

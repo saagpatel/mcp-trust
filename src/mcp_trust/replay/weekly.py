@@ -7,13 +7,12 @@ history, never compared with the checks, and never diffed against another copy.
 from __future__ import annotations
 
 import json
-import shutil
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mcp_trust.replay.collector import CollectError, Run, collect, read_run
+from mcp_trust.replay.collector import CollectError, Run, collect, describe, read_run
 from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
     HistoryError,
@@ -153,18 +152,15 @@ def publish_outputs(run: Run, out_dir: Path, checks: list[Check]) -> dict[str, A
 def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     """Exit 0 for a complete read with outputs written, 3 for an incomplete one."""
     outcome = collect(data_dir, **collect_args)
+    print(describe(outcome, data_dir))
     if not outcome.complete:
-        print(f"incomplete ({outcome.reason}); nothing was compared")
+        print("nothing was compared")
         return 3
     new = read_run(outcome.run_dir)
-    staging = data_dir / "history-latest.tmp"
-    if staging.exists():
-        shutil.rmtree(staging)
-    publish_outputs(new, staging, checks)
-    final = data_dir / "history-latest"
-    if final.exists():
-        shutil.rmtree(final)
-    staging.rename(final)
+    target = outcome.run_dir / "history"
+    target.mkdir(exist_ok=False)
+    publish_outputs(new, target, checks)
+    print(f"history written to {target}")
     prior = previous_complete(data_dir, outcome.run_dir.name)
     if prior is None:
         print("first complete copy; nothing to compare with")
