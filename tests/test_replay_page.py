@@ -89,3 +89,17 @@ def test_comparison_text_is_escaped() -> None:
         and "<i>" not in html.split("Set aside")[1]
         and "<u>d</u>" not in html
     )
+
+
+def test_only_the_boom_path_may_run_scripts() -> None:
+    config = json.loads((Path(__file__).parents[1] / "deploy" / "vercel.json").read_text())
+    policies = {}
+    for rule in config["headers"]:
+        for header in rule["headers"]:
+            if header["key"] == "Content-Security-Policy":
+                policies[rule["source"]] = header["value"]
+    assert len(policies) == 2
+    for source, value in policies.items():
+        assert ("script-src 'self'" in value) == source.startswith("/boom")
+        assert "script-src 'none'" in value or source.startswith("/boom")
+        assert "connect-src 'self'" in value and "unsafe-eval" not in value
