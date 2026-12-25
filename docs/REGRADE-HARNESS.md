@@ -102,14 +102,22 @@ on the 2.x scale, so 2.x and 3.x letters are not comparable.
 
 ## The real scan, with the container app
 
-1. Capture a raw tool list for each of the 18 rescannable published entries,
-   inside the sandbox image with `MCP_TRUST_SANDBOX=docker`,
-   `MCP_TRUST_SANDBOX_NETWORK=none` and `MCP_TRUST_SCAN_CREDENTIALS=dummy` where
-   an entry needs keys. Write `McpTrustRawToolListV1` files with `source:
-   "recorded"`, `scan_status`, `complete` and the tools. Capture each list
-   twice, in two separate runs, and compare the canonical hashes (the
-   `input_sha256` of a receipt); a list that differs between its two captures is
-   not used. No capture script exists yet; writing it is the first step.
+1. Capture the raw tool lists of the 18 rescannable published entries, one image
+   at a time:
+
+   ```bash
+   uv run python -m mcp_trust.regrade.capture --image mcp-trust-batch3:20260703 \
+     --docker-host unix:///path/to/docker.sock --out lists --notes /tmp/regrade/real-new
+   ```
+
+   It first proves the closed network: the same image with the same limits must
+   reach an outside address with a network and must not without one. Then each
+   server runs twice, in two separate containers with the limits of the scan
+   engine, each checked while it runs and proven gone afterwards. Only a list that
+   both captures read to its last page, with the same canonical hash, is written.
+   Anything else leaves a `.failed` note with the reason in the `--notes` folder
+   (the folder of the new receipts). `lists/attempts` keeps every single capture.
+   Without proof of the closed network or of a removal, everything stops (exit 2).
 2. Run the three commands above on those files, with the 2.4.0 bridge in its
    own folder.
 3. The five archived entries get a "not tested" row with the policy reason.
