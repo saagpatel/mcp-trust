@@ -12,7 +12,8 @@ the machine and out of git.
    `~/Library/Application Support/mcp-trust/census/`. The folder holds `rows.jsonl.gz`,
    written and renamed first, and `meta.json` (page count, start and end time, and a
    `complete` flag), written last. A folder without `meta.json` is not a snapshot. Each run
-   has its own folder and never writes over an older one. A lock allows one run at a time.
+   has its own folder and never writes over an older one; a second run with the same start
+   second is refused before it fetches anything. A lock allows one run at a time.
 3. Only when `complete` is true: writes `history/` inside that run folder (history, row files and the
    two-date check), then compares with the newest earlier complete copy and writes
    `changes-<time>.md`.

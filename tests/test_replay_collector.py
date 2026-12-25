@@ -6,7 +6,7 @@ import fcntl
 import gzip
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -70,7 +70,9 @@ def pages(n: int) -> list[list[Any]]:
 
 
 def run(tmp: Path, fetch: Any, **kw: Any) -> collector.Outcome:
-    kw.setdefault("now", lambda: FIXED)
+    # Each run in a folder starts a minute after the one before it.
+    moment = FIXED + timedelta(minutes=len(list(tmp.glob("registry-*"))))
+    kw.setdefault("now", lambda: moment)
     return collect(tmp, fetch=fetch, registry_url=REG, pause=0, sleep=lambda _s: None, **kw)
 
 
@@ -110,15 +112,15 @@ def test_page_cap_marks_truncated_and_refuses(tmp_path: Path) -> None:
         read_run(out.run_dir)
 
 
-def test_two_runs_in_the_same_second_get_their_own_folders(tmp_path: Path) -> None:
-    first = run(tmp_path, Pages(pages(2)))
+def test_a_second_run_in_the_same_second_is_refused_before_it_fetches(tmp_path: Path) -> None:
+    now = lambda: FIXED  # noqa: E731
+    first = run(tmp_path, Pages(pages(2)), now=now)
     before = (first.run_dir / "rows.jsonl.gz").read_bytes()
-    second = run(tmp_path, Pages(pages(6)), max_pages=1)
-    third = run(tmp_path, Pages(pages(3)))
-    assert len({first.run_dir, second.run_dir, third.run_dir}) == 3
-    assert second.run_dir.name.endswith("-2") and third.run_dir.name.endswith("-3")
+    asked: list[str] = []
+    with pytest.raises(CollectError, match="a run with this start time exists already"):
+        run(tmp_path, asked.append, now=now)
+    assert asked == [] and [p.name for p in tmp_path.glob("registry-*")] == [first.run_dir.name]
     assert (first.run_dir / "rows.jsonl.gz").read_bytes() == before
-    assert read_run(first.run_dir).meta["pages"] == 2 and len(read_run(third.run_dir).rows) == 9
 
 
 def test_cursor_repeated_anywhere_in_the_run_ends_it(tmp_path: Path) -> None:
@@ -391,7 +393,10 @@ def test_a_page_with_another_count_than_it_says_ends_the_read(tmp_path: Path, co
 def test_a_copy_from_another_registry_is_no_measure(tmp_path: Path) -> None:
     def read(name: str, url: str) -> Any:
         page = {"servers": [entry(name)], "metadata": {}}
-        return collect(tmp_path, fetch=lambda _u: page, registry_url=url, pause=0)
+        moment = FIXED + timedelta(minutes=len(list(tmp_path.glob("registry-*"))))
+        return collect(
+            tmp_path, fetch=lambda _u: page, registry_url=url, pause=0, now=lambda: moment
+        )
 
     assert read("a/one", REG).complete
     assert read("a/two", "https://other.example.test").complete

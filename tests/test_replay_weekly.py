@@ -14,7 +14,7 @@ import pytest
 
 from mcp_trust.replay.collector import baseline, collect, previous_copies
 from mcp_trust.replay.compare import Check
-from mcp_trust.replay.fetcher import Transient
+from mcp_trust.replay.fetcher import CollectError, Transient
 from mcp_trust.replay.history import HistoryError
 from mcp_trust.replay.snapshot import read_run
 from mcp_trust.replay.weekly import diff_runs, render_changes, run_weekly
@@ -77,6 +77,7 @@ SECOND = [
     entry("c/four", status="deleted"),
     entry("c/four", "2.0.0", at="2026-02-03"),
 ]
+LATER = datetime(2099, 1, 1, tzinfo=UTC)
 T1, T2 = "2026-01-15T00:00:00+00:00", "2026-02-05T00:00:00+00:00"
 
 
@@ -139,7 +140,7 @@ def test_truncated_read_is_marked_and_never_compared(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("changes-*.md")) and not list(tmp_path.glob("registry-*/history"))
     bad = sorted(tmp_path.glob("registry-*"))[-1]
     assert json.loads((bad / "meta.json").read_text())["complete"] is False
-    assert baseline(tmp_path, "registry-9999", REG).folder == first
+    assert baseline(tmp_path, LATER, REG).folder == first
 
 
 def test_next_weekly_run_starts_over_and_leaves_an_unfinished_folder_alone(
@@ -170,7 +171,7 @@ def test_a_short_read_is_not_compared_and_the_old_copy_stays_the_baseline(
     out = capsys.readouterr().out
     assert f"220 of the 300 names in {first.name} are gone" in out and "nothing was compared" in out
     assert len(list(tmp_path.glob("changes-*"))) == 1  # Only that of the first week.
-    assert baseline(tmp_path, "registry-9999", REG).folder == first
+    assert baseline(tmp_path, LATER, REG).folder == first
     # Three of 300 names is still one percent.
     assert weekly(tmp_path, servers[3:], "2026-02-12T00:00:00+00:00") == 0
     _, note = sorted(tmp_path.glob("changes-*"))
@@ -224,14 +225,45 @@ def test_only_a_copy_of_the_same_registry_is_a_baseline(tmp_path: Path) -> None:
     assert week(FIRST[:1], REG, "2026-02-12T00:00:00+00:00") == 3
 
 
-def test_runs_of_one_second_are_ordered_by_their_number(tmp_path: Path) -> None:
-    first = read(tmp_path, FIRST, T1)
-    names = [first.name, *(f"{first.name}-{number}" for number in (2, 9, 10, 11))]
-    for name in names[1:]:
-        shutil.copytree(first, tmp_path / name)
-    found = [folder.name for folder in previous_copies(tmp_path, names[-1], REG)]
-    assert found == names[-2::-1]
-    assert baseline(tmp_path, names[3], REG).folder == tmp_path / names[2]
+def test_odd_folders_are_no_baseline_and_no_trouble(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = read(tmp_path, FIRST, T1)
+    text = (good / "meta.json").read_text()
+    for day, meta in (
+        *(("16", ""), ("17", "[]"), ("18", "[" * 200_000), ("19", '{"complete": true}')),
+        *(
+            ("20", text.replace("2026-01-15", "soon")),
+            ("21", text.replace("2026-01-15", "2027-01-15")),
+        ),
+    ):
+        shutil.copytree(good, tmp_path / f"registry-202601{day}T000000Z")
+        (tmp_path / f"registry-202601{day}T000000Z" / "meta.json").write_text(meta)
+    (tmp_path / "registry-20260122T000000Z").mkdir()
+    (tmp_path / "registry-20260123T000000Z").write_text("a file")
+    (tmp_path / "registry-20260124T000000Z").symlink_to(good)
+    no_rows = shutil.copytree(good, tmp_path / "registry-20260125T000000Z")
+    (no_rows / "rows.jsonl.gz").unlink()
+    (no_rows / "rows.jsonl.gz").mkdir()
+    # A copy with an older number at the end, and one under a name from the future.
+    shutil.copytree(good, tmp_path / f"{good.name}-2")
+    shutil.copytree(good, tmp_path / "registry-20990101T000000Z")
+    (tmp_path / "registry-notes").mkdir()
+    before = datetime.fromisoformat(T2)
+    found = [folder.name for folder in previous_copies(tmp_path, before, REG)]
+    assert found == ["registry-20990101T000000Z", f"{good.name}-2", good.name]
+    (tmp_path / found[0] / "rows.jsonl.gz").write_bytes(b"damaged")
+    assert weekly(tmp_path, SECOND, T2) == 0
+    out = capsys.readouterr().out
+    assert f"copy {found[0]} could not be used" in out and f"compared with {found[1]}" in out
+
+
+def test_a_second_weekly_run_in_the_same_second_leaves_the_first_alone(tmp_path: Path) -> None:
+    assert weekly(tmp_path, FIRST, T1) == 0
+    before = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
+    with pytest.raises(CollectError, match="exists already"):
+        weekly(tmp_path, SECOND, T1)
+    assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
 
 
 def test_the_page_command_uses_the_history_comparison_and_refuses_bad_input(

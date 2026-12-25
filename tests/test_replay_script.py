@@ -81,6 +81,12 @@ def check(site: Path) -> None:
             assert sorted(opened["names"]) == sorted(everyone), (k, kind)
             assert int(opened["title"].split()[0].replace(",", "")) == len(everyone)
         assert len(page["headline"]) == (2 if k in OPENED else 0)
+        others = {publisher_of(name) for name in groups[None][0]}
+        for row in page["rows"]:
+            if row["label"].startswith("Other publishers ("):
+                assert row["label"] == f"Other publishers ({len(others):,}), together", k
+                if row["opened"] and row["opened"][0]:
+                    assert f" from {len(others):,} other publishers," in row["opened"][0]["title"]
         rows = {
             None if row["label"].startswith("Other publishers (") else row["label"]: row
             for row in page["rows"]
@@ -116,6 +122,7 @@ def test_every_number_on_the_page_matches_the_rows(site: Path) -> None:
         ("(d < 0 || d > k0)", "(d < 0 || d >= k0)"),
         ("run += g.a[j] - g.d[j]", "run += g.a[j] + g.d[j]"),
         ("b <= k0", "b < k0"),
+        ("H.other_publishers[k])}), together", "H.publishers[k])}), together"),
         ("openRows('arrived', null, b)", "openRows('left', null, b)"),
         ("C[y][k] - C[x][k]", "C[x][k] - C[y][k]"),
     ],

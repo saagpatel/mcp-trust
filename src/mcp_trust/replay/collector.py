@@ -39,6 +39,7 @@ from mcp_trust.replay.fetcher import (
     Transient,
     http_fetcher,
 )
+from mcp_trust.replay.history import read_started
 from mcp_trust.replay.snapshot import DATA_NAME, META_NAME, SCHEMA, Run, read_run, to_record
 
 PAGE_LIMIT = 100
@@ -49,6 +50,7 @@ BACKOFF_CAP = 60.0
 SKIP_LIMIT = 0.01
 # Deleted servers stay in the list with a status, so names normally never go away.
 LOST_LIMIT = 0.01
+# Older folders can have a number at the end. New ones have none.
 RUN_NAME = re.compile(r"registry-\d{8}T\d{6}Z(?:-\d+)?")
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
 
@@ -131,38 +133,33 @@ def describe(outcome: Outcome, out_dir: Path) -> str:
 
 
 def _new_run_dir(out_dir: Path, started: datetime) -> Path:
-    base = f"registry-{started.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
-    for counter in range(1, 1000):
-        folder = out_dir / (base if counter == 1 else f"{base}-{counter}")
-        try:
-            folder.mkdir(exist_ok=False)
-        except FileExistsError:
-            continue
-        return folder
-    raise CollectError("could not allocate a run folder")
+    folder = out_dir / f"registry-{started.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
+    try:
+        folder.mkdir(exist_ok=False)
+    except FileExistsError:
+        raise CollectError(
+            f"a run with this start time exists already: {folder.name}; nothing was fetched"
+        ) from None
+    return folder
 
 
-def _order(name: str) -> tuple[str, int]:
-    """Runs in time order; within one second by the number at the end, -9 before -10."""
-    stamp, _, number = name.removeprefix("registry-").partition("-")
-    return stamp, int(number or 1)
+def previous_copies(out_dir: Path, before: datetime, source: str) -> list[Path]:
+    """Complete copies of the current format from one registry, newest first.
 
-
-def previous_copies(out_dir: Path, before: str, source: str) -> list[Path]:
-    """Complete copies of the current format from one registry before ``before``, newest first."""
-    found: list[Path] = []
+    What a copy says about itself counts, not its folder's name: only a read that started
+    before ``before`` is an earlier one.
+    """
+    found: list[tuple[datetime, str, Path]] = []
     for folder in out_dir.glob("registry-*"):
         try:
             if (
                 not RUN_NAME.fullmatch(folder.name)
-                or _order(folder.name) >= _order(before)
                 or folder.is_symlink()
-                or not folder.is_dir()
+                or not (folder / DATA_NAME).is_file()
             ):
                 continue
             meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
-            ready = (folder / DATA_NAME).exists()
-        except (OSError, ValueError):
+        except (OSError, RecursionError, ValueError):
             continue
         if (
             isinstance(meta, dict)
@@ -170,10 +167,11 @@ def previous_copies(out_dir: Path, before: str, source: str) -> list[Path]:
             and meta.get("schema") == SCHEMA
             and meta.get("stop_reason") == "end"
             and str(meta.get("source")).rstrip("/") == source.rstrip("/")
-            and ready
+            and (started := read_started(meta)) is not None
+            and started < before
         ):
-            found.append(folder)
-    return sorted(found, key=lambda folder: _order(folder.name), reverse=True)
+            found.append((started, folder.name, folder))
+    return [folder for _, _, folder in sorted(found, reverse=True)]
 
 
 @dataclass(frozen=True)
@@ -185,7 +183,7 @@ class Baseline:
     unusable: tuple[str, ...] = ()
 
 
-def baseline(out_dir: Path, before: str, source: str) -> Baseline:
+def baseline(out_dir: Path, before: datetime, source: str) -> Baseline:
     """The newest earlier copy that can be read. The only place that picks one."""
     unusable: list[str] = []
     for folder in previous_copies(out_dir, before, source):
@@ -334,7 +332,8 @@ def _collect(
         reason = f"error: {skipped} of {rows + skipped} entries were unusable"
     if reason == "end":
         names = {name for name, _version in fingerprints}
-        if lost := names_lost(baseline(out_dir, run_dir.name, registry_url), names):
+        began = started.astimezone(UTC).replace(microsecond=0)
+        if lost := names_lost(baseline(out_dir, began, registry_url), names):
             reason = f"error: {lost}"
     complete = reason == "end"
     with part.open("rb") as handle:

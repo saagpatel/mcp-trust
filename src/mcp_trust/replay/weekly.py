@@ -246,13 +246,14 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
         print(
             "a date is outside the tolerance; exit code 4 belongs to compare only, this job goes on"
         )
-    stem, source = outcome.run_dir.name, str(new.meta["source"])
-    for older in previous_copies(data_dir, stem, source):
+    stem, source, started = outcome.run_dir.name, str(new.meta["source"]), read_started(new.meta)
+    assert started is not None  # The collector wrote it a moment ago.
+    for older in previous_copies(data_dir, started, source):
         if not (older / "history" / "history.json").exists():
             build = ["uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"]
             build += ["--run", str(older), "--out", str(older / "history")]
             print(f"complete read {older.name} has no history; build one with: {shlex.join(build)}")
-    earlier = baseline(data_dir, stem, source)
+    earlier = baseline(data_dir, started, source)
     for line in earlier.unusable:
         print(line)
     note = data_dir / f"changes-{stem}.md"
