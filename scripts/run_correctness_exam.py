@@ -22,11 +22,27 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 IMAGES = ROOT / "correctness" / "images"
 QUESTIONS = ROOT / "correctness" / "questions"
-MIN_FREE_BYTES = 30 * 1000**3
+MIN_FREE_BYTES = 30 * 1024**3
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
 class ExamError(Exception):
     """Something that stops the exam, said in one line."""
+
+
+def _interrupt(_number: int, _frame: Any) -> None:
+    raise KeyboardInterrupt
+
+
+def handle_stops(handler: Any) -> dict[int, Any]:
+    """Set one handler for every stop signal, except for one that is ignored (nohup)."""
+    asked = [number for number in STOP_SIGNALS if signal.getsignal(number) != signal.SIG_IGN]
+    return {number: signal.signal(number, handler) for number in asked}
+
+
+def restore_stops(before: dict[int, Any]) -> None:
+    for number, handler in before.items():
+        signal.signal(number, handler)
 
 
 def run_to_the_end(command: list[str], **options: Any) -> int:
@@ -34,26 +50,25 @@ def run_to_the_end(command: list[str], **options: Any) -> int:
 
     The runner gets its own session, so Ctrl-C in a terminal reaches only this script. It
     is passed on once per signal: the runner removes its container on the first one, and
-    a second one makes it give up at once.
+    a second one makes it give up at once. A third one kills a runner that is frozen.
     """
-    stopped = False
+    stopped = 0
     process: subprocess.Popen[Any] | None = None
 
     def forward(_number: int, _frame: Any) -> None:
         nonlocal stopped
-        stopped = True
+        stopped += 1
         if process is not None:
-            process.terminate()
+            process.kill() if stopped > 2 else process.terminate()
 
-    before = {number: signal.signal(number, forward) for number in (signal.SIGINT, signal.SIGTERM)}
+    before = handle_stops(forward)
     try:
         runner = process = subprocess.Popen(command, start_new_session=True, **options)
         if stopped:
             runner.terminate()
         code = runner.wait()
     finally:
-        for number, handler in before.items():
-            signal.signal(number, handler)
+        restore_stops(before)
     if stopped:
         raise KeyboardInterrupt
     return code
@@ -85,7 +100,13 @@ def build_command(slug: str, questions: dict[str, Any], id_file: Path) -> list[s
     ]
 
 
+def check_disk() -> None:
+    if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
+        raise ExamError("less than 30 GB of disk is free")
+
+
 def build(command: list[str], what: str) -> None:
+    check_disk()
     if subprocess.run(command, check=False).returncode:
         raise ExamError(f"the image of {what} did not build")
 
@@ -110,7 +131,7 @@ def check_kit(exam: Path) -> str:
     question = {"id": "a", "tool": "a", "arguments": {}, "rule": "a", "sources": ["a", "b"]}
     text = {"from": "text", "pattern": "^(.+)$"}
     loose = {"read": text, "expected": "a", "tolerance": {"kind": "exact"}}
-    wide = {"kind": "absolute", "value": 0.05}
+    wide = {"kind": "absolute", "value": 0.05, "source": "a"}
     number = {"read": {"from": "text", "as": "number"}, "expected": 14, "tolerance": wide}
     head = {"schema": "correctness-questions/1", "server": "a", "registry": "a", "package": "a"}
     codes = []
@@ -125,7 +146,9 @@ def check_kit(exam: Path) -> str:
                 run_to_the_end(command, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             )
     if codes != [2, 3]:
-        raise ExamError("this mcp-kit checkout does not have the strict patterns. Update it.")
+        raise ExamError(
+            "this mcp-kit is too old for these questions; pull request 21 or later is needed"
+        )
     git = ["git", "-C", str(exam)]
     changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, check=False)
     commit = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, check=False)
@@ -159,8 +182,7 @@ def run(kit: Path, out: Path, slugs: list[str]) -> int:
     exam = kit / "examples" / "correctness-exam"
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise ExamError("the results folder must be new or empty")
-    if shutil.disk_usage(ROOT).free < MIN_FREE_BYTES:
-        raise ExamError("less than 30 GB of disk is free")
+    check_disk()
     if not (exam / "run.mjs").is_file() or shutil.which("node") is None:
         raise ExamError("node or the exam in the mcp-kit checkout is missing")
     commit = check_kit(exam)
@@ -207,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     slugs = args.only or known
     if unknown := set(slugs) - set(known):
         parser.error(f"no questions for {sorted(unknown)}")
+    before = handle_stops(_interrupt)
     try:
         return run(args.mcp_kit.resolve(), args.out.resolve(), slugs)
     except ExamError as error:
@@ -215,6 +238,8 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         print("stopped", file=sys.stderr)
         return 130
+    finally:
+        restore_stops(before)
 
 
 if __name__ == "__main__":

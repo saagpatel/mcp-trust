@@ -131,6 +131,9 @@ with (here / "docker.log").open("a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
 if (here / "docker-off").exists() or sys.argv[1] == "build" and (here / "no-build").exists():
     sys.exit("a long story")
+if sys.argv[1] == "build" and (here / "slow-build").exists():
+    (here / "building").write_text(str(os.getpid()))
+    time.sleep(60)
 if sys.argv[1] == "build":
     pathlib.Path(sys.argv[sys.argv.index("--iidfile") + 1]).write_text("sha256:a")
 """
@@ -141,13 +144,18 @@ questions = json.loads(pathlib.Path(args[args.index("--questions") + 1]).read_te
 if questions["server"] == "a":
     loose = questions["questions"][0]["read"].get("pattern")
     sys.exit(0 if (here / "old-kit").exists() else 2 if loose else 3)
+seen = []
 def stop(*_):
+    seen.append(1)
+    if (here / "frozen").exists():
+        (here / f"ignored-{len(seen)}").write_text("x")
+        return
     time.sleep(1)
     (here / "removed").write_text("")
     sys.exit(130)
 signal.signal(signal.SIGTERM, stop)
 if questions["server"] != "homemade" and (here / "hang").exists():
-    (here / "asked").write_text("")
+    (here / "asked").write_text("x")
     time.sleep(60)
 results = [{"id": q["id"], "verdict": "right", "answer": "--image" not in args}
            for q in questions["questions"]]
@@ -189,7 +197,10 @@ def test_a_whole_exam_records_the_runner_and_the_libraries(stand_ins: Path) -> N
     [
         ("docker-off", "Docker does not answer. Start it and try again."),
         ("no-build", "the image of the homemade server did not build"),
-        ("old-kit", "this mcp-kit checkout does not have the strict patterns. Update it."),
+        (
+            "old-kit",
+            "this mcp-kit is too old for these questions; pull request 21 or later is needed",
+        ),
         ("changed", "the mcp-kit checkout must be a git checkout without changes"),
     ],
 )
@@ -212,21 +223,66 @@ def test_little_disk_stops_the_exam_before_docker(
     assert not (stand_ins / "docker.log").exists()
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
-def test_stopping_waits_until_the_runner_has_removed_its_container(
-    number: signal.Signals, stand_ins: Path
+def test_the_disk_is_checked_again_before_each_build(
+    stand_ins: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (stand_ins / "hang").write_text("", encoding="utf-8")
+    checks = iter([True, True, False])
+    usage = type("Usage", (), {"free": property(lambda _self: 0 if next(checks) else -1)})
+    monkeypatch.setattr(exam.shutil, "disk_usage", lambda _path: usage())
+    assert _main(stand_ins) == 1
+    assert (stand_ins / "docker.log").read_text(encoding="utf-8").count("build ") == 1
+
+
+def _start(folder: Path, waiting_for: str) -> subprocess.Popen[bytes]:
+    """Run the script by itself and return once a stand-in has written a file."""
     code = (
         "import sys; from scripts import run_correctness_exam as exam; exam.MIN_FREE_BYTES = 0; "
         "sys.exit(exam.main(sys.argv[1:]))"
     )
-    args = [str(stand_ins / "kit"), str(stand_ins / "out"), "--only", "nanocalcs-calculators"]
+    args = [str(folder / "kit"), str(folder / "out"), "--only", "nanocalcs-calculators"]
     process = subprocess.Popen([sys.executable, "-c", code, *args], cwd=exam.ROOT)
+    _wait_for(folder / waiting_for)
+    return process
+
+
+def _wait_for(path: Path) -> None:
     deadline = time.monotonic() + 30
-    while not (stand_ins / "asked").exists():
-        assert process.poll() is None and time.monotonic() < deadline
+    while not (path.exists() and path.read_text(encoding="utf-8")):
+        assert time.monotonic() < deadline
         time.sleep(0.02)
+
+
+STOPS = pytest.mark.parametrize("number", exam.STOP_SIGNALS)
+
+
+@STOPS
+def test_stopping_waits_until_the_runner_has_removed_its_container(
+    number: signal.Signals, stand_ins: Path
+) -> None:
+    (stand_ins / "hang").write_text("", encoding="utf-8")
+    process = _start(stand_ins, "asked")
     process.send_signal(number)
     assert process.wait(timeout=30) == 130
     assert (stand_ins / "removed").exists()
+
+
+@STOPS
+def test_stopping_during_a_build_ends_the_build(number: signal.Signals, stand_ins: Path) -> None:
+    (stand_ins / "slow-build").write_text("", encoding="utf-8")
+    process = _start(stand_ins, "building")
+    process.send_signal(number)
+    assert process.wait(timeout=30) == 130
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((stand_ins / "building").read_text(encoding="utf-8")), 0)
+
+
+def test_a_third_signal_kills_a_frozen_runner(stand_ins: Path) -> None:
+    for name in ("hang", "frozen"):
+        (stand_ins / name).write_text("", encoding="utf-8")
+    process = _start(stand_ins, "asked")
+    for count in ("1", "2"):
+        process.send_signal(signal.SIGTERM)
+        _wait_for(stand_ins / f"ignored-{count}")
+    assert process.poll() is None
+    process.send_signal(signal.SIGTERM)
+    assert process.wait(timeout=30) == 130

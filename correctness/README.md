@@ -25,7 +25,8 @@ answers them well.
   question is thrown out.
 - A simulated colour is asked only where rounding and cutting off give the same result.
 - A reply that was cut off is no answer. One thing cannot be seen: a list of matches
-  that ends early at the end of a line, or inside the last group, still has the known form.
+  that ends early at the end of a line, or inside the last group or position, still has
+  the known form.
 - Where a server's documentation leaves room for another fair answer, the question
   is in the file with `thrown_out` and the reason. It never counts.
 
@@ -47,11 +48,13 @@ runs no code of the examined packages. `images/start.json` names the libraries t
 the answers depend on, such as mathjs or culori, with their pinned versions. The math
 server is installed with its `scientific` extra, which its matrix tools need.
 
-The script needs mcp-kit without local changes, in a version that refuses loose patterns,
-and writes its commit to `about.json`. It stops below 30 GB of free disk. Stopping it with
-Ctrl-C lets the runner remove its container first.
+The script needs mcp-kit without local changes and writes its commit to `about.json`. An
+mcp-kit before its pull request 21 is too old for these questions and is refused. Stopping
+the script with Ctrl-C lets the runner remove its container first.
 
-The images and Docker's build cache stay after the exam, roughly 3 to 5 GB. That is an
-estimate; nobody has measured it yet. The image ids are in the `*.id` files of the results
+It needs 30 GB of free disk before every build, and the exam takes about 3 to 5 GB on top.
+
+The images and Docker's build cache stay after the exam. The 3 to 5 GB are an
+estimate; nobody has measured them yet. The image ids are in the `*.id` files of the results
 folder. Remove them with `docker image rm ID`. `docker builder prune` clears the build
 cache, also that of other projects.
