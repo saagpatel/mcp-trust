@@ -83,7 +83,7 @@ Think OSV.dev / Socket.dev / haveibeenpwned, scoped to MCP servers.
 - [`uv`](https://docs.astral.sh/uv/) (used for dependency management and running the project)
 
 The project requires uv 0.13.9 or newer (for example the current
-Homebrew uv); `required-version` in `pyproject.toml` is `>=0.13.9`.
+Homebrew uv); `required-version` in `pyproject.toml` is `>=0.13.0`.
 Check with `uv --version`.
 
 Run the commands below from the repository root; `uv sync` creates the project
