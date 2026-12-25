@@ -186,7 +186,9 @@ def leftover_notes(data_dir: Path) -> list[Path]:
     found: list[Path] = []
     for path in sorted(data_dir.glob("changes-*.md.tmp-*")):
         match = _UNFINISHED_NOTE.fullmatch(path.name)
-        if match and path.is_file() and not process_alive(int(match[1])):
+        if not match or path.is_symlink() or not path.is_file():
+            continue
+        if not process_alive(int(match[1])):
             found.append(path)
     return found
 
@@ -270,8 +272,8 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     copies = previous_copies(data_dir, outcome.run_dir.name)
     for older in copies:
         if not (older / "history" / "history.json").exists():
-            build = ["scripts/registry_history.py", "build", "--run", str(older)]
-            build += ["--out", str(older / "history")]
+            build = ["uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"]
+            build += ["--run", str(older), "--out", str(older / "history")]
             print(f"complete read {older.name} has no history; build one with: {shlex.join(build)}")
     if not copies:
         print("first complete copy; nothing to compare with")

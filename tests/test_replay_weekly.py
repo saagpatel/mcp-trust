@@ -274,7 +274,10 @@ def test_the_printed_build_command_can_be_pasted_when_the_folder_has_a_space(
     assert weekly(folder, SECOND, T2) == 0
     (line,) = [x for x in capsys.readouterr().out.splitlines() if "build one with: " in x]
     command = shlex.split(line.partition("build one with: ")[2])
-    assert command[1:] == ["build", "--run", str(old), "--out", str(old / "history")]
+    assert command == [
+        *("uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"),
+        *("--run", str(old), "--out", str(old / "history")),
+    ]
 
 
 def test_an_unfinished_change_note_is_named_and_kept(
@@ -285,6 +288,9 @@ def test_an_unfinished_change_note_is_named_and_kept(
     others = [tmp_path / f"{name}{os.getpid()}", tmp_path / "changes-mine.md.tmp-999999999"]
     for path in (left, *others):
         path.write_text("half", encoding="utf-8")
+    link = tmp_path / f"{name}999999998"
+    link.symlink_to(left)
+    others.append(link)
     assert weekly(tmp_path, FIRST, T1) == 0
     out = capsys.readouterr().out
     assert f"left over from an earlier killed run, can be deleted by hand: {left}\n" in out
