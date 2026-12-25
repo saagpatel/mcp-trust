@@ -1,1 +1,1 @@
-"""Registry history: collector, weekly history, comparison."""
+"""Tools for reading the public MCP registry list."""

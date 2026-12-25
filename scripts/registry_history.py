@@ -22,10 +22,10 @@ from mcp_trust.replay.collector import (
     CollectError,
     collect,
     describe,
-    read_run,
 )
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
 from mcp_trust.replay.history import HistoryError, write_history
+from mcp_trust.replay.snapshot import read_run
 
 # Two numbers stated by another public tracker (apitracker.io/mcp-growth, read Dec 24 2026).
 # Only these two figures are used; none of its series is copied.
@@ -37,6 +37,16 @@ CHECKS = (
 
 
 def main(argv: list[str] | None = None) -> int:
+    try:
+        return _main(argv)
+    except OSError as exc:
+        print(
+            f"cannot use that folder or file: {exc.strerror or type(exc).__name__}", file=sys.stderr
+        )
+        return 5
+
+
+def _main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else "")
     sub = parser.add_subparsers(dest="command", required=True)
     gather = sub.add_parser("collect", help="read the registry and save a dated copy")
