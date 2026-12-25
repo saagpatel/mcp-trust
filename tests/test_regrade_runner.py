@@ -189,3 +189,32 @@ def test_failed_lines_say_why_and_a_note_marks_the_failure(
     assert not (out / "made-up-clock.failed").exists()  # a good retry clears the note
     assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 1  # receipt exists
     assert not (out / "made-up-clock.failed").exists()  # and is not called a failed scan
+
+
+def test_an_os_error_leaves_only_its_type_in_the_note_and_the_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def full_disk(path: Path) -> dict[str, Any]:
+        raise OSError(28, "No space left on device: /Users/someone/private/dir/x")
+
+    monkeypatch.setattr(runner, "uv_runner", lambda req, **k: full_disk)
+    out = tmp_path / "out"
+    assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 1
+    line = capsys.readouterr().out
+    note = (out / "made-up-clock.failed").read_text(encoding="utf-8")
+    assert "/Users/" not in line and "/Users/" not in note
+    assert "OSError" in note and "OSError" in line
+
+
+def test_reasons_lose_control_and_text_direction_characters() -> None:
+    assert h.printable("3.0.0\u202e\x1b[31m\nx") == "3.0.0[31mx"
+
+
+@pytest.mark.parametrize(
+    "version", ["2.7.0\u200b", "2.7.0\u202e", "2.7.0\n", "\x1b2.7.0", "x" * 41, 2.7]
+)
+def test_a_version_that_cleaning_would_change_is_not_a_version(version: Any) -> None:
+    out = {**GOOD, "scanner_version": version}
+    run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version=None)
+    assert run["status"] == h.NOT_TESTED and "malformed" in run["reason"]
+    assert "calibrated" not in run

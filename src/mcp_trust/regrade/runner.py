@@ -17,6 +17,7 @@ from mcp_trust.regrade.harness import (
     RawListError,
     Runner,
     load_raw,
+    printable,
     side_by_side,
     untested_reason,
 )
@@ -107,6 +108,11 @@ def _refuse_missing_results(path: Path, receipt: Mapping[str, Any]) -> None:
         raise RuntimeError(f"no result from scanner run(s): {'; '.join(missing)}")
 
 
+def _reason(exc: Exception) -> str:
+    """Printable reason. For an OS error only its type: its text can hold a private path."""
+    return type(exc).__name__ if isinstance(exc, OSError) else printable(exc)
+
+
 def _record_failure(out: Path, path: Path, exc: Exception) -> None:
     """Leave a note that this list was scanned and failed, so a table can tell it from
     a list nobody scanned. Not a receipt: it holds only the reason."""
@@ -114,7 +120,7 @@ def _record_failure(out: Path, path: Path, exc: Exception) -> None:
         return  # the receipt already exists; the list did not fail
     try:
         slug = load_raw(path)["server_id"]
-        (out / f"{slug}{FAILED_SUFFIX}").write_text(f"{exc}\n", encoding="utf-8")
+        (out / f"{slug}{FAILED_SUFFIX}").write_text(f"{_reason(exc)}\n", encoding="utf-8")
     except (RawListError, OSError, ValueError, KeyError):
         pass
 
@@ -144,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
             with target.open("x", encoding="utf-8") as handle:  # never overwrite a receipt
                 handle.write(json.dumps(result, indent=1, sort_keys=True) + "\n")
         except (RawListError, FileExistsError, OSError, ValueError, RuntimeError) as exc:
-            print(f"FAILED {path.name}: {type(exc).__name__}: {exc}")
+            print(f"FAILED {printable(path.name)}: {type(exc).__name__}: {_reason(exc)}")
             _record_failure(args.out, path, exc)
             failed += 1
             continue
