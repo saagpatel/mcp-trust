@@ -6,6 +6,9 @@ import gzip
 import http.client
 import io
 import json
+import socket
+import threading
+import time
 import urllib.request
 from typing import Any
 
@@ -49,13 +52,15 @@ def _response(
     return reply
 
 
-def _serve(monkeypatch: pytest.MonkeyPatch, reply: http.client.HTTPResponse) -> Any:
+def _serve(
+    monkeypatch: pytest.MonkeyPatch, reply: http.client.HTTPResponse, deadline: float = 120.0
+) -> Any:
     class Opener:
         def open(self, request: Any, timeout: float = 0) -> Any:
             return reply
 
     monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
-    return http_fetcher(REG)
+    return http_fetcher(REG, deadline=deadline)
 
 
 def test_short_body_is_a_retryable_error_and_full_body_parses(
@@ -93,7 +98,7 @@ def test_bad_headers_and_redirects_are_errors_not_tracebacks(
 ) -> None:
     url = REG + "/v0.1/servers"
     body = b"{}"
-    for declared in ("\u00b2", "9" * 5000, "-1", "12abc"):
+    for declared in ("\u00b2", "9" * 5000, "-1", "12abc", ""):
         reply = _response(body, None)
         reply.headers.add_header("Content-Length", declared)
         with pytest.raises(Transient, match="Content-Length"):
@@ -133,27 +138,57 @@ def test_redirects_must_keep_host_and_port() -> None:
     )
 
 
-def test_a_slow_body_hits_the_page_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    ticks = iter(range(0, 1000, 50))
-    body = b'{"servers": [], "metadata": {}}' * 50
-    reply = _response(body, len(body))
-    fetch = _serve(monkeypatch, reply)
-    slow = http_fetcher(REG, clock=lambda: float(next(ticks)), deadline=100.0)
-    monkeypatch.setattr(fetcher, "CHUNK", 8)
-    reply2 = _response(body, len(body))
+def test_a_dripping_body_hits_the_deadline_over_a_real_socket(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    near, far = socket.socketpair()
 
-    class Opener:
-        def open(self, request: Any, timeout: float = 0) -> Any:
-            return reply2
+    def drip() -> None:
+        try:
+            far.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n")
+            for _ in range(400):
+                time.sleep(0.05)
+                far.sendall(b"x")
+        except OSError:
+            return
 
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
-    del fetch
-    slow = http_fetcher(REG, clock=lambda: float(next(ticks)), deadline=100.0)
-    with pytest.raises(Transient, match="too long"):
-        slow(REG + "/v0.1/servers")
+    threading.Thread(target=drip, daemon=True).start()
+    reply = http.client.HTTPResponse(near)
+    reply.begin()
+    assert fetcher.CHUNK == 64 * 1024
+    started = time.monotonic()
+    try:
+        with pytest.raises(Transient, match="too long"):
+            _serve(monkeypatch, reply, deadline=0.3)(REG + "/v0.1/servers")
+        assert time.monotonic() - started < 5
+    finally:
+        near.close()
+        far.close()
 
 
 def test_retry_after_is_read_safely() -> None:
-    assert fetcher._retry_after("7") == 7.0
-    for bad in (None, "", "nan", "inf", "-5", "\u00b2", "Wed, 21 Oct 2026 07:28:00 GMT"):
+    assert fetcher._retry_after("7") == 7.0 and fetcher._retry_after(" 30 ") == 30.0
+    for bad in (
+        None,
+        "",
+        "nan",
+        "inf",
+        "-5",
+        "\u00b2",
+        "1e3",
+        "1_000",
+        "+7",
+        "7.5",
+        "9" * 12,
+        "Wed, 21 Oct 2026 07:28:00 GMT",
+    ):
         assert fetcher._retry_after(bad) is None
+
+
+def test_content_length_with_spaces_is_stripped_before_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = b"{}"
+    reply = _response(body, None)
+    reply.headers.add_header("Content-Length", f"  {len(body)}  ")
+    assert _serve(monkeypatch, reply)(REG + "/v0.1/servers") == {}

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mcp_trust.replay.collector import CollectError, Run, collect, describe, read_run
+from mcp_trust.replay.collector import CollectError, collect, describe
 from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
     HistoryError,
@@ -22,6 +22,7 @@ from mcp_trust.replay.history import (
     read_started,
     write_history,
 )
+from mcp_trust.replay.snapshot import Run, read_run
 
 
 @dataclass(frozen=True)
