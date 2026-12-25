@@ -8,11 +8,13 @@ The real ``mcp-audits`` scan is a pipeline, not a single function:
 
     connector = ServerConnector(timeout)
     audit     = await connector.connect(server_config)   # launches the server
-    perms     = PermissionAnalyzer().analyze_server(audit.tools)
+    perms     = PermissionAnalyzer().analyze_server(audit.tools, incomplete_reasons=[...])
     risk      = RiskScorer().score_server(perms)          # -> RiskScore
 
 This adapter drives that pipeline and maps the result onto our engine-agnostic
-``EngineResult`` (``RiskSummary`` + ``Finding`` list).
+``EngineResult`` (``RiskSummary`` + ``Finding`` list). Only a
+finished scan is a result: any connection status but "connected", and any limit
+that the analyzer reports for a tool, raises ``ScanError`` instead.
 
 SECURITY NOTE: connecting to an MCP server *launches the server process* (e.g.
 ``npx <pkg>``), which runs third-party code. Execution is isolated by a pluggable
@@ -28,6 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -307,19 +310,61 @@ def repository_outer_timeout_seconds(connector_timeout: float) -> float:
     return connector_timeout + max(1.0, min(5.0, connector_timeout * 0.1))
 
 
+def _refuse_unread(source: ServerSource, reasons: list[str]) -> None:
+    """Stop the scan if there is any reason to think that a tool was not read to its end."""
+    if reasons:
+        raise ScanError(
+            f"Incomplete scan of {source.reference!r}: a tool was not read to its end "
+            f"({', '.join(sorted(set(reasons)))}). What was not read could be dangerous."
+        )
+
+
+# The parameters of ``ServerConnector._list_capabilities`` in mcp-audits 3.x and 4.0.
+_LISTING_PARAMETERS = ("session", "server_name", "probe", "previous", "after_call", "capture")
+
+
+def require_known_listing_method(connector: object) -> None:
+    """Refuse a connector whose private listing method is not the one this adapter knows.
+
+    A known parameter that is gone, or a new one without a default, means that the method
+    was redesigned, so holding it open may no longer hold the session open. A new parameter
+    with a default changes nothing for the calls known here, and the gate passes it on.
+    """
+    method = getattr(connector, "_list_capabilities", None)
+    if not inspect.iscoroutinefunction(method):
+        raise ScanError("mcp-audits connector lacks the required lifecycle hook")
+    found = inspect.signature(method).parameters
+    missing = [name for name in _LISTING_PARAMETERS if name not in found]
+    new = [
+        name
+        for name, parameter in found.items()
+        if name not in _LISTING_PARAMETERS and parameter.default is parameter.empty
+    ]
+    if missing or new:
+        raise ScanError(
+            "The installed mcp-audits lists tools through a method this adapter does not know "
+            f"(missing: {', '.join(missing) or 'none'}; new: {', '.join(new) or 'none'}). "
+            "No container was started."
+        )
+
+
 def gate_connector_teardown_for_runtime_attestation(
     connector: object,
     *,
     release: threading.Event,
     timeout: float,
 ) -> object:
-    """Keep fast stdio sessions alive until Docker attestation completes."""
+    """Keep fast stdio sessions alive until Docker attestation completes.
+
+    ``_list_capabilities`` is the one private part of mcp-audits in use. Its arguments
+    are passed on as they come, because they differ between versions.
+    """
     list_capabilities = getattr(connector, "_list_capabilities", None)
     if not callable(list_capabilities):
         raise ScanError("mcp-audits connector lacks the required lifecycle hook")
 
-    async def gated_list_capabilities(session: object, server_name: str) -> object:
-        capabilities = await list_capabilities(session, server_name)
+    async def gated_list_capabilities(*args: object, **kwargs: object) -> object:
+        capabilities = await list_capabilities(*args, **kwargs)
         released = await asyncio.to_thread(release.wait, timeout)
         if not released:
             raise TimeoutError("runtime attestation release exceeded its bounded deadline")
@@ -474,6 +519,7 @@ class MCPAuditEngine:
     def scan(self, source: ServerSource) -> EngineResult:
         """Run the ``mcp-audits`` pipeline against *source* and normalize results."""
         try:
+            from mcp_audit.agent_text import agent_visible_text  # noqa: PLC0415
             from mcp_audit.analyzer import PermissionAnalyzer  # noqa: PLC0415
             from mcp_audit.connector import ServerConnector  # noqa: PLC0415
             from mcp_audit.models import ClientType, ServerConfig, TransportType  # noqa: PLC0415
@@ -494,7 +540,9 @@ class MCPAuditEngine:
 
         launches_process = self._launches_local_process(source)
         prepared_launch: tuple[str, list[str]] | None = None
+        connector = ServerConnector(timeout=self._timeout)
         if launches_process and isinstance(sandbox, DockerSandbox):
+            require_known_listing_method(connector)
             command, args = docker_launch_spec(source)
             try:
                 prepared_launch = sandbox.prepare_owned_container(
@@ -530,7 +578,6 @@ class MCPAuditEngine:
                     ) from exc
             raise
 
-        connector = ServerConnector(timeout=self._timeout)
         attestation_release: threading.Event | None = None
         if launches_process and isinstance(sandbox, DockerSandbox):
             attestation_release = threading.Event()
@@ -563,7 +610,7 @@ class MCPAuditEngine:
             logger.warning("mcp-audits connect failed for %r: %s", source.reference, exc)
             raise ScanError(f"Failed to connect to {source.reference!r}: {exc}") from exc
 
-        status = (audit.connection_status or "").lower()
+        status = getattr(audit, "connection_status", None)
         if status == "timeout":
             raise ScanTimeoutError(
                 f"Could not scan {source.reference!r}: connection timeout. "
@@ -579,13 +626,31 @@ class MCPAuditEngine:
                 f"Could not scan {source.reference!r}: connection {status}. "
                 "A trust grade requires a successful connection to enumerate tools."
             )
+        # "partial" means that a list was cut off. A status this code does not know is
+        # not proof of a whole scan either.
+        if status != "connected":
+            raise ScanError(
+                f"Incomplete scan of {source.reference!r}: connection status {status!r}. "
+                "A trust grade requires the whole tool list."
+            )
 
         # The analyze -> score -> map stretch reads mcp-audits objects by bare
         # attribute access, so an upstream field rename would otherwise surface
         # as a raw AttributeError mid-scan. Normalize any such drift into
         # ScanError — the registry's one engine-failure contract.
         try:
-            permissions = analyzer.analyze_server(audit.tools)
+            # The analyzer stops at fixed limits. It names a schema limit in ``unread``
+            # and a text limit in ``AgentText.incomplete``. One tool at a time, because the
+            # extracted text of all tools can be much larger than the list itself.
+            permissions = []
+            for tool in audit.tools:
+                text = agent_visible_text(tool)
+                _refuse_unread(source, text.incomplete)
+                unread: list[str] = []
+                permissions += analyzer.analyze_server(
+                    [tool], incomplete_reasons=unread, agent_texts=[text]
+                )
+                _refuse_unread(source, unread)
             risk_score = scorer.score_server(permissions)
 
             findings: list[Finding] = []
@@ -619,6 +684,8 @@ class MCPAuditEngine:
                 annotation_coverage=max(0.0, min(1.0, coverage)),
             )
             evidence = _build_evidence(audit)
+        except ScanError:  # an unread tool: keep its reason
+            raise
         except Exception as exc:
             logger.warning("mcp-audits analyze/map failed for %r: %s", source.reference, exc)
             raise ScanError(
