@@ -44,6 +44,7 @@ from mcp_trust.core.governance import (
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
 from mcp_trust.core.provenance import ScanProvenance, classify
+from mcp_trust.rubric import is_uncalibrated_engine
 
 _log = logging.getLogger(__name__)
 
@@ -747,13 +748,21 @@ def _methodology_floor(
     # rubric's own design — say so where the reader sees the letter, not only
     # in the transparency caveat below.
     cannot_verify = transparency_level == "low" and grade.upper() in {"D", "F"}
-    unverified_line = (
-        "<li>Because this server declares few or no tool-behavior annotations, "
-        f"its {grade_up} reflects risk <strong>inferred from spec defaults</strong> — "
-        "read it as <em>cannot verify safe</em>, not <em>known dangerous</em>.</li>"
-        if cannot_verify
-        else ""
-    )
+    if cannot_verify and is_uncalibrated_engine(engine_version):
+        unverified_line = (
+            "<li>This server declares few or no tool-behavior annotations. This "
+            "engine version does not count missing labels as danger, so the grade "
+            "rests only on observed capabilities and is not comparable with grades "
+            "from earlier engine versions.</li>"
+        )
+    elif cannot_verify:
+        unverified_line = (
+            "<li>Because this server declares few or no tool-behavior annotations, "
+            f"its {grade_up} reflects risk <strong>inferred from spec defaults</strong> — "
+            "read it as <em>cannot verify safe</em>, not <em>known dangerous</em>.</li>"
+        )
+    else:
+        unverified_line = ""
     return (
         '<div class="card">'
         '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
@@ -1462,9 +1471,11 @@ def render_methodology(*, history_totals: HistoryTotals | None = None) -> str:
         "annotations. It is reported <strong>alongside</strong> the danger grade, "
         "never folded into it. "
         f"High ≥ {high:.0%}, medium ≥ {medium:.0%}, otherwise low. "
-        "A low-transparency server's danger grade is inferred from spec defaults, "
-        "so a low grade there means <em>cannot verify safe</em> — not "
-        "<em>known dangerous</em>."
+        "For records scanned by engine versions before 3, a low-transparency "
+        "server's danger grade is inferred from spec defaults, so a low grade "
+        "there means <em>cannot verify safe</em> — not <em>known dangerous</em>. "
+        "From engine 3 on, missing labels are not counted as danger and grades "
+        "are not comparable with earlier ones."
         "</p>"
         "</div>"
         '<div class="card">'

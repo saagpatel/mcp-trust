@@ -50,6 +50,15 @@ claim that a server is benign or malicious.
   the frozen lock resolves MCPAudit 3.0.0. Candidate drift and engine behavior
 remain UNKNOWN until all 22 policy-eligible entries are safely rescanned and
 all 9 excluded entries retain their reviewed fail-closed dispositions.
+- MCPAudit 3.x grades are NOT comparable with 2.x grades. The same tool list
+  scores on a different scale: missing tool labels no longer count as danger
+  and a read-only label alone no longer implies a file-read finding. Observed
+  on identical tool lists: a database server F 7.86 became D 6.12, an
+  unannotated no-op B 2.1 became A 0.0, and a delete tool marked read-only went
+  from A to D. Until the rubric is recalibrated, scans made by engine major 3 or
+  later are refused at candidate admission (`engine-rubric-uncalibrated`) and by
+  the public snapshot validator (`ENGINE_RUBRIC_UNCALIBRATED`); the limit is
+  `MAX_CALIBRATED_ENGINE_MAJOR` in `src/mcp_trust/rubric.py`.
 - A READY preflight now consumes and embeds the independently reproducible
   engine-materialization receipt. Candidate creation and verification revalidate
   that receipt against current installed distribution bytes, closing the former

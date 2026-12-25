@@ -54,6 +54,7 @@ from mcp_trust.engine.sandbox import (
 )
 from mcp_trust.host_capacity import HostCapacityError, require_current_host_capacity
 from mcp_trust.receipts import build_scan_receipt
+from mcp_trust.rubric import UNCALIBRATED_REASON, is_uncalibrated_engine
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
@@ -2262,6 +2263,18 @@ def create_refresh_candidate(
                     engine_result = scanner(server)
                     if not fixture_mode and engine_result.engine_name != "mcpaudit":
                         raise RefreshCandidateError("real refresh returned a non-mcpaudit result")
+                    if is_uncalibrated_engine(engine_result.engine_version):
+                        results.append(
+                            {
+                                "server_slug": server.slug,
+                                "state": "engine-rubric-uncalibrated",
+                                "fresh_grade": None,
+                                "reason": UNCALIBRATED_REASON,
+                                "engine_version": engine_result.engine_version,
+                            }
+                        )
+                        excluded.add(server.slug)
+                        continue
                     if engine_result.evidence is None:
                         results.append(
                             {

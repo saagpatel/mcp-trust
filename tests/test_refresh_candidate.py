@@ -2572,7 +2572,7 @@ def test_policy_blocked_server_is_never_preflighted_or_scanned(
             return _stub_scanner(_server("alpha")).model_copy(
                 update={
                     "engine_name": "mcpaudit",
-                    "engine_version": "3.0.0",
+                    "engine_version": "2.7.0",
                     "sandbox_image": IMAGE_DIGEST,
                     "sandbox_cleanup_evidence": "CONTAINER_ABSENCE_VERIFIED",
                     "sandbox_runtime_readback": _runtime_readback(),
@@ -2975,6 +2975,18 @@ def test_missing_receipt_is_explicit_and_not_fresh(tmp_path: Path) -> None:
     result = _results(candidate)[0]
     assert result["state"] == "missing-receipt"
     assert result["fresh_grade"] is None
+
+
+def test_engine_major_three_scan_is_refused_as_uncalibrated(tmp_path: Path) -> None:
+    def scanner(server: Server) -> EngineResult:
+        return _stub_scanner(server).model_copy(update={"engine_version": "3.0.0"})
+
+    candidate = _candidate(tmp_path, scanner=scanner)
+
+    result = _results(candidate)[0]
+    assert result["state"] == "engine-rubric-uncalibrated"
+    assert result["fresh_grade"] is None
+    assert "not comparable" in result["reason"]
 
 
 def test_unknown_evidence_is_explicit_and_not_fresh(tmp_path: Path) -> None:
