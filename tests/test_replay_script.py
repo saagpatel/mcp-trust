@@ -1,0 +1,124 @@
+"""The replay page's own script, run on a built page: its numbers against the saved rows."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from mcp_trust.replay.history import build_lives, publisher_of
+from mcp_trust.replay.history_files import write_history
+from mcp_trust.replay.page import write_page
+from tests.replay_fixture import SYNTHETIC_META, synthetic_rows
+
+RUNNER = Path(__file__).parent / "js" / "replay_runner.js"
+SCRIPT = Path(__file__).parents[1] / "src" / "mcp_trust" / "replay" / "static" / "replay.js"
+ROWS = synthetic_rows(servers=600, weeks=20)
+# Every week's numbers are compared; the lists behind them in these weeks.
+OPENED = [0, 9, 18, 19]
+
+
+@pytest.fixture(scope="module")
+def site(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    folder = tmp_path_factory.mktemp("replay")
+    write_history(ROWS, SYNTHETIC_META, folder / "history")
+    write_page(folder / "history", folder / "site")
+    return folder / "site"
+
+
+def shown(site: Path) -> Any:
+    node = shutil.which("node")
+    assert node, "node is required to test the page's script"
+    command = [node, str(RUNNER), str(site), json.dumps(OPENED)]
+    done = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def expected(site: Path) -> list[dict[str, Any]]:
+    """What every week must show, counted from the servers' own arrival and departure times."""
+    history = json.loads((site / "boom" / "history.json").read_text(encoding="utf-8"))
+    times = [datetime.fromisoformat(frame["t"]) for frame in history["frames"]]
+    named = [group["id"] for group in history["groups"][:-1]]
+    lives = build_lives(ROWS, times[-1]).lives
+    weeks = []
+    for k, now in enumerate(times):
+        before = times[k - 1] if k else None
+
+        def fresh(moment: datetime | None, now: Any = now, before: Any = before) -> bool:
+            return moment is not None and moment <= now and (before is None or moment > before)
+
+        groups = {name: ([], [], []) for name in [*named, None]}
+        for life in lives:
+            publisher = publisher_of(life.name)
+            present, arrived, left = groups[publisher if publisher in named else None]
+            if life.birth <= now and (life.departure is None or life.departure > now):
+                present.append(life.name)
+            if fresh(life.birth):
+                arrived.append(life.name)
+            if fresh(life.departure):
+                left.append(life.name)
+        weeks.append(groups)
+    return weeks
+
+
+def check(site: Path) -> None:
+    weeks = expected(site)
+    pages = shown(site)
+    assert len(pages) == len(weeks) > max(OPENED)
+    lists = 0
+    for k, (page, groups) in enumerate(zip(pages, weeks, strict=True)):
+        lengths = {name: [len(part) for part in parts] for name, parts in groups.items()}
+        assert page["total"] == [sum(column) for column in zip(*lengths.values(), strict=True)], k
+        rows = {
+            None if row["label"].startswith("Other publishers (") else row["label"]: row
+            for row in page["rows"]
+        }
+        assert len(rows) == len(page["rows"])
+        assert {name: row["numbers"] for name, row in rows.items()} == {
+            name: counts for name, counts in lengths.items() if any(counts)
+        }, k
+        listed = [row["numbers"][0] for row in page["rows"]]
+        assert listed == sorted(listed, reverse=True), k
+        for name, row in rows.items():
+            for kind, opened in enumerate(row["opened"]):
+                if opened is None:
+                    assert row["numbers"][kind] == 0
+                    continue
+                lists += 1
+                count = re.match(r"([\d,]+) servers ", opened["title"])
+                assert count and int(count[1].replace(",", "")) == row["numbers"][kind]
+                if name is None and kind == 0:
+                    assert opened["names"] == []  # The page says where to find them instead.
+                else:
+                    assert sorted(opened["names"]) == sorted(groups[name][kind]), (k, name, kind)
+    assert lists > 100
+
+
+def test_every_number_on_the_page_matches_the_rows(site: Path) -> None:
+    check(site)
+
+
+@pytest.mark.parametrize(
+    ("right", "wrong"),
+    [
+        ("(d < 0 || d > k0)", "(d < 0 || d >= k0)"),
+        ("run += g.a[j] - g.d[j]", "run += g.a[j] + g.d[j]"),
+        ("b <= k0", "b < k0"),
+        ("C[y][k] - C[x][k]", "C[x][k] - C[y][k]"),
+    ],
+)
+def test_a_planted_mistake_is_noticed(right: str, wrong: str, site: Path, tmp_path: Path) -> None:
+    script = SCRIPT.read_text(encoding="utf-8")
+    assert script.count(right) == 1
+    copy = tmp_path / "site"
+    shutil.copytree(site, copy)
+    (copy / "boom" / "replay.js").write_text(script.replace(right, wrong), encoding="utf-8")
+    with pytest.raises(AssertionError):
+        check(copy)
