@@ -2,9 +2,9 @@
 
 Reads only the registry's public list endpoint, one request at a time, with a
 pause between requests and backoff on errors inside the run. No listed server is
-contacted. Deleted entries are included. A run that breaks
-off is marked incomplete (or, if it left no metadata, deleted by the next run), and
-the next run starts from page one in a new folder.
+contacted. Deleted entries are included. A run that breaks off is marked incomplete (or,
+if it left no metadata, it is only counted and reported), and the next run starts from page
+one in a new folder. Nothing in this module deletes anything.
 
 Each run has its own folder under the lock and never writes over an older one. The
 data file is finished and renamed first; the metadata that says "complete" is
@@ -21,6 +21,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import time
 import zlib
 from collections.abc import Callable
@@ -32,10 +33,8 @@ from urllib.parse import quote
 
 from mcp_trust.replay.fetcher import (
     REGISTRY_URL,
-    Busy,
     CollectError,
     Fetch,
-    RetryLater,
     Transient,
     http_fetcher,
 )
@@ -47,10 +46,19 @@ MAX_RETRIES = 6
 BACKOFF_CAP = 60.0
 SKIP_LIMIT = 0.01
 _OFFICIAL = "io.modelcontextprotocol.registry/official"
-SCHEMA = 2
+SCHEMA = 3
+RUN_NAME = re.compile(r"registry-\d{8}T\d{6}Z(?:-\d+)?")
 DATA_NAME = "rows.jsonl.gz"
 META_NAME = "meta.json"
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
+
+
+class Busy(CollectError):
+    """Another read holds the folder lock."""
+
+
+class RetryLater(CollectError):
+    """The registry asked for a longer wait than a run will spend."""
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -112,7 +120,7 @@ class Outcome:
     rows: int
     run_dir: Path
     skipped: int = 0
-    unfinished: int = 0
+    unfinished: tuple[str, ...] = ()
 
 
 def _fsync_dir(path: Path) -> None:
@@ -134,12 +142,20 @@ def _write_meta(path: Path, payload: dict[str, Any]) -> None:
 
 
 def unfinished_runs(out_dir: Path) -> list[Path]:
-    """Run folders without metadata. They are not snapshots; nothing here deletes them."""
-    return [
-        folder
-        for folder in sorted(out_dir.glob("registry-*"))
-        if folder.is_dir() and not folder.is_symlink() and not (folder / META_NAME).exists()
-    ]
+    """Run folders (exact run-name pattern only) without metadata. Nothing here deletes them."""
+    found: list[Path] = []
+    for folder in sorted(out_dir.glob("registry-*")):
+        try:
+            if (
+                RUN_NAME.fullmatch(folder.name)
+                and folder.is_dir()
+                and not folder.is_symlink()
+                and not (folder / META_NAME).exists()
+            ):
+                found.append(folder)
+        except OSError:
+            continue  # an unreadable folder is not ours to judge
+    return found
 
 
 def describe(outcome: Outcome, out_dir: Path) -> str:
@@ -148,7 +164,12 @@ def describe(outcome: Outcome, out_dir: Path) -> str:
     if outcome.skipped:
         text += f"; {outcome.skipped} entries were unusable"
     if outcome.unfinished:
-        text += f"\n{outcome.unfinished} unfinished reads in {out_dir} can be deleted"
+        shown = ", ".join(outcome.unfinished[:10])
+        more = f" and {len(outcome.unfinished) - 10} more" if len(outcome.unfinished) > 10 else ""
+        text += (
+            f"\n{len(outcome.unfinished)} unfinished reads in {out_dir} can be deleted "
+            f"by hand: {shown}{more}"
+        )
     return text
 
 
@@ -185,7 +206,7 @@ def collect(
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
             raise Busy("another read is using this folder") from None
-        leftovers = len(unfinished_runs(out_dir))
+        leftovers = tuple(f.name for f in unfinished_runs(out_dir))
         outcome = _collect(
             out_dir, fetch or http_fetcher(registry_url), registry_url, max_pages, pause, sleep, now
         )
@@ -242,23 +263,29 @@ def _collect(
                     break
             records = [r for e in servers if (r := to_record(e)) is not None]
             clash = False
-            stored = 0
+            page_lines: list[str] = []
+            page_prints: dict[tuple[str, str], bytes] = {}
+            repeats = 0
             for record in records:
                 line = json.dumps(record, sort_keys=True, separators=(",", ":"))
                 digest = hashlib.blake2b(line.encode("utf-8"), digest_size=12).digest()
                 key = (record["name"], record["version"])
-                if key in fingerprints:
-                    if fingerprints[key] != digest:
-                        clash = True
-                        break
-                    duplicates += 1
-                    continue
-                fingerprints[key] = digest
-                data.write(line + "\n")
-                stored += 1
+                known = fingerprints.get(key, page_prints.get(key))
+                if known is None:
+                    page_prints[key] = digest
+                    page_lines.append(line + "\n")
+                elif known == digest:
+                    repeats += 1
+                else:
+                    clash = True
+                    break
             if clash:
                 reason = "error: the same server version appeared twice with different content"
                 break
+            data.write("".join(page_lines))
+            fingerprints.update(page_prints)
+            duplicates += repeats
+            stored = len(page_lines)
             pages += 1
             rows += stored
             skipped += len(servers) - len(records)
@@ -274,8 +301,8 @@ def _collect(
             sleep(pause)
     if reason == "end" and rows == 0:
         reason = "error: the registry returned no rows"
-    if reason == "end" and skipped > SKIP_LIMIT * (rows + skipped + duplicates):
-        reason = f"error: {skipped} of {rows + skipped + duplicates} entries were unusable"
+    if reason == "end" and skipped > SKIP_LIMIT * (rows + skipped):
+        reason = f"error: {skipped} of {rows + skipped} entries were unusable"
     complete = reason == "end"
     with part.open("rb") as handle:
         os.fsync(handle.fileno())
