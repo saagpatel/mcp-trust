@@ -18,112 +18,39 @@ from __future__ import annotations
 
 import fcntl
 import gzip
-import http.client
-import io
+import hashlib
 import json
-import math
 import os
-import shutil
 import time
-import urllib.error
-import urllib.request
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
-REGISTRY_URL = "https://registry.modelcontextprotocol.io"
+from mcp_trust.replay.fetcher import (
+    REGISTRY_URL,
+    Busy,
+    CollectError,
+    Fetch,
+    RetryLater,
+    Transient,
+    http_fetcher,
+)
+
 PAGE_LIMIT = 100
 MAX_PAGES = 20_000
 PAUSE_SECONDS = 0.25
 MAX_RETRIES = 6
 BACKOFF_CAP = 60.0
-MAX_PAGE_BYTES = 16 * 1024 * 1024
-FETCH_TIMEOUT = 30.0
-USER_AGENT = "mcp-registry-history-reader"
+SKIP_LIMIT = 0.01
 _OFFICIAL = "io.modelcontextprotocol.registry/official"
 SCHEMA = 2
 DATA_NAME = "rows.jsonl.gz"
 META_NAME = "meta.json"
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
-
-
-class CollectError(RuntimeError):
-    """A read cannot continue and cannot be retried."""
-
-
-class Transient(Exception):
-    """A failure worth retrying after a pause."""
-
-    def __init__(self, message: str, retry_after: float | None = None) -> None:
-        super().__init__(message)
-        self.retry_after = retry_after
-
-
-Fetch = Callable[[str], Any]
-
-
-def http_fetcher(registry_url: str = REGISTRY_URL) -> Fetch:
-    """Bounded HTTPS JSON reads from the registry host only; no redirects elsewhere."""
-    host = urlsplit(registry_url).hostname
-
-    class _SameHost(urllib.request.HTTPRedirectHandler):
-        def redirect_request(
-            self, req: Any, fp: Any, code: int, msg: str, hdrs: Any, newurl: str
-        ) -> Any:
-            if urlsplit(newurl).scheme != "https" or urlsplit(newurl).hostname != host:
-                raise CollectError("registry redirected off its host")
-            return super().redirect_request(req, fp, code, msg, hdrs, newurl)
-
-    opener = urllib.request.build_opener(_SameHost())
-
-    def fetch(url: str) -> Any:
-        parts = urlsplit(url)
-        if parts.scheme != "https" or parts.hostname != host:
-            raise CollectError("refusing a URL outside the registry host")
-        request = urllib.request.Request(
-            url,
-            headers={
-                "User-Agent": USER_AGENT,
-                "Accept": "application/json",
-                "Accept-Encoding": "gzip",
-            },
-        )
-        try:
-            with opener.open(request, timeout=FETCH_TIMEOUT) as response:
-                raw = response.read(MAX_PAGE_BYTES + 1)
-                gzipped = response.headers.get("Content-Encoding") == "gzip"
-                declared = response.headers.get("Content-Length")
-        except urllib.error.HTTPError as exc:
-            if exc.code == 429 or exc.code >= 500:
-                header = exc.headers.get("Retry-After") if exc.headers else None
-                try:
-                    wait = float(header) if header else None
-                except ValueError:
-                    wait = None
-                if wait is not None and not math.isfinite(wait):
-                    wait = None
-                raise Transient(f"http {exc.code}", wait) from None
-            raise CollectError(f"registry answered http {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
-            raise Transient(f"network {type(exc).__name__}") from None
-        if declared is not None and declared.strip().isdigit():
-            if len(raw) != int(declared) and len(raw) <= MAX_PAGE_BYTES:
-                raise Transient("page body was shorter than Content-Length")
-        try:
-            if gzipped:
-                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as handle:
-                    raw = handle.read(MAX_PAGE_BYTES + 1)
-            if len(raw) > MAX_PAGE_BYTES:
-                raise CollectError("a registry page exceeded the size cap")
-            return json.loads(raw.decode("utf-8"))
-        except (OSError, EOFError, UnicodeDecodeError, ValueError, zlib.error, RecursionError):
-            raise Transient("page was not readable JSON") from None
-
-    return fetch
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -184,6 +111,8 @@ class Outcome:
     pages: int
     rows: int
     run_dir: Path
+    skipped: int = 0
+    unfinished: int = 0
 
 
 def _fsync_dir(path: Path) -> None:
@@ -204,12 +133,23 @@ def _write_meta(path: Path, payload: dict[str, Any]) -> None:
     _fsync_dir(path.parent)
 
 
-def _clear_unfinished(out_dir: Path) -> None:
-    """Delete our own run folders that never got their metadata: they are not snapshots."""
-    for folder in out_dir.glob("registry-*"):
-        if folder.is_symlink() or not folder.is_dir() or (folder / META_NAME).exists():
-            continue
-        shutil.rmtree(folder)
+def unfinished_runs(out_dir: Path) -> list[Path]:
+    """Run folders without metadata. They are not snapshots; nothing here deletes them."""
+    return [
+        folder
+        for folder in sorted(out_dir.glob("registry-*"))
+        if folder.is_dir() and not folder.is_symlink() and not (folder / META_NAME).exists()
+    ]
+
+
+def describe(outcome: Outcome, out_dir: Path) -> str:
+    state = "complete" if outcome.complete else f"incomplete ({outcome.reason})"
+    text = f"{state}: {outcome.pages} pages, {outcome.rows} rows, folder {outcome.run_dir}"
+    if outcome.skipped:
+        text += f"; {outcome.skipped} entries were unusable"
+    if outcome.unfinished:
+        text += f"\n{outcome.unfinished} unfinished reads in {out_dir} can be deleted"
+    return text
 
 
 def _new_run_dir(out_dir: Path, started: datetime) -> Path:
@@ -236,15 +176,20 @@ def collect(
 ) -> Outcome:
     """Read the whole registry into a new folder and mark it complete only at the very end."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    with (out_dir / ".lock").open("w") as lock:
+    try:
+        descriptor = os.open(out_dir / ".lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError:
+        raise CollectError("the lock file cannot be opened safely") from None
+    with os.fdopen(descriptor, "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError:
-            raise CollectError("another read is using this folder") from None
-        _clear_unfinished(out_dir)
-        return _collect(
+            raise Busy("another read is using this folder") from None
+        leftovers = len(unfinished_runs(out_dir))
+        outcome = _collect(
             out_dir, fetch or http_fetcher(registry_url), registry_url, max_pages, pause, sleep, now
         )
+        return replace(outcome, unfinished=leftovers)
 
 
 def _collect(
@@ -261,7 +206,8 @@ def _collect(
     part = run_dir / (DATA_NAME + ".part")
     seen: set[str] = set()
     cursor: str | None = None
-    pages = rows = skipped = empty_streak = 0
+    pages = rows = skipped = duplicates = empty_streak = 0
+    fingerprints: dict[tuple[str, str], bytes] = {}
     reason = "page_cap"
     with gzip.open(part, "wt", encoding="utf-8", compresslevel=6) as data:
         while pages < max_pages:
@@ -295,10 +241,26 @@ def _collect(
                     reason = "error: repeated cursor"
                     break
             records = [r for e in servers if (r := to_record(e)) is not None]
+            clash = False
+            stored = 0
             for record in records:
-                data.write(json.dumps(record, sort_keys=True, separators=(",", ":")) + "\n")
+                line = json.dumps(record, sort_keys=True, separators=(",", ":"))
+                digest = hashlib.blake2b(line.encode("utf-8"), digest_size=12).digest()
+                key = (record["name"], record["version"])
+                if key in fingerprints:
+                    if fingerprints[key] != digest:
+                        clash = True
+                        break
+                    duplicates += 1
+                    continue
+                fingerprints[key] = digest
+                data.write(line + "\n")
+                stored += 1
+            if clash:
+                reason = "error: the same server version appeared twice with different content"
+                break
             pages += 1
-            rows += len(records)
+            rows += stored
             skipped += len(servers) - len(records)
             empty_streak = empty_streak + 1 if not servers else 0
             if not following:
@@ -312,6 +274,8 @@ def _collect(
             sleep(pause)
     if reason == "end" and rows == 0:
         reason = "error: the registry returned no rows"
+    if reason == "end" and skipped > SKIP_LIMIT * (rows + skipped + duplicates):
+        reason = f"error: {skipped} of {rows + skipped + duplicates} entries were unusable"
     complete = reason == "end"
     with part.open("rb") as handle:
         os.fsync(handle.fileno())
@@ -326,11 +290,12 @@ def _collect(
         "pages": pages,
         "rows": rows,
         "skipped_entries": skipped,
+        "duplicate_rows_dropped": duplicates,
         "complete": complete,
         "stop_reason": reason,
     }
     _write_meta(run_dir / META_NAME, meta)
-    return Outcome(complete, reason, pages, rows, run_dir)
+    return Outcome(complete, reason, pages, rows, run_dir, skipped)
 
 
 def _get(fetch: Fetch, url: str, sleep: Callable[[float], None]) -> Any:
@@ -339,6 +304,11 @@ def _get(fetch: Fetch, url: str, sleep: Callable[[float], None]) -> Any:
         try:
             return fetch(url)
         except Transient as exc:
+            if exc.retry_after is not None and exc.retry_after > BACKOFF_CAP:
+                raise RetryLater(
+                    f"the registry asked for a wait of {int(exc.retry_after)} seconds; "
+                    "come back after that"
+                ) from None
             if attempt == MAX_RETRIES:
                 raise
             wait = exc.retry_after if exc.retry_after is not None else delay
@@ -361,6 +331,10 @@ def read_run(run_dir: Path) -> Run:
         raise CollectError("this folder has no readable metadata; it is not a snapshot") from None
     if not isinstance(meta, dict) or meta.get("complete") is not True:
         raise CollectError("this read is not marked complete; it is never compared")
+    if isinstance(meta.get("schema"), bool) or meta.get("schema") != SCHEMA:
+        raise CollectError("this read has an unknown format version; it is refused")
+    if meta.get("stop_reason") != "end":
+        raise CollectError("this read did not stop at the end of the registry; it is refused")
     for key in ("pages", "rows"):
         value = meta.get(key)
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:

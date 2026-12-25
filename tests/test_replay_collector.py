@@ -4,10 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import gzip
-import http.client
-import io
 import json
-import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -20,7 +17,6 @@ from mcp_trust.replay.collector import (
     CollectError,
     Transient,
     collect,
-    http_fetcher,
     read_run,
     to_record,
 )
@@ -125,8 +121,11 @@ def test_two_runs_in_the_same_second_get_their_own_folders(tmp_path: Path) -> No
 def test_cursor_repeated_anywhere_in_the_run_ends_it(tmp_path: Path) -> None:
     sequence = iter(["a", "b", "a"])
 
+    counter = iter(range(100))
+
     def fetch(url: str) -> Any:
-        return {"servers": [entry("a/x")], "metadata": {"nextCursor": next(sequence)}}
+        servers = [entry(f"a/x{next(counter)}")]
+        return {"servers": servers, "metadata": {"nextCursor": next(sequence)}}
 
     out = run(tmp_path, fetch)
     assert not out.complete and "repeated cursor" in out.reason and out.pages == 2
@@ -193,24 +192,29 @@ def test_retries_run_out_and_the_run_is_marked_incomplete(tmp_path: Path) -> Non
     assert json.loads((out.run_dir / "meta.json").read_text())["complete"] is False
 
 
-def test_odd_entries_are_skipped_and_counted(tmp_path: Path) -> None:
+def test_odd_entries_are_counted_and_too_many_make_the_read_incomplete(tmp_path: Path) -> None:
     odd = [entry("a/ok"), {"server": {"name": "no-version"}}, "text", None, {"x": 1}]
     out = run(tmp_path, lambda url: {"servers": odd, "metadata": {}})
     meta = json.loads((out.run_dir / "meta.json").read_text())
-    assert out.complete and meta["rows"] == 1 and meta["skipped_entries"] == 4
+    assert not out.complete and meta["rows"] == 1 and meta["skipped_entries"] == 4
+    assert meta["complete"] is False and "4 of 5" in out.reason
 
 
-def test_a_run_without_metadata_is_not_a_snapshot_and_the_next_run_deletes_it(
-    tmp_path: Path,
-) -> None:
+def test_unfinished_folders_are_left_alone_counted_and_never_read(tmp_path: Path) -> None:
     keep = run(tmp_path, Pages(pages(2)))
     broken = tmp_path / "registry-20250101T000000Z"
     broken.mkdir()
     (broken / "rows.jsonl.gz").write_bytes(b"half")
+    foreign = tmp_path / "registry-ui"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_text("not ours")
     with pytest.raises(CollectError, match="not a snapshot"):
         read_run(broken)
-    run(tmp_path, Pages(pages(2)))
-    assert not broken.exists() and (keep.run_dir / "meta.json").exists()
+    out = run(tmp_path, Pages(pages(2)))
+    assert broken.exists() and (foreign / "keep.txt").read_text() == "not ours"
+    assert (keep.run_dir / "meta.json").exists() and out.unfinished == 2
+    assert "2 unfinished reads in" in collector.describe(out, tmp_path)
+    assert "can be deleted" in collector.describe(out, tmp_path)
 
 
 def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
@@ -228,14 +232,66 @@ def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
         read_run(folder)
     monkeypatch.undo()
     out = run(tmp_path, Pages(pages(1)))
-    assert out.complete and len(read_run(out.run_dir).rows) == 3
+    assert out.complete and out.run_dir != folder and folder.exists() and out.unfinished == 1
 
 
-def test_second_reader_is_refused(tmp_path: Path) -> None:
-    with (tmp_path / ".lock").open("w") as lock:
+def test_second_reader_is_refused_and_the_lock_is_never_truncated(tmp_path: Path) -> None:
+    lock_path = tmp_path / ".lock"
+    lock_path.write_text("keep me")
+    with lock_path.open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        with pytest.raises(CollectError, match="another read"):
+        with pytest.raises(collector.Busy, match="another read"):
             run(tmp_path, Pages(pages(2)))
+    run(tmp_path, Pages(pages(1)))
+    assert lock_path.read_text() == "keep me"
+
+
+def test_a_lock_file_that_is_a_link_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.write_text("precious")
+    folder = tmp_path / "census"
+    folder.mkdir()
+    (folder / ".lock").symlink_to(target)
+    with pytest.raises(CollectError, match="lock file"):
+        run(folder, Pages(pages(1)))
+    assert target.read_text() == "precious"
+
+
+def test_many_unusable_entries_make_the_read_incomplete(tmp_path: Path) -> None:
+    bad = [entry("a/good")] + [{"server": {"name": f"no-version-{i}"}} for i in range(99)]
+    out = run(tmp_path, lambda url: {"servers": bad, "metadata": {}})
+    assert not out.complete and out.skipped == 99 and "99 of 100" in out.reason
+    assert "99 entries were unusable" in collector.describe(out, tmp_path)
+    many = [entry(f"a/g{i}") for i in range(200)] + [{"x": 1}]
+    assert run(tmp_path / "ok", lambda url: {"servers": many, "metadata": {}}).complete
+
+
+def test_same_version_twice_is_stored_once_or_stops_the_run(tmp_path: Path) -> None:
+    def twice(url: str) -> Any:
+        if "cursor" in url:
+            return {"servers": [entry("a/x"), entry("a/y")], "metadata": {}}
+        return {"servers": [entry("a/x")], "metadata": {"nextCursor": "c1"}}
+
+    out = run(tmp_path / "same", twice)
+    meta = json.loads((out.run_dir / "meta.json").read_text())
+    assert out.complete and out.rows == 2 and meta["duplicate_rows_dropped"] == 1
+
+    def differ(url: str) -> Any:
+        if "cursor" in url:
+            return {"servers": [entry("a/x", status="deleted")], "metadata": {}}
+        return {"servers": [entry("a/x")], "metadata": {"nextCursor": "c1"}}
+
+    out = run(tmp_path / "differ", differ)
+    assert not out.complete and "different content" in out.reason
+
+
+def test_long_retry_after_stops_the_run_and_says_when_to_come_back(tmp_path: Path) -> None:
+    def fetch(url: str) -> Any:
+        raise Transient("http 429", 600.0)
+
+    waits: list[float] = []
+    out = collect(tmp_path, fetch=fetch, registry_url=REG, pause=0, sleep=waits.append)
+    assert not out.complete and "600 seconds" in out.reason and waits == []
 
 
 def test_read_run_refuses_bad_meta_and_bad_rows(tmp_path: Path) -> None:
@@ -256,6 +312,16 @@ def test_read_run_refuses_bad_meta_and_bad_rows(tmp_path: Path) -> None:
     with pytest.raises(CollectError, match="not marked complete"):
         read_run(out.run_dir)
     meta["complete"] = True
+    meta["schema"] = 1
+    meta_path.write_text(json.dumps(meta))
+    with pytest.raises(CollectError, match="format version"):
+        read_run(out.run_dir)
+    meta["schema"] = collector.SCHEMA
+    meta["stop_reason"] = "page_cap"
+    meta_path.write_text(json.dumps(meta))
+    with pytest.raises(CollectError, match="did not stop"):
+        read_run(out.run_dir)
+    meta["stop_reason"] = "end"
     meta_path.write_text(json.dumps(meta))
     for bad in ("[1,2]", '{"name": 3, "version": "1"}', '{"name": "a/b"}', "not json"):
         with gzip.open(out.run_dir / "rows.jsonl.gz", "wt") as handle:
@@ -278,72 +344,19 @@ def test_to_record_keeps_text_as_data_and_odd_dates() -> None:
     assert to_record({"server": {"name": "\ud800/b", "version": "1"}}) is None
 
 
-def test_fetcher_refuses_other_hosts_and_plain_http() -> None:
-    fetch = http_fetcher(REG)
-    for url in ("https://evil.example.test/v0.1/servers", "http://registry.example.test/x"):
-        with pytest.raises(CollectError):
-            fetch(url)
-
-
-def test_user_agent_is_generic() -> None:
-    assert "@" not in collector.USER_AGENT and "github" not in collector.USER_AGENT.lower()
-
-
-class _Socket:
-    def __init__(self, data: bytes) -> None:
-        self.data = data
-
-    def makefile(self, mode: str) -> io.BytesIO:
-        return io.BytesIO(self.data)
-
-
-def _response(
-    body: bytes, declared: int | None, encoding: str | None = None
-) -> http.client.HTTPResponse:
-    head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-    if declared is not None:
-        head += f"Content-Length: {declared}\r\n"
-    if encoding:
-        head += f"Content-Encoding: {encoding}\r\n"
-    reply = http.client.HTTPResponse(_Socket(head.encode() + b"\r\n" + body))  # type: ignore[arg-type]
-    reply.begin()
-    return reply
-
-
-def _serve(monkeypatch: pytest.MonkeyPatch, reply: http.client.HTTPResponse) -> Any:
-    class Opener:
-        def open(self, request: Any, timeout: float = 0) -> Any:
-            return reply
-
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
-    return http_fetcher(REG)
-
-
-def test_short_body_is_a_retryable_error_and_full_body_parses(
-    monkeypatch: pytest.MonkeyPatch,
+def test_cli_prints_a_message_and_its_own_exit_code_when_locked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    body = json.dumps({"servers": [], "metadata": {}}).encode()
-    url = REG + "/v0.1/servers"
-    assert _serve(monkeypatch, _response(body, len(body)))(url) == {"servers": [], "metadata": {}}
-    with pytest.raises(Transient, match="shorter"):
-        _serve(monkeypatch, _response(body[:-5], len(body)))(url)
-    packed = gzip.compress(body)
-    assert _serve(monkeypatch, _response(packed, len(packed), "gzip"))(url)["servers"] == []
-    with pytest.raises(Transient):
-        _serve(monkeypatch, _response(packed[:-4], len(packed), "gzip"))(url)
-    with pytest.raises(Transient):
-        _serve(monkeypatch, _response(b"not gzip at all", 15, "gzip"))(url)
+    import importlib.util
 
-
-def test_odd_network_failures_become_retries_not_crashes(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Opener:
-        def __init__(self, error: BaseException) -> None:
-            self.error = error
-
-        def open(self, request: Any, timeout: float = 0) -> Any:
-            raise self.error
-
-    for error in (http.client.IncompleteRead(b"x"), http.client.BadStatusLine("x")):
-        monkeypatch.setattr(urllib.request, "build_opener", lambda *a, e=error: Opener(e))
-        with pytest.raises(Transient):
-            http_fetcher(REG)(REG + "/v0.1/servers")
+    spec = importlib.util.spec_from_file_location(
+        "registry_history_cli", Path(__file__).parents[1] / "scripts" / "registry_history.py"
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    with (tmp_path / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        assert cli.main(["collect", "--dir", str(tmp_path)]) == 6
+    err = capsys.readouterr().err
+    assert "another read is using this folder" in err and "Traceback" not in err

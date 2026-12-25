@@ -13,7 +13,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from mcp_trust.replay.collector import DEFAULT_DIR, collect
+from mcp_trust.replay.collector import DEFAULT_DIR, Busy, CollectError, collect, describe
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,9 +23,15 @@ def main(argv: list[str] | None = None) -> int:
     gather.add_argument("--dir", type=Path, default=DEFAULT_DIR.expanduser())
     args = parser.parse_args(argv)
     if args.command == "collect":
-        outcome = collect(args.dir)
-        state = "complete" if outcome.complete else f"incomplete ({outcome.reason})"
-        print(f"{state}: {outcome.pages} pages, {outcome.rows} rows, folder {outcome.run_dir}")
+        try:
+            outcome = collect(args.dir)
+        except Busy as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 6
+        except CollectError as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 5
+        print(describe(outcome, args.dir))
         return 0 if outcome.complete else 3
     return 2
 
