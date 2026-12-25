@@ -29,10 +29,18 @@ MAX_BYTES = 10 * 1024 * 1024
 
 
 def fetch(url: str) -> bytes:
+    """The whole file at exactly this address. Anything less is an error."""
     with urllib.request.urlopen(url, timeout=30) as response:
+        if response.status != 200 or response.geturl() != url:
+            raise RightAnswersError(
+                f"{url} answered with status {response.status} from {response.geturl()}"
+            )
         content = response.read(MAX_BYTES + 1)
-    if len(content) > MAX_BYTES:
-        raise RightAnswersError(f"the public file is larger than {MAX_BYTES} bytes")
+        if len(content) > MAX_BYTES:
+            raise RightAnswersError(f"the public file is larger than {MAX_BYTES} bytes")
+        # A read with a limit does not say when the answer was cut short. Chunks do.
+        if not response.chunked and response.headers["Content-Length"] != str(len(content)):
+            raise RightAnswersError(f"{url} did not arrive completely, or gave no length")
     return content
 
 

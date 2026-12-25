@@ -124,10 +124,6 @@ def _same_name(registry: str, name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower() if registry == "pypi" else name
 
 
-def _in_slug(version: str) -> str:
-    return re.sub(r"[^0-9a-z]+", "-", version.lower())
-
-
 def match_catalog(result: RightAnswers, server: Server) -> ShownResult:
     """Refuse a result that is not about this very catalog entry."""
     registry = str(server.source.kind)
@@ -144,25 +140,12 @@ def match_catalog(result: RightAnswers, server: Server) -> ShownResult:
             f"the result is about {result.registry}:{result.package}"
         )
     in_slug = _SLUG_VERSION.search(server.slug)
-    other = in_slug and in_slug[1] != _in_slug(result.version)
+    other = in_slug and in_slug[1] != re.sub(r"[^0-9a-z]+", "-", result.version.lower())
     if (pinned and pinned != result.version) or other:
         raise OtherVersionError(
             f"{server.slug}: the catalog entry is about another version than {result.version}"
         )
     return ShownResult(result, version_in_catalog=bool(pinned or in_slug))
-
-
-def _entry_for(slug: str, result: RightAnswers, catalog: Mapping[str, Server]) -> Server:
-    """The catalog entry with this slug. Some slugs end in the version and change with it."""
-    if slug in catalog:
-        return catalog[slug]
-    ending = _SLUG_VERSION.search(slug)
-    if ending and ending[1] == _in_slug(result.version):
-        for server in catalog.values():
-            if _SLUG_VERSION.sub("", server.slug) == slug[: ending.start()]:
-                # The same server under its new slug. This refuses another package.
-                match_catalog(result, server)
-    raise RightAnswersError(f"right answers name a server outside the catalog: {slug}")
 
 
 def shown_results(
@@ -175,15 +158,21 @@ def shown_results(
     """The results to show, each checked against the server that it is shown for.
 
     A result for another version than the catalog has now is left out with a warning, so
-    updating an entry does not stop the site. ``today`` is the UTC date of the build.
+    updating an entry does not stop the site. An unknown slug does stop it. ``today`` is the
+    UTC date of the build.
     """
     catalog = {server.slug: server for server in servers}
     shown = {}
     for slug, result in (results or {}).items():
         if date.fromisoformat(result.date) > today:
             raise RightAnswersError(f"{slug}: the date {result.date} is in the future")
+        if slug not in catalog:
+            raise RightAnswersError(
+                f"right answers name a server outside the catalog: {slug}; when a new version "
+                "changed its slug, correct the results file by hand"
+            )
         try:
-            shown[slug] = match_catalog(result, _entry_for(slug, result, catalog))
+            shown[slug] = match_catalog(result, catalog[slug])
         except OtherVersionError as error:
             _log.warning("a right answers result is left out: %s", error)
     return {slug: result for slug, result in shown.items() if slug not in withheld}
@@ -204,11 +193,12 @@ def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetim
     if not isinstance(run, dict) or run.get("schema") != RESULTS_SCHEMA:
         raise RightAnswersError("not a correctness result file")
     for key in ("server", "registry", "package", "version"):
-        if run[key] != asked[key]:
+        if _text(run[key]) != _text(asked[key]):
             raise RightAnswersError(f"the run and the questions file differ in {key}")
     if run["run"]["network"] != "none" or not run["run"]["image"]:
         raise RightAnswersError("the server did not run in a container without a network")
-    if [result["id"] for result in run["results"]] != [item["id"] for item in asked["questions"]]:
+    ids = [[item["id"] for item in items] for items in (run["results"], asked["questions"])]
+    if _text(ids[0]) != _text(ids[1]):
         raise RightAnswersError("the run did not put exactly the questions of the file")
     verdicts = {}
     for result, question in zip(run["results"], asked["questions"], strict=True):
@@ -225,7 +215,7 @@ def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetim
         name: list(verdicts.values()).count(name) for name in run["totals"] if name != "asked"
     }
     counts["asked"] = sum(verdict != "thrown out" for verdict in verdicts.values())
-    if run["totals"] != counts:
+    if _text(run["totals"]) != _text(counts):
         raise RightAnswersError("the totals of the run do not match its results")
     return verdicts, datetime.fromisoformat(run["run"]["finished_at"]).astimezone(UTC)
 

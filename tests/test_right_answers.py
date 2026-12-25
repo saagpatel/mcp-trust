@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import contextlib
 import json
 import re
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta, timezone
 from email.message import Message
-from http.client import IncompleteRead
+from http.client import HTTPResponse, IncompleteRead
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -30,7 +30,6 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 # Real catalog entries: one names no version, one has it in the slug, one in the reference.
 TIME = {"slug": "mcp-reference-time", "registry": "pypi", "package": "mcp-server-time"}
 ADEU = {"slug": "ai-adeu-adeu-1-7-1", "registry": "npm", "package": "@adeu/mcp-server"}
-OLD = "ai-adeu-adeu-1-6-0"
 MAPS = {
     "slug": "mcp-archived-google-maps",
     "registry": "npm",
@@ -113,12 +112,9 @@ def test_a_withheld_server_shows_no_result(catalog: Any, tmp_path: Path) -> None
         (_entry({**TIME, "package": "regex-lab-mcp"}), "the result is about"),
         (_entry({**TIME, "registry": "npm"}), "the result is about"),
         (_entry({**TIME, "slug": "nobody"}), "outside the catalog"),
-        (_entry({**ADEU, "slug": "nobody-1-7-1"}, version="1.7.1"), "outside the catalog"),
-        (_entry({**ADEU, "slug": "ai-adeu-adeu"}, version="1.7.1"), "outside the catalog"),
-        (_entry({**ADEU, "slug": OLD, "package": "x"}, version="1.6.0"), "the result is about"),
-        # The slug names another version than the result does, the current one or a third one.
-        (_entry({**ADEU, "slug": "ai-adeu-adeu-9-9-9"}, version="1.6.0"), "outside the catalog"),
-        (_entry({**ADEU, "slug": OLD}, version="1.7.1"), "outside the catalog"),
+        # A slug that a new version changed is corrected by hand, whatever it looks like.
+        (_entry({**ADEU, "slug": "ai-adeu-adeu-1-6-0"}, version="1.6.0"), "correct the results"),
+        (_entry({**MAPS, "slug": f"{MAPS['slug']}-0-6-1"}, version="0.6.1"), "outside the catalog"),
         (_entry(date="2999-01-01"), "in the future"),
     ],
 )
@@ -142,7 +138,6 @@ def test_a_result_must_belong_to_its_catalog_entry(
     [
         _entry(ADEU, version="0.0.1"),
         _entry(MAPS, version="0.6.3"),
-        _entry({**ADEU, "slug": OLD}, version="1.6.0"),
     ],
 )
 def test_a_result_for_an_older_version_is_left_out_with_a_warning(
@@ -165,7 +160,7 @@ def test_a_result_from_the_day_of_the_build_is_shown(catalog: Any, tmp_path: Pat
     now = datetime(2026, 12, 24, 20, 0, tzinfo=timezone(timedelta(hours=-8)))
     for day, shown in (("2026-12-25", True), ("2026-12-26", False)):
         results = _results(_entry(date=day))
-        with contextlib.nullcontext() if shown else pytest.raises(core.RightAnswersError):
+        with nullcontext() if shown else pytest.raises(core.RightAnswersError):
             generate_site(
                 catalog, tmp_path, base_url="https://x.example", now=now, right_answers=results
             )
@@ -320,17 +315,44 @@ def test_without_the_public_file_nothing_is_published(
     assert not (tmp_path / "out").exists()
 
 
-def test_a_public_file_that_is_too_big_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+def _served(head: str, body: bytes, address: str) -> HTTPResponse:
+    """A real response, read from memory instead of a socket."""
+
+    class Socket:
+        def makefile(self, _mode: str) -> BytesIO:
+            return BytesIO(head.replace("\n", "\r\n").encode() + b"\r\n\r\n" + body)
+
+    response = HTTPResponse(Socket())  # type: ignore[arg-type]
+    response.begin()
+    response.url = address
+    return response
+
+
+@pytest.mark.parametrize(
+    ("head", "body", "problem"),
+    [
+        ("HTTP/1.1 200 OK\nContent-Length: 4", b"1234", None),
+        ("HTTP/1.1 200 OK\nTransfer-Encoding: chunked", b"4\r\n1234\r\n0\r\n\r\n", None),
+        ("HTTP/1.1 200 OK\nContent-Length: 5", b"1234\n", "larger than 4 bytes"),
+        ("HTTP/1.1 200 OK\nContent-Length: 9", b"1234", "did not arrive completely"),
+        ("HTTP/1.1 200 OK", b"1234", "gave no length"),
+        ("HTTP/1.1 200 OK\nTransfer-Encoding: chunked", b"9\r\n1234", "cannot read"),
+        ("HTTP/1.1 206 Partial Content\nContent-Length: 4", b"1234", "status 206"),
+        ("HTTP/1.1 203 Changed\nContent-Length: 4", b"1234", "status 203"),
+    ],
+)
+def test_only_a_whole_public_file_counts(
+    head: str, body: bytes, problem: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.undo()
     monkeypatch.setattr(publish_right_answers, "MAX_BYTES", 4)
-    served = b""
-    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: BytesIO(served))
-    for served in (b"1234", b"1234\n"):
-        if len(served) == 4:
+    for moved in (False, True):
+        address = "https://elsewhere.example/" if moved else _address()
+        response = _served(head, body, address)
+        monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout, r=response: r)
+        expected = "elsewhere" if moved else problem
+        with pytest.raises(core.RightAnswersError, match=expected) if expected else nullcontext():
             publish_right_answers.check_public(COMMIT, "made-up", b"1234")
-        else:
-            with pytest.raises(core.RightAnswersError, match="larger than 4 bytes"):
-                publish_right_answers.check_public(COMMIT, "made-up", b"1234")
 
 
 def test_the_commit_is_the_checkout_unless_one_is_given(
@@ -400,6 +422,7 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
         (_changed(("results", 0, "expected"), True), "q0: the run asked something else"),
         (_changed(("results", 0, "read", "path"), [False]), "q0: the run asked something else"),
         (_changed(("totals", "right"), 13), "totals"),
+        (_changed(("totals", "not tested"), False), "totals"),
         (_run(2, q1="not tested"), "q1: was not asked"),
         (_run(2, q1="thrown out"), "q1: thrown out in only one"),
         (_run(2, out="right"), "out: thrown out in only one"),
