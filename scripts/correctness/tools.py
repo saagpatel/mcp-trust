@@ -56,13 +56,13 @@ def _match_lines(groups: str, all_groups: str) -> dict[str, Any]:
 
 
 def _replaced(question: dict[str, Any]) -> dict[str, Any]:
-    """Only the characters that can be there, and not shorter than input and answer both."""
+    """Only characters that can be there, a letter or digit last, and not shorter than both texts."""
     text = question["arguments"]["test_string"]
     letters = "".join(sorted({*text, *question["arguments"]["replacement"]} - {"-"}))
     if set(letters) & set("\\]^"):
         raise ValueError("choose a text without \\, ] and ^")
     shortest = min(len(text), len(question["expected"]))
-    return {"from": "text", "pattern": f"^([{letters}-]{{{shortest},}})$"}
+    return {"from": "text", "pattern": f"^([{letters}-]{{{shortest - 1},}}\\w)$"}
 
 
 _DATE_ADD = {"start", "op", "years", "months", "weeks", "days"}
@@ -223,7 +223,7 @@ FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
     ),
     ("extract_patterns", "first_pattern"): (
         _SOURCE,
-        _found("pattern", pattern=r"^(\S*[\[(]\S*)$"),
+        _found("pattern", pattern=r"^(\S*[\[(]\S*[$)])$"),
         "field data.patterns[0].pattern, the pattern without quotes",
     ),
     ("extract_patterns", "first_line"): (
