@@ -19,8 +19,10 @@ from typing import Any
 from mcp_trust.replay.fetcher import CollectError
 
 _OFFICIAL = "io.modelcontextprotocol.registry/official"
-# Bumped when the rules for "complete" change, so older reads are refused, not trusted.
-SCHEMA = 3
+# Bumped when the rules for "complete" change. Only a read of this version is a baseline.
+SCHEMA = 4
+# Version 3 has the same rows. It can be read, but was never checked for lost names.
+READABLE = (3, SCHEMA)
 DATA_NAME = "rows.jsonl.gz"
 META_NAME = "meta.json"
 
@@ -86,7 +88,7 @@ def read_run(run_dir: Path) -> Run:
         raise CollectError("this folder has no readable metadata; it is not a snapshot") from None
     if not isinstance(meta, dict) or meta.get("complete") is not True:
         raise CollectError("this read is not marked complete; it is never compared")
-    if isinstance(meta.get("schema"), bool) or meta.get("schema") != SCHEMA:
+    if isinstance(meta.get("schema"), bool) or meta.get("schema") not in READABLE:
         raise CollectError("this read has an unknown format version; it is refused")
     if meta.get("stop_reason") != "end":
         raise CollectError("this read did not stop at the end of the registry; it is refused")
