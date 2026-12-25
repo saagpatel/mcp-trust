@@ -168,6 +168,15 @@ def test_the_separate_matcher_agrees_with_python(pattern: str, text: str) -> Non
     assert own == [match.span() for match in re.finditer(pattern, text)]
 
 
+def test_the_separate_matcher_forgets_groups_on_every_round() -> None:
+    assert next(patterns.Matcher("(?:(a)|b)+").all("ab")) == (0, 2, {})
+    assert next(patterns.Matcher(r"(?:(a)|b\1)+").all("abaa"))[1] == 4
+    question, tools = _question("ryudi84-regex-lab", "two-dates")
+    question["arguments"].update(pattern="(?:(a)|b)+", test_string="ab")
+    question["read"] = check.tools.expected_read(question)
+    assert "cannot use these arguments" in " ".join(check.check_question(question, tools))
+
+
 @pytest.mark.parametrize("pattern", ["(a", "a)", "*a", "a{2,1}", "[a", "(?<n>a)"])
 def test_the_separate_matcher_refuses_broken_patterns(pattern: str) -> None:
     with pytest.raises(ValueError):
