@@ -324,8 +324,9 @@ class _Automaton:
             return self._walk(value[3])
         if name == "BRANCH":
             parts = [self._walk(part) for part in value[1]]
-            ways = [sum((part[i] for part in parts), Counter()) for i in (0, 1)]
-            return ways[0], ways[1], any(part[2] for part in parts)
+            begins: Counter[int] = sum((part[0] for part in parts), Counter())
+            ends: Counter[int] = sum((part[1] for part in parts), Counter())
+            return begins, ends, any(part[2] for part in parts)
         if name == "MAX_REPEAT":
             low, high, inner = value
             first, last, empty = self._walk(inner)

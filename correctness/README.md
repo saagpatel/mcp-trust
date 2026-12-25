@@ -17,9 +17,13 @@ answers them well.
   published value. For a quantity that exists only by definition, such as the imperial
   gallon, they are two publications of that definition. `python -m scripts.correctness.check` recomputes both for every
   question and fails when either one differs from the stored answer.
-- Text, dates, hashes and yes-or-no answers must match exactly. Numbers must match
-  within 1e-9 of their size, contrast ratios within 0.0051,
-  which is what rounding to two decimals needs.
+- Text, dates, hashes, colours and yes-or-no answers must match exactly.
+- A number gets the precision that the server documents, and `tolerance.source` says
+  where: 1e-9 of its size for exact factors and 64-bit arithmetic, 0.0051 for contrast
+  ratios shown with two decimals, 0.05 for colour distances shown with one, 0.005 where
+  the examples show two. Where no precision is documented and the factors differ, the
+  question is thrown out.
+- A simulated colour is asked only where rounding and cutting off give the same result.
 - Where a server's documentation leaves room for another fair answer, the question
   is in the file with `thrown_out` and the reason. It never counts.
 
