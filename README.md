@@ -538,8 +538,8 @@ for the aggregate local gate.
 
 ### Local development and verification
 
-Use `make setup` from the repository root. This is the same core/dev environment
-as [CI](.github/workflows/ci.yml); it does not install the optional real scan
+Use `make setup` from the repository root. [CI](.github/workflows/ci.yml) starts
+with the same core/dev environment; it does not contain the optional real scan
 engine. Prepare a development shell with a temporary
 database and no operator scan/receipt overrides:
 
@@ -555,9 +555,14 @@ unset MCP_TRUST_MASKED_GRADES MCP_TRUST_RECEIPTS_DIR \
 uv run --no-sync pytest -q tests/test_cli.py tests/test_api.py
 # Aggregate deterministic local gate, as used by CI.
 make check
+# The real scan engine, also in CI. It installs the engine extra; `make setup` removes it.
+make check-engine
 ```
 
-Fixtures use temporary data and mocked runtime/provider boundaries. Keep both
+Fixtures use temporary data and mocked runtime/provider boundaries. The one
+exception is `make check-engine`: it starts a tiny made-up MCP server that the test
+itself writes and scans it with the installed `mcp-audits`. No third-party server,
+network or Docker is involved. Keep both
 integration opt-ins unset: `MCP_TRUST_RUN_INTEGRATION=1` launches a real MCP
 server, and `MCP_TRUST_RUN_DOCKER_RUNTIME_READBACK=1` uses Docker. Those checks
 need separate operator authorization and prerequisites; they are not part of

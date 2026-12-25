@@ -50,6 +50,10 @@ make check
 
 It checks the lockfile, Ruff lint and formatting, Pyright, deterministic pytest
 coverage, and package builds. Opt-in integration and Docker tests remain off.
+
+After changing `src/mcp_trust/engine/`, the rubric or the `engine` extra, also run
+`make check-engine`. It installs the extra and scans a made-up local server with the
+real engine; CI runs it too. `make setup` returns to the environment without it.
 See the README Quickstart and local development instructions for focused test
 commands and a stub-only preview.
 
