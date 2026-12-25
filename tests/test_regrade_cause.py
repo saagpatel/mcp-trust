@@ -160,6 +160,7 @@ def test_only_the_order_changing_is_the_same_letter_and_score(tmp_path: Path) ->
                 for f in out["findings"]
             ],
             "input_sha256": h.tools_sha256(json.loads(path.read_text())["tools"]),
+            "incomplete_reasons": None,
             "python": "3.15",
             "dependencies": {},
         }
@@ -332,3 +333,15 @@ def test_markdown_escapes_emphasis_and_breaks_up_links() -> None:
     }
     line = cz.render_markdown([row]).strip().split("\n")[-1]
     assert "\\*bold\\*" in line and "\\_it\\_" in line and "://" not in line
+
+
+def test_a_grade_moved_by_the_critical_cap_says_so_against_the_july_baseline() -> None:
+    frozen = json.loads(bl.BASELINE_PATH.read_text(encoding="utf-8"))
+    server = next(s for s in frozen["servers"] if s["grade"] == "A")
+    old = cz.entry_from_baseline(server)
+    new = {**old, "scanner_version": "2.7.0", "grade": "D", "input_sha256": "0" * 64}
+    row = cz.row(old, {**new, "critical_findings": 1}, slug=server["slug"])
+    assert row["changed"] and "critical findings 0 to 1" in row["cause"]
+    for bad in (None, True, -1, "0"):
+        with pytest.raises(cz.CauseError, match="critical"):
+            cz.entry_from_baseline({**server, "critical_findings": bad})

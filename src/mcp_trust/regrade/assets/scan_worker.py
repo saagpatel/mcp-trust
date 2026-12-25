@@ -7,13 +7,39 @@ JSON and runs the scanner's own analyzer and scorer. Prints one JSON object.
 
 import hashlib
 import importlib.metadata
+import inspect
 import json
 import platform
 import sys
 
 
-def main(path: str) -> None:
+def analyze(tools: list, names: list[list[str]]) -> tuple[list, list[str] | None]:
+    """The findings, and why a tool was not read to its end (empty when all was read).
+
+    ``names`` holds for each tool the names in its schema that the scanner does not read
+    itself; they are given to it like the engine does. ``None`` instead of a list of reasons
+    means that this scanner (2.x) cannot say, and it takes no names either.
+    """
     from mcp_audit.analyzer import PermissionAnalyzer
+
+    analyzer = PermissionAnalyzer()
+    if "incomplete_reasons" not in inspect.signature(analyzer.analyze_server).parameters:
+        return analyzer.analyze_server(tools), None
+    from mcp_audit.agent_text import TextField, agent_visible_text
+
+    permissions: list = []
+    unread: list[str] = []
+    for tool, others in zip(tools, names, strict=True):
+        text = agent_visible_text(tool)
+        unread += text.incomplete
+        text.fields += [TextField(f"/unread_names/{name}", name) for name in others]
+        permissions += analyzer.analyze_server(
+            [tool], incomplete_reasons=unread, agent_texts=[text]
+        )
+    return permissions, sorted(set(unread))
+
+
+def main(path: str) -> None:
     from mcp_audit.models import ToolAnnotations, ToolInfo
     from mcp_audit.scorer import RiskScorer
 
@@ -44,7 +70,7 @@ def main(path: str) -> None:
     digest = hashlib.sha256(
         json.dumps(raw["tools"], sort_keys=True, separators=(",", ":")).encode("utf-8")
     ).hexdigest()
-    permissions = PermissionAnalyzer().analyze_server(tools)
+    permissions, incomplete_reasons = analyze(tools, raw["unread_names"])
     risk = RiskScorer().score_server(permissions)
     print(
         json.dumps(
@@ -63,6 +89,7 @@ def main(path: str) -> None:
                     "exfiltration": risk.exfiltration,
                 },
                 "composite": risk.composite,
+                "incomplete_reasons": incomplete_reasons,
                 "annotation_coverage": annotated / len(tools) if tools else 0.0,
                 "findings": [
                     {

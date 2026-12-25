@@ -14,6 +14,7 @@ import importlib.metadata
 import importlib.util
 import inspect
 import os
+import re
 import sys
 import threading
 import time
@@ -121,8 +122,16 @@ def test_result_names_the_installed_engine_and_its_scale_stays_blocked(
 def test_server_that_stops_at_once_is_an_error_not_a_grade(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(ScanError, match="connection failed"):
-        _scan(tmp_path, monkeypatch, "raise SystemExit(3)\n")
+    script = "import sys\nsys.stderr.write('KEY=q1w2e3')\nraise SystemExit(3)\n"
+    with pytest.raises(ScanError, match="connection failed, the server closed") as error:
+        _scan(tmp_path, monkeypatch, script)
+    assert "q1w2e3" not in str(error.value)
+
+
+def test_missing_command_is_named_as_the_reason(tmp_path: Path) -> None:
+    source = _raw_source(tmp_path, "one").model_copy(update={"command": str(tmp_path / "none")})
+    with pytest.raises(ScanError, match="connection failed, the command was not found"):
+        MCPAuditEngine(timeout=60.0, sandbox=NoSandbox()).scan(source)
 
 
 # A server that speaks the protocol by hand, so it can send lists an SDK server would not.
@@ -272,7 +281,7 @@ def test_the_listing_method_is_the_only_private_part_of_mcp_audits_in_use() -> N
             if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("mcp_audit"):
                 names = [*(node.module or "").split("."), *(alias.name for alias in node.names)]
                 used |= {name for name in names if name[0] == "_"}
-            elif isinstance(node, ast.Attribute) and node.attr[0] == "_":
+            elif isinstance(node, ast.Attribute) and re.match("_(?!_)", node.attr):
                 if not (isinstance(node.value, ast.Name) and node.value.id == "self"):
                     used.add(node.attr)
             elif isinstance(node, ast.Call) and getattr(node.func, "id", "") == "getattr":

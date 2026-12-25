@@ -106,6 +106,9 @@ def entry_from_baseline(server: Mapping[str, Any]) -> dict[str, Any]:
     tools = server.get("tool_count")
     if isinstance(tools, bool) or not isinstance(tools, int) or tools < 1:
         raise CauseError(f"{server['slug']}: an entry with no tools was never tested")
+    critical = server.get("critical_findings")
+    if isinstance(critical, bool) or not isinstance(critical, int) or critical < 0:
+        raise CauseError(f"{server['slug']}: no count of critical findings")
     return {
         "slug": server["slug"],
         "status": "graded",
@@ -113,6 +116,7 @@ def entry_from_baseline(server: Mapping[str, Any]) -> dict[str, Any]:
         "grade": server["grade"],
         "danger_score": server["danger_score"],
         "dimensions": dict(server["dimensions"]),
+        "critical_findings": critical,
         "findings": None,
         "input_sha256": None,
         "calibrated": True,
@@ -308,7 +312,8 @@ def row(
     base["new_letter"] = new["grade"]
     base["new_danger"] = new["danger_score"]
     if not _graded(old):
-        return {**base, "cause": "No earlier graded result to compare with."}
+        why = f": {old['reason']}" if old and old.get("reason") else ""
+        return {**base, "cause": f"No earlier graded result to compare with{why}."}
     assert old is not None
     base["changed"] = old["grade"] != new["grade"]
     base["cause"] = explain(old, new, bridge)
