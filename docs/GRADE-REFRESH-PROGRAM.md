@@ -61,12 +61,13 @@ all 9 excluded entries retain their reviewed fail-closed dispositions.
   trust cards, are not judged by this rubric):
   - refresh candidate admission (`engine-rubric-uncalibrated`);
   - the real-refresh preflight, which checks the installed engine first;
-  - the grade-refresh preflight receipt (`engine_rubric_uncalibrated`), and the
-    next action says recalibration comes first;
+  - the grade-refresh preflight receipt (`engine_rubric_uncalibrated`); the state
+    card and resume capsule check that reason before every other branch, so the
+    next action says recalibration comes first even when images are missing;
   - `verify_refresh_candidate` and publication readiness;
   - `project_public_scan`, which feeds the API lookup, list, scan response and
     badge, and the live detail page;
-  - the static site generator (withheld pages say the scan used a newer engine);
+  - the static site generator (withheld pages say the scan was made with an engine version this grading scale does not cover);
   - history filtering in `api/app.py`, `catalog/snapshot.py` and the refresh
     drift comparison, so an older 3.x scan never shows up as a previous grade;
   - `build_snapshot` and the public snapshot validator

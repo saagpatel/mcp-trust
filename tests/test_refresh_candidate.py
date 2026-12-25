@@ -4615,3 +4615,17 @@ def test_older_engine_3_scan_does_not_leak_as_previous_grade(tmp_path: Path) -> 
     )
     assert "engine_rubric_uncalibrated" not in verification["errors"]
     assert verification["structural_valid"] is True
+
+
+@pytest.mark.parametrize("spelling", ["MCPAudit", "mcpaudit "])
+def test_engine_name_spelling_does_not_bypass_candidate_admission(
+    tmp_path: Path, spelling: str
+) -> None:
+    def scanner(server: Server) -> EngineResult:
+        return _stub_scanner(server).model_copy(
+            update={"engine_name": spelling, "engine_version": "3.0.0"}
+        )
+
+    candidate = _candidate(tmp_path, scanner=scanner)
+
+    assert _results(candidate)[0]["state"] == "engine-rubric-uncalibrated"
