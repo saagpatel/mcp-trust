@@ -24,6 +24,7 @@ from typing import Any
 from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
 from mcp_trust.core.models import RiskSummary, Severity, _validate_slug_value
 from mcp_trust.engine.mcpaudit import _severity_for
+from mcp_trust.engine.schema_names import unread_names
 from mcp_trust.regrade import withheld
 from mcp_trust.rubric import is_uncalibrated_engine
 
@@ -201,6 +202,9 @@ def grade_worker_output(out: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[
             unread = []  # scanner 2.x cannot say what it did not read
         if not isinstance(unread, list) or not all(isinstance(r, str) for r in unread):
             raise ValueError("bad list of incomplete reasons")
+        if not version.startswith("2."):  # what the engine refuses is refused here, too
+            for tool in raw["tools"]:
+                unread = [*unread, *unread_names(tool.get("inputSchema"))[1]]
     except (KeyError, TypeError, ValueError, OverflowError):
         return not_tested("the scanner answer was malformed", scanner=version or None)
     if out.get("input_sha256") != input_sha256(raw):
@@ -279,7 +283,9 @@ def side_by_side(
     tools = canonical_tools(raw)
     with tempfile.TemporaryDirectory(prefix="regrade-") as tmp:
         copy = Path(tmp) / "tools.json"
-        copy.write_text(json.dumps({"tools": tools}), encoding="utf-8")
+        # The worker has only mcp-audits, so the names for it are worked out here.
+        names = [unread_names(tool["inputSchema"])[0] for tool in tools]
+        copy.write_text(json.dumps({"tools": tools, "unread_names": names}), encoding="utf-8")
         copy.chmod(0o400)
         runs = {
             label: run_one(runner, copy, raw, expect_version=version)

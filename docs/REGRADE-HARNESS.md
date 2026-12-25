@@ -69,7 +69,8 @@ marked `"complete": true` or has fields the harness does not read, or when it
 holds no tools. A scanner that fails, times out, prints malformed numbers,
 reports another version or did not read every tool to its end also gives "not
 tested". Scanner 2.x cannot say what it did not read, so its runs carry no such
-check. There is no code path from any
+check. Scanner 3.x also gets the names in the schemas that it does not read
+itself, like in a scan by the engine, so both give the same score. There is no code path from any
 of these to a letter. Recorded lists are accepted only for the 18 published
 entries that the refresh policy allows to be rescanned, and made-up lists may
 not use the name of a real entry.

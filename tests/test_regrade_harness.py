@@ -135,6 +135,14 @@ def test_a_list_the_scanner_did_not_read_to_the_end_is_not_graded() -> None:
     assert "property_budget_exceeded" in run["reason"]
 
 
+def test_a_schema_the_engine_refuses_is_not_graded_here_either() -> None:
+    raw = h.load_raw(CLOCK)
+    raw["tools"][0]["inputSchema"] = {"propertyNames": {"$ref": "https://example.test/x"}}
+    out = {**GOOD, "input_sha256": h.input_sha256(raw)}
+    run = h.run_one(fake_runner(out), CLOCK, raw, expect_version=None)
+    assert run["status"] == h.NOT_TESTED and "unresolved_reference" in run["reason"]
+
+
 def test_scanner_two_cannot_say_what_it_skipped_and_is_graded_as_before() -> None:
     out = {**GOOD, "scanner_version": "2.7.0", "incomplete_reasons": None}
     run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version="2.7.0")
