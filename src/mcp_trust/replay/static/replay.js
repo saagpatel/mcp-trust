@@ -176,7 +176,9 @@
     });
     order.sort((x, y) => C[y][k] - C[x][k] || x - y);
     $('top').querySelector('tbody').append(...order.map((i) => table[i].tr));
-    if (had && !$('top').contains(document.activeElement)) focusTable();
+    const now = document.activeElement;
+    // A hidden row or button gives up focus only at the next style pass, so check it by hand.
+    if (had && (!$('top').contains(now) || now.hidden || now.closest('tr')?.hidden)) focusTable();
   }
 
   function render() {
