@@ -27,7 +27,7 @@
       ],
       "forbidden_sentinels": [
         "DEMO DATA",
-        "/Users/d/"
+        "/Users/"
       ]
     },
     {
@@ -41,7 +41,7 @@
       ],
       "forbidden_sentinels": [
         "DEMO DATA",
-        "/Users/d/"
+        "/Users/"
       ]
     },
     {
@@ -55,7 +55,7 @@
       ],
       "forbidden_sentinels": [
         "(demo)",
-        "/Users/d/"
+        "/Users/"
       ]
     }
   ]

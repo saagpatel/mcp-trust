@@ -11,7 +11,7 @@ An item reaches `VERIFIED` only with a named local test or static receipt.
 
 ## Baseline
 
-- Worktree: `/Users/d/Projects/_codex-worktrees/mcp-trust-adversarial-hardening-20260814`
+- Worktree: `mcp-trust-adversarial-hardening-20260814`
 - Branch: `codex/mcp-trust-adversarial-hardening-20260814`
 - Safe baseline: `762 passed, 5 skipped` with the existing development
   environment and bytecode/cache writes disabled.
