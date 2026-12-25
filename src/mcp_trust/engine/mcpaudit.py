@@ -315,57 +315,102 @@ _MAX_SCHEMA_DEPTH = 64
 _MAX_REFERENCE_CHARS = 2_048
 # "#" or "#/" with plain names. Escapes ("%", "~") are left out on purpose.
 _PLAIN_REFERENCE = re.compile(r"#(?:/[A-Za-z0-9_$.-]+)*")
+_LIST_POSITION = re.compile(r"0|[1-9][0-9]*")
+
+# What a schema keyword holds: data, schemas by name, a list of schemas, or one schema.
+_DATA_KEYWORDS = frozenset({"default", "examples", "const", "enum"})
+_MAP_KEYWORDS = frozenset(
+    {"properties", "patternProperties", "dependentSchemas", "dependencies", "$defs", "definitions"}
+)
+_LIST_KEYWORDS = frozenset({"allOf", "anyOf", "oneOf", "prefixItems"})
+_ONE_KEYWORDS = frozenset(
+    {"additionalItems", "additionalProperties", "contains", "contentSchema", "else", "if", "items"}
+    | {"not", "propertyNames", "then", "unevaluatedItems", "unevaluatedProperties"}
+)
+# The analyzer of mcp-audits never enters these.
+_UNREAD_KEYWORDS = frozenset({"additionalItems", "contentSchema", "dependencies", "propertyNames"})
+
+
+def _held(place: str, key: object, value: object) -> str:
+    """What *value* is, under *key* of a "schema", "map", "list", "data" or "other" place."""
+    if place in ("map", "list"):
+        return "schema"
+    if place != "schema":
+        return place
+    if key in _DATA_KEYWORDS:
+        return "data"
+    if key in _MAP_KEYWORDS:
+        return "map"
+    if key in _LIST_KEYWORDS or (key == "items" and isinstance(value, list)):
+        return "list"
+    return "schema" if key in _ONE_KEYWORDS else "other"
 
 
 def _resolves_inside(schema: dict[str, object], reference: object) -> bool:
-    """Whether *reference* is a plain path through objects to an object in *schema*."""
+    """Whether *reference* is a plain path to a place in *schema* that holds a schema."""
     if not isinstance(reference, str) or len(reference) > _MAX_REFERENCE_CHARS:
         return False
     if _PLAIN_REFERENCE.fullmatch(reference) is None:
         return False
     target: object = schema
+    place = "schema"
     for name in reference.split("/")[1:]:
-        if not isinstance(target, dict) or name not in target:
+        if isinstance(target, dict) and name in target:
+            target = target[name]
+        elif (
+            isinstance(target, list) and _LIST_POSITION.fullmatch(name) and int(name) < len(target)
+        ):
+            target = target[int(name)]
+        else:
             return False
-        target = target[name]
-    return isinstance(target, dict)
+        place = _held(place, name, target)
+    return isinstance(target, dict) and place == "schema"
 
 
 def unread_schema_parts(schema: dict[str, object] | None) -> list[str]:
     """Why *schema* may not have been read to its end; empty when nothing speaks for that.
 
-    mcp-audits names a missing reference only under some keywords, so this looks at every
-    value, whatever its keyword. Only plain references count, and only in a schema with one
-    base. This can refuse schemas that are correct but unusual, and example data that
-    contains "$ref": the safe side.
+    mcp-audits names a missing reference only under some keywords and skips others without
+    a word, so this looks at every value. Only plain references count, and only in a schema
+    with one base. This can refuse schemas that are correct but unusual, and example data
+    that contains "$ref": the safe side.
     """
     unread: set[str] = set()
     has_reference = has_inner_base = False
-    left: list[tuple[object, int]] = [(schema, 0)]
+    left: list[tuple[object, int, str, bool]] = [(schema, 0, "schema", False)]
     seen = 0
     while left:
-        value, depth = left.pop()
+        value, depth, place, skipped = left.pop()
         if not isinstance(value, dict | list):
             continue
         seen += len(value)
         if depth > _MAX_SCHEMA_DEPTH or seen > _MAX_SCHEMA_VALUES:
             unread.add("schema_walk_limit")
             break
-        if isinstance(value, dict):
-            if "$ref" in value:
-                has_reference = True
-                if not _resolves_inside(schema or {}, value["$ref"]):
-                    unread.add("unresolved_reference")
-            if "$dynamicRef" in value or "$recursiveRef" in value:
-                unread.add("unsupported_dynamic_reference")
-            # "id" with a text is the old spelling of "$id"; a property named "id" is an object.
-            if depth and (
+        if isinstance(value, list):
+            left.extend((child, depth + 1, _held(place, 0, child), skipped) for child in value)
+            continue
+        if "$ref" in value:
+            has_reference = True
+            if not _resolves_inside(schema or {}, value["$ref"]):
+                unread.add("unresolved_reference")
+        if "$dynamicRef" in value or "$recursiveRef" in value:
+            unread.add("unsupported_dynamic_reference")
+        if skipped and ("$ref" in value or "properties" in value):
+            unread.add("unread_keyword")
+        # "id" with a text is the old spelling of "$id"; a property named "id" is an object.
+        if (
+            depth
+            and place != "data"
+            and (
                 not value.keys().isdisjoint(("$id", "$anchor", "$dynamicAnchor"))
                 or isinstance(value.get("id"), str)
-            ):
-                has_inner_base = True
-        children = value.values() if isinstance(value, dict) else value
-        left.extend((child, depth + 1) for child in children)
+            )
+        ):
+            has_inner_base = True
+        for key, child in value.items():
+            below = skipped or (place == "schema" and key in _UNREAD_KEYWORDS)
+            left.append((child, depth + 1, _held(place, key, child), below))
     if has_reference and has_inner_base:
         unread.add("reference_next_to_inner_base")
     return sorted(unread)

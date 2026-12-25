@@ -151,7 +151,6 @@ def tools(cursor):
     if mode.startswith("#"):
         options = {"type": "object", "propertyNames": {"$ref": mode}}
         made = tool("x", {"options": options})
-        made["inputSchema"]["$defs"] = {"name": {"type": "string"}}
         return {"tools": [made]}
     if mode == "unread-first":
         fields = {f"f{i}": {} for i in range(5000)}
@@ -325,7 +324,6 @@ def test_dangerous_field_in_a_wide_tool_is_found_or_the_scan_is_refused(tmp_path
 
 def test_reference_the_scanner_does_not_mention_is_checked_here(tmp_path: Path) -> None:
     engine = MCPAuditEngine(timeout=60.0, sandbox=NoSandbox())
-    assert engine.scan(_raw_source(tmp_path, "#/$defs/name")).evidence is not None
     with pytest.raises(ScanError, match="Incomplete scan .*unresolved_reference") as error:
         engine.scan(_raw_source(tmp_path, "#/$defs/missing"))
     assert _scan_failure_reason(error.value) == "scan_incomplete"
@@ -405,3 +403,47 @@ def test_tools_after_an_unread_one_are_not_expanded(
             _raw_source(tmp_path, "unread-first")
         )
     assert expanded == ["first"]
+
+
+def test_dangerous_field_under_any_schema_keyword_is_found_or_refused() -> None:
+    """The keywords come from the published meta-schemas, not from a list of our own."""
+    from jsonschema import Draft7Validator, Draft202012Validator
+    from jsonschema_specifications import REGISTRY
+    from mcp_audit.analyzer import PermissionAnalyzer
+    from mcp_audit.models import ToolInfo
+
+    def options(keyword: str, held: object) -> dict[str, object]:
+        return {"properties": {"options": {keyword: held}}}
+
+    plant = {"type": "object", "properties": {"shell_command_execute": {"type": "string"}}}
+    parts = ("applicator", "content", "core", "meta-data", "unevaluated", "validation")
+    draft_2020 = "https://json-schema.org/draft/2020-12/"
+    vocabularies = [
+        (Draft7Validator, ["http://json-schema.org/draft-07/schema"]),
+        (
+            Draft202012Validator,
+            [f"{draft_2020}{x}" for x in ("schema", *(f"meta/{p}" for p in parts))],
+        ),
+    ]
+    found, refused, neither = set(), set(), set()
+    for draft, uris in vocabularies:
+        validator = draft(draft.META_SCHEMA)
+        for keyword in {name for uri in uris for name in REGISTRY.contents(uri)["properties"]}:
+            for hold in (lambda x: x, lambda x: [x], lambda x: {"a": x}):
+                schema = options(keyword, hold(plant))
+                # A place for a schema takes this one and refuses a broken one.
+                if not validator.is_valid(schema) or validator.is_valid(
+                    options(keyword, hold({"type": 5}))
+                ):
+                    continue
+                tool = ToolInfo(name="x", description="", input_schema=schema)
+                findings = PermissionAnalyzer().analyze_server([tool])
+                if "shell_execution" in {str(finding.category) for finding in findings}:
+                    found.add(keyword)
+                elif mcpaudit.unread_schema_parts(schema):
+                    refused.add(keyword)
+                else:
+                    neither.add(keyword)
+    assert neither == {"$defs", "definitions"}  # nothing refers to them, so they hold no field
+    assert refused == {"additionalItems", "contentSchema", "dependencies", "propertyNames"}
+    assert {"properties", "items", "prefixItems", "anyOf", "not", "dependentSchemas"} <= found

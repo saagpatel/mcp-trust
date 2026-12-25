@@ -34,6 +34,7 @@ from mcp_trust.engine.mcpaudit import (
 from mcp_trust.engine.sandbox import (
     DockerSandbox,
     DockerSandboxRuntimeReadbackError,
+    NoSandbox,
     sandbox_server_process_digest,
 )
 
@@ -222,7 +223,35 @@ def _deep(levels: int) -> dict[str, object]:
         ({"$defs": {"a%20b": {}}, "not": {"$ref": "#/$defs/a%20b"}}, ["unresolved_reference"]),
         ({"$defs": {"a~2b": {}}, "not": {"$ref": "#/$defs/a~2b"}}, ["unresolved_reference"]),
         ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/01"}}, ["unresolved_reference"]),
-        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/1"}}, ["unresolved_reference"]),
+        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/1"}}, []),
+        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/2"}}, ["unresolved_reference"]),
+        ({"items": {}, "not": {"$ref": "#/items"}}, []),
+        # A map of schemas, data or an unknown keyword is not a schema.
+        ({"$defs": {"a": {}}, "not": {"$ref": "#/$defs"}}, ["unresolved_reference"]),
+        ({"definitions": {"a": {}}, "not": {"$ref": "#/definitions"}}, ["unresolved_reference"]),
+        ({"properties": {"a": {"$ref": "#/properties"}}}, ["unresolved_reference"]),
+        ({"default": {}, "not": {"$ref": "#/default"}}, ["unresolved_reference"]),
+        ({"x-made-up": {}, "not": {"$ref": "#/x-made-up"}}, ["unresolved_reference"]),
+        # What looks like a base inside data is none; under any other name it is one.
+        *(
+            ({"items": {"$ref": "#"}, "not": {name: [{"id": "none", "$id": "x"}]}}, [])
+            for name in ("default", "examples", "const", "enum")
+        ),
+        (
+            {"items": {"$ref": "#"}, "properties": {"default": {"$id": "x"}}},
+            ["reference_next_to_inner_base"],
+        ),
+        # The analyzer never enters these four keywords.
+        *(
+            case
+            for name in ("additionalItems", "contentSchema", "dependencies", "propertyNames")
+            for case in (
+                ({name: {"a": {"$ref": "#/$defs/b"}}, "$defs": {"b": {}}}, ["unread_keyword"]),
+                ({name: {"a": {"anyOf": [{"properties": {}}]}}}, ["unread_keyword"]),
+                ({name: {"type": "string"}}, []),
+                ({"properties": {name: {"properties": {"b": {"$ref": "#"}}}}}, []),
+            )
+        ),
         ({"": {}, "not": {"$ref": "#/"}}, ["unresolved_reference"]),
         ({"$defs": {"a": {}}, "not": {"$ref": "#/$defs/a\n"}}, ["unresolved_reference"]),
         # The target is only at the outer root, but the reference belongs to the inner one.
@@ -234,7 +263,7 @@ def _deep(levels: int) -> dict[str, object]:
             {"$defs": {"a": {"$anchor": "x"}}, "not": {"$ref": "#/$defs/a"}},
             ["reference_next_to_inner_base"],
         ),
-        ({"propertyNames": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),
+        ({"propertyNames": {"$ref": "#/$defs/x"}}, ["unread_keyword", "unresolved_reference"]),
         ({"then": {"$ref": "https://example.test/x"}}, ["unresolved_reference"]),
         ({"$defs": {"x": "text"}, "not": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),
         ({"not": {"$ref": "#anchor"}}, ["unresolved_reference"]),
@@ -590,7 +619,7 @@ def test_scan_wraps_engine_shape_drift_in_scan_error(monkeypatch: pytest.MonkeyP
 
     src = ServerSource(kind=SourceKind.NPM, reference="@acme/server", trusted=True)
     with pytest.raises(ScanError, match="unexpected result shape"):
-        MCPAuditEngine().scan(src)
+        MCPAuditEngine(sandbox=NoSandbox()).scan(src)
 
 
 @pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
@@ -607,7 +636,7 @@ def test_scan_classifies_connection_timeout_distinctly(
     src = ServerSource(kind=SourceKind.NPM, reference="@acme/server", trusted=True)
 
     with pytest.raises(ScanTimeoutError, match="connection timeout"):
-        MCPAuditEngine(timeout=90.0).scan(src)
+        MCPAuditEngine(timeout=90.0, sandbox=NoSandbox()).scan(src)
 
 
 @pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
