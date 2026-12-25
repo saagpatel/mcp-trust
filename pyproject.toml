@@ -19,7 +19,7 @@ dependencies = [
 # Real scanning backend. Without it, the registry runs on the StubEngine.
 # Upper bound: a major bump of the scan engine is a contract change that must
 # fail at resolve time, not as an AttributeError mid-scan.
-engine = ["mcp-audits>=3,<4"]
+engine = ["mcp-audits>=3,<5"]
 dev = [
     "pytest>=9.1.0",
     "httpx>=0.28.1",

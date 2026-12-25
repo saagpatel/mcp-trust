@@ -122,7 +122,7 @@ register a server  ->  scan via engine  ->  derive grade  ->  persist  ->  serve
 
 The registry does **not** reimplement vulnerability detection. It orchestrates a
 pluggable scan engine -- the shipping backend wraps the public
-[`mcp-audits`](https://pypi.org/project/mcp-audits/) (>=3,<4) package -- and owns the
+[`mcp-audits`](https://pypi.org/project/mcp-audits/) (>=3,<5) package -- and owns the
 catalog, the public trust-grade normalization, persistence, and the lookup API.
 
 ## Quickstart
