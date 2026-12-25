@@ -177,7 +177,7 @@ FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
         {"color", "type", "severity"},
         {
             **_TEXT,
-            "pattern": r"^#[0-9a-f]{6} -> (#[0-9a-f]{6}) \(as seen with (?:protan|deutan|tritan)\)$",
+            "pattern": r"^#[0-9a-f]{6} -> (#[0-9a-f]{6}) \(as seen with (?:prot|deut|trit)an\)$",
         },
         "the text is #rrggbb -> #rrggbb (as seen with the type)",
     ),
