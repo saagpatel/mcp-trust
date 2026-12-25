@@ -15,7 +15,7 @@ import selectors
 import signal
 import subprocess
 import time
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 PROTOCOL_VERSION = "2025-11-25"
@@ -23,7 +23,7 @@ MAX_BYTES = 16 * 1024 * 1024  # everything one server may print in one conversat
 MAX_ANSWERS = 100  # requests of the server that get an answer
 MAX_PAGES = 100
 SETTLE_SECONDS = 1.0  # how long a list must stay unchanged after it was read
-GRACE_SECONDS = 0.5  # what has already arrived at a time limit is read for this long
+GRACE_SECONDS = 0.5  # what waits in the pipe at a time limit is still read, for this long
 
 
 class Refused(RuntimeError):
@@ -41,6 +41,11 @@ def _finite(text: str) -> float:
     if not math.isfinite(number := float(text)):
         raise Refused("the server sent a number that is too large")
     return number
+
+
+def _whole(text: str) -> int:
+    _finite(text)
+    return int(text)
 
 
 def _no_constant(name: str) -> Any:
@@ -120,7 +125,11 @@ class Conversation:
         del self._in[: cut + 1]
         try:
             message = json.loads(
-                line, object_pairs_hook=_once, parse_float=_finite, parse_constant=_no_constant
+                line,
+                object_pairs_hook=_once,
+                parse_float=_finite,
+                parse_int=_whole,
+                parse_constant=_no_constant,
             )
         except (ValueError, RecursionError) as exc:
             raise Refused("the server printed a line that is not valid JSON") from exc
@@ -128,18 +137,23 @@ class Conversation:
             raise Refused("the server printed JSON that is not one MCP message")
         return message
 
-    def _receive(self, until: float) -> dict[str, Any] | None:
-        """The next message, or None when none has arrived by ``until``."""
-        late = False
-        while (now := time.monotonic()) <= until + GRACE_SECONDS:
+    def _messages(self, until: float) -> Iterator[dict[str, Any]]:
+        """Every message that arrives by ``until``. The pipe is always looked at once after
+        that time too, so nothing that waits in it is missed after a hold-up."""
+        end = None
+        while end is None or time.monotonic() <= end:
             if (message := self._message()) is not None:
-                return message
-            if late:
-                return None
-            late = now >= until  # look once more at what has already arrived
-            for key, _ in self._selector.select(max(0.0, until - now)):
+                yield message
+                continue
+            now = time.monotonic()
+            if end is None and now >= until:
+                end = now + GRACE_SECONDS
+            keys = self._selector.select(max(0.0, until - now))
+            if not keys and end is not None:
+                return
+            for key, _ in keys:
                 self._transfer(key)
-        return None
+        raise Refused("timeout: the server was still sending at the time limit")
 
     def _answered(self, message: Mapping[str, Any]) -> bool:
         """Whether this answers our open request. A request of the server gets an answer
@@ -167,7 +181,7 @@ class Conversation:
         self._last_id += 1
         self._open_id = self._last_id
         self._send({"id": self._open_id, "method": method, "params": params})
-        while (message := self._receive(self.deadline)) is not None:
+        for message in self._messages(self.deadline):
             if self._answered(message):
                 result = message.get("result")
                 if "error" in message or not isinstance(result, dict):
@@ -211,7 +225,7 @@ class Conversation:
         until = time.monotonic() + SETTLE_SECONDS
         if until > self.deadline:
             raise Refused("timeout: no time left to see whether the tool list changes")
-        while (message := self._receive(until)) is not None:
+        for message in self._messages(until):
             self._answered(message)
         if self._in:
             raise Refused("the server was still sending after its tool list")
