@@ -110,14 +110,18 @@ on the 2.x scale, so 2.x and 3.x letters are not comparable.
      --docker-host unix:///path/to/docker.sock --out lists --notes /tmp/regrade/real-new
    ```
 
-   It first proves the closed network: the same image with the same limits must
-   reach an outside address with a network and must not without one. Then each
-   server runs twice, in two separate containers with the limits of the scan
-   engine, each checked while it runs and proven gone afterwards. Only a list that
-   both captures read to its last page, with the same canonical hash, is written.
-   Anything else leaves a `.failed` note with the reason in the `--notes` folder
-   (the folder of the new receipts). `lists/attempts` keeps every single capture.
-   Without proof of the closed network or of a removal, everything stops (exit 2).
+   - Before the first server of an image, that image (by its id) reached an
+     outside address with a network and not without one. Servers start from the
+     same id, and the scan engine checks each running container.
+   - A list is written only if two containers gave every page, with the same
+     canonical hash, and the server reported no change up to a second after that
+     check. A change that a server does not report is not seen.
+   - Otherwise a `.failed` note says why, in the `--notes` folder (the one of the
+     new receipts), unless a note from elsewhere is there.
+   - If the closed network or the removal of a container is not proven, it stops
+     with exit code 2 and says so. `kill -9` can leave a container.
+   - No proxy setting of the Docker client reaches a container.
+
 2. Run the three commands above on those files, with the 2.4.0 bridge in its
    own folder.
 3. The five archived entries get a "not tested" row with the policy reason.

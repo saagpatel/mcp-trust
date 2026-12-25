@@ -10,71 +10,26 @@ import time
 from pathlib import Path
 
 STATE = Path(sys.argv[1])
-IMAGE = "sha256:" + "1" * 64
+sys.path.insert(0, str(Path(__file__).parent))
+IMAGE, OTHER = "sha256:" + "1" * 64, "sha256:" + "2" * 64
 IMAGE_ENV = ["HOME=/scan", "PATH=/opt/venv/bin:/usr/bin"]
 plan = json.loads((STATE / "plan.json").read_text())
 
 
-def tool(name, **more):
-    return {"name": name, "description": f"Does {name}.", "inputSchema": {"type": "object"}, **more}
-
-
-# What a faulty server changes in every page it sends.
-FAULTY_PAGE = {
-    "no-tools": {"tools": [], "nextCursor": None},
-    "same-cursor": {"nextCursor": "p2"},
-    "empty-cursor": {"nextCursor": ""},
-    "tools-not-a-list": {"tools": {"a": 1}},
-    "no-name": {"tools": [{"description": "x"}], "nextCursor": None},
-    "unknown-field": {"tools": [tool("a", danger="none")], "nextCursor": None},
-    "not-a-number": {"tools": [tool("a", inputSchema={"default": float("nan")})]},
-}
-SECOND_PAGE = {"one-more": [tool("c"), tool("d")], "duplicate-names": [tool("a")]}
-SECOND_PAGE["new-text"] = [tool("c", description="Something else.")]
-
-
-def say(message):
-    print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
-
-
-def serve(kind):
-    """One made-up MCP server. ``kind`` names what it does wrong."""
-    lists = 0
-    for line in sys.stdin:
-        asked = json.loads(line)
-        if asked.get("method") == "initialize":
-            print("a log line", file=sys.stderr, flush=True)
-            say({"id": 900, "method": "roots/list"})
-            say({"id": asked["id"], "result": {"serverInfo": {"name": "fake", "version": "1"}}})
-        if asked.get("method") != "tools/list":
-            continue
-        last = asked["params"].get("cursor") == "p2"
-        lists += not last
-        page = {"tools": [tool("b"), tool("a", icons=[])], "nextCursor": "p2"}
-        if kind == "reordered":
-            page["tools"].reverse()
-        if last:
-            page = {"tools": SECOND_PAGE.get(kind, [tool("c")])}
-            if kind == "late-tool" and lists > 1:
-                page["tools"].append(tool("late"))
-            if kind == "second-page-error":
-                say({"id": asked["id"], "error": {"code": -1, "message": "SECRET server text"}})
-            if kind.startswith("second-page"):
-                continue
-            if kind == "dies":
-                sys.exit(1)
-        while kind == "huge":
-            sys.stdout.write("x" * 65536)
-        if kind == "not-json":
-            print("Server is ready!", flush=True)
-        say({"id": asked["id"], "result": {**page, **FAULTY_PAGE.get(kind, {})}})
-        if kind == "always-changing" or (kind == "late-tool" and lists == 1):
-            say({"method": "notifications/tools/list_changed"})
-    time.sleep(30)
+def resolve(image):
+    """The image a name stands for now. With ``tag_moves``, another one after the probes."""
+    if image.startswith("sha256:"):
+        return image
+    probes = STATE / "probes.jsonl"
+    return OTHER if plan.get("tag_moves") and probes.exists() else IMAGE
 
 
 def created(args):
     flags, labels, env, rest = {}, {}, dict(e.split("=", 1) for e in IMAGE_ENV), list(args)
+    # Like the real client: the proxy settings of its configuration go into the container.
+    config = Path(os.environ.get("DOCKER_CONFIG") or f"{os.environ['HOME']}/.docker", "config.json")
+    if config.exists() and (proxies := json.loads(config.read_text()).get("proxies")):
+        env["HTTP_PROXY"] = proxies["default"]["httpProxy"]
     while rest and rest[0].startswith("-"):
         flag = rest.pop(0)
         if flag in ("-i", "--read-only", "--rm"):
@@ -85,7 +40,13 @@ def created(args):
         if flag in ("--label", "--env"):
             key, _, text = value.partition("=")
             (labels if flag == "--label" else env)[key] = text
-    return {"flags": flags, "labels": labels, "env": env, "image": rest[0], "argv": rest[1:]}
+    return {
+        "flags": flags,
+        "labels": labels,
+        "env": env,
+        "image": resolve(rest[0]),
+        "argv": rest[1:],
+    }
 
 
 def size(text):
@@ -102,8 +63,7 @@ def inspect(ident, box):
     host |= {"Memory": size(f.get("--memory")), "MemorySwap": size(f.get("--memory-swap"))}
     host |= {"NanoCpus": int(f.get("--cpus", 0)) * 10**9, "Tmpfs": {where: options}}
     host |= {"PidsLimit": int(f.get("--pids-limit", 0)), "Privileged": False, "Binds": None}
-    image = plan.get("image_ids", {}).get(str(box["number"]), IMAGE)
-    box = {"Id": ident, "Name": "/" + f["--name"], "Image": image, "Mounts": []}
+    box = {"Id": ident, "Name": "/" + f["--name"], "Image": box["image"], "Mounts": []}
     return {**box, "State": {"Running": True}, "Config": config, "HostConfig": host}
 
 
@@ -132,10 +92,14 @@ def main(args):
     args = args[2:]
     verb = args.pop(0)
     verb = args.pop(0) if verb == "container" else verb
+    time.sleep(plan.get("slow", {}).get(verb, 0))
     boxes = {p.stem: json.loads(p.read_text()) for p in sorted(STATE.glob("*.box"))}
     if verb == "run":
-        network = created(args)["flags"]["--network"]
-        print(plan.get("probe", {"bridge": "reached", "none": "closed"})[network])
+        made = created(args)
+        with (STATE / "probes.jsonl").open("a") as log:
+            log.write(json.dumps(made) + "\n")
+        answers = plan.get("probe", {"bridge": "reached", "none": "closed"})
+        print(answers[made["flags"]["--network"]])
     elif verb == "create":
         counter = STATE / "count"
         number = int(counter.read_text()) if counter.exists() else 0
@@ -144,9 +108,20 @@ def main(args):
         box = {**created(args), "number": number}
         for flag in plan.get("ignored_flags", []):
             box["flags"].pop(flag)
-        (STATE / f"{ident}.box").write_text(json.dumps(box))
+        delay = plan.get("late_create")  # the daemon goes on when its client is ended
+        if delay is None or os.fork() == 0:
+            if delay:
+                os.setsid()
+                os.closerange(0, 3)
+                time.sleep(delay)
+            (STATE / f"{ident}.box").write_text(json.dumps(box))
+            if delay:
+                os._exit(0)
+        time.sleep(delay + 0.3 if delay else 0)
         print(ident)
     elif verb == "start":
+        from fake_mcp_server import serve
+
         serve(plan["servers"][boxes[args[-1]]["number"]])
     elif verb == "ls":
         label = args[args.index("--filter") + 1].removeprefix("label=")
@@ -155,9 +130,9 @@ def main(args):
     elif verb == "inspect":
         print(json.dumps([inspect(args[-1], boxes[args[-1]])]))
     elif verb == "image":
-        number = max(box["number"] for box in boxes.values())
-        image = plan.get("image_ids", {}).get(str(number), IMAGE)
-        print(json.dumps([{"Id": image, "Config": {"Env": IMAGE_ENV}}]))
+        image = resolve(args[-1])
+        found = json.dumps([{"Id": image, "Config": {"Env": IMAGE_ENV}}])
+        print(image if "--format" in args else found)
     elif verb == "exec":
         ident = next(a for a in args if a in boxes)
         print(json.dumps(attest(boxes[ident])))
