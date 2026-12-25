@@ -20,7 +20,7 @@ the machine and out of git.
 A read that stops early is marked `complete: false`. It is never rebuilt, never checked
 and never compared. The next run starts from page one in a new folder.
 
-Exit codes: 0 done, 3 incomplete read, 4 a compared date is outside the 3 percent tolerance
+Exit codes: 0 done, 2 wrong command line, 3 incomplete read, 4 a compared date is outside the 3 percent tolerance
 (`compare`), 5 refused input or an unusable folder, 6 another read is running.
 
 A history is written into a new working folder and renamed into place at the end. An output

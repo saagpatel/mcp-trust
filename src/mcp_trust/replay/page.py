@@ -29,7 +29,7 @@ NOTE_LABELS = {
     "versions_without_status_counted_as_listed": "versions with no status, counted as listed",
     "servers_published_during_the_read": "servers first published while the read was running, left out",
     "version_dates_during_the_read_ignored": "version dates from while the read was running, left out",
-    "servers_listed_through_a_gap_with_every_version_deleted": "servers counted as listed through a gap when every version was deleted",
+    "servers_listed_through_a_gap_with_every_version_deleted": "servers that came back after every version was deleted, counted as listed through the gap",
     "deletions_after_read_start_kept_listed": "servers deleted while the read was running, kept as listed",
     "registry_entries_skipped_by_the_reader": "registry entries the reader could not use",
 }
