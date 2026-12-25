@@ -27,6 +27,8 @@ NOTE_LABELS = {
     "departure_before_birth_set_to_birth": "departures dated before the arrival, set to the arrival",
     "departures_dated_by_update_time": "departures dated by the update time",
     "versions_without_status_counted_as_listed": "versions with no status, counted as listed",
+    "deletions_after_read_start_kept_listed": "servers deleted while the read was running, kept as listed",
+    "registry_entries_skipped_by_the_reader": "registry entries the reader could not use",
 }
 
 

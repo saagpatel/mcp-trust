@@ -20,6 +20,7 @@ from mcp_trust.replay.history import (
     build_lives,
     parse_time,
     publisher_of,
+    read_started,
     write_history,
 )
 
@@ -39,7 +40,7 @@ class Changes:
 
 
 def _listed(run: Run) -> set[str]:
-    as_of = parse_time(run.meta.get("started_at"))
+    as_of = read_started(run.meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
     return {x.name for x in build_lives(run.rows, as_of).lives if x.departure is None}
@@ -56,8 +57,8 @@ def diff_runs(old: Run, new: Run) -> Changes:
     before, after = _listed(old), _listed(new)
     seen_old = {(r.get("name"), r.get("version")): r.get("status") for r in old.rows}
     new_versions = newly_deleted = 0
-    for r in new.rows:
-        key = (r.get("name"), r.get("version"))
+    unique = {(r.get("name"), r.get("version")): r for r in new.rows}
+    for key, r in unique.items():
         if key not in seen_old:
             new_versions += 1
         elif seen_old[key] != "deleted" and r.get("status") == "deleted":
@@ -135,9 +136,15 @@ def write_comparison(results: list[Result], path: Path) -> None:
 def publish_outputs(run: Run, out_dir: Path, checks: list[Check]) -> dict[str, Any]:
     """History, row files and the check results for one complete read."""
     history = write_history(run.rows, run.meta, out_dir)
-    try:
-        write_comparison(compare(run.rows, run.meta, checks), out_dir / "comparison.json")
-    except HistoryError:
+    results: list[Result] = []
+    for check in checks:
+        try:
+            results.extend(compare(run.rows, run.meta, [check]))
+        except HistoryError:
+            continue
+    if results:
+        write_comparison(results, out_dir / "comparison.json")
+    else:
         (out_dir / "comparison.json").unlink(missing_ok=True)
     return history
 

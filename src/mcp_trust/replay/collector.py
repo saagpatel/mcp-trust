@@ -12,13 +12,17 @@ Publisher and server names are text from strangers. They are stored as data.
 
 from __future__ import annotations
 
+import fcntl
 import gzip
+import http.client
 import io
 import json
+import math
 import os
 import time
 import urllib.error
 import urllib.request
+import zlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -92,9 +96,11 @@ def http_fetcher(registry_url: str = REGISTRY_URL) -> Fetch:
                     wait = float(header) if header else None
                 except ValueError:
                     wait = None
+                if wait is not None and not math.isfinite(wait):
+                    wait = None
                 raise Transient(f"http {exc.code}", wait) from None
             raise CollectError(f"registry answered http {exc.code}") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
             raise Transient(f"network {type(exc).__name__}") from None
         try:
             if gzipped:
@@ -103,7 +109,7 @@ def http_fetcher(registry_url: str = REGISTRY_URL) -> Fetch:
             if len(raw) > MAX_PAGE_BYTES:
                 raise CollectError("a registry page exceeded the size cap")
             return json.loads(raw.decode("utf-8"))
-        except (OSError, EOFError, UnicodeDecodeError, ValueError):
+        except (OSError, EOFError, UnicodeDecodeError, ValueError, zlib.error, RecursionError):
             raise Transient("page was not readable JSON") from None
 
     return fetch
@@ -114,7 +120,13 @@ def _dict(value: object) -> dict[str, Any]:
 
 
 def _text(value: object) -> str | None:
-    return value if isinstance(value, str) and value else None
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return value
 
 
 def to_record(entry: object) -> dict[str, Any] | None:
@@ -169,6 +181,12 @@ def _atomic_json(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def _set_aside(out_dir: Path, run_id: str) -> None:
+    for leftover in out_dir.glob(f"{run_id}.*"):
+        if leftover.name != f"{run_id}.meta.json" and not leftover.name.endswith(".abandoned"):
+            leftover.rename(leftover.with_name(leftover.name + ".abandoned"))
+
+
 def find_resumable(out_dir: Path) -> str | None:
     """The newest run id that has a state file and no finished data file."""
     states = sorted(out_dir.glob("registry-*.state.json"))
@@ -179,7 +197,7 @@ def find_resumable(out_dir: Path) -> str | None:
     return None
 
 
-def collect(
+def _collect(
     out_dir: Path,
     *,
     fetch: Fetch | None = None,
@@ -199,7 +217,10 @@ def collect(
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     fetcher = fetch or http_fetcher(registry_url)
-    run_id = find_resumable(out_dir) if resume else None
+    run_id = find_resumable(out_dir)
+    if run_id is not None and not resume:
+        _set_aside(out_dir, run_id)
+        run_id = None
     if run_id is not None:
         try:
             saved = json.loads((out_dir / f"{run_id}.state.json").read_text(encoding="utf-8"))
@@ -208,9 +229,7 @@ def collect(
             begun = None
         if begun is None or now() - begun > max_resume_age:
             # A read that spans days would mix two moments of the registry: set it aside.
-            for leftover in out_dir.glob(f"{run_id}.*"):
-                if leftover.name != f"{run_id}.meta.json":
-                    leftover.rename(leftover.with_name(leftover.name + ".abandoned"))
+            _set_aside(out_dir, run_id)
             run_id = None
     state: dict[str, Any]
     if run_id is None:
@@ -261,6 +280,17 @@ def collect(
         if not isinstance(servers, list):
             reason = "error: unexpected page shape"
             break
+        metadata = payload.get("metadata")
+        if not isinstance(metadata, dict):
+            reason = "error: page has no metadata"
+            break
+        cursor = metadata.get("nextCursor")
+        if cursor is not None and not isinstance(cursor, str):
+            reason = "error: next cursor is not text"
+            break
+        if cursor and cursor in seen:
+            reason = "error: repeated cursor"
+            break
         records = [r for e in servers if (r := to_record(e)) is not None]
         lines = "".join(
             json.dumps(r, sort_keys=True, separators=(",", ":")) + "\n" for r in records
@@ -269,21 +299,15 @@ def collect(
             handle.write(gzip.compress(lines.encode("utf-8"), mtime=0))
             handle.flush()
             os.fsync(handle.fileno())
-        metadata = _dict(payload.get("metadata"))
-        cursor = metadata.get("nextCursor")
         state["pages"] += 1
         state["rows"] += len(records)
         state["skipped"] += len(servers) - len(records)
         state["part_bytes"] = part.stat().st_size
         fetched += 1
         empty_streak = empty_streak + 1 if not servers else 0
-        if not isinstance(cursor, str) or not cursor:
+        if not cursor:
             state["cursor"] = None
             reason = "end"
-            break
-        if cursor in seen:
-            state["cursor"] = cursor
-            reason = "error: repeated cursor"
             break
         if empty_streak >= 3:
             state["cursor"] = cursor
@@ -319,6 +343,17 @@ def collect(
     else:
         _atomic_json(state_path, state)
     return Outcome(complete, reason, state["pages"], state["rows"], meta_path)
+
+
+def collect(out_dir: Path, **kwargs: Any) -> Outcome:
+    """Run one read while holding the folder lock; a second reader is refused."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with (out_dir / ".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            raise CollectError("another read is using this folder") from None
+        return _collect(out_dir, **kwargs)
 
 
 def _get(fetch: Fetch, url: str, sleep: Callable[[float], None]) -> Any:

@@ -12,7 +12,7 @@
   };
   const PAGE = 100;
   const BASE = '/boom/';
-  let H, G, C, pos, view, k = 0, selected = -1, queued = false, opener = null, timer = null;
+  let H, G, C, pos, view, token = 0, k = 0, selected = -1, queued = false, opener = null, timer = null;
   const files = new Map();
   const topIds = new Set();
   const canvas = $('bubbles');
@@ -32,11 +32,11 @@
     const placed = [];
     pos = G.map(() => null);
     const first = Math.sqrt(peaks[order[0]]);
-    const step = first / 50;
+    const step = first / 30;
     for (const i of order) {
       const r = Math.sqrt(peaks[i]);
       let spot = null;
-      for (let t = 0; t < 60000 && !spot; t++) {
+      for (let t = 0; t < 400000 && !spot; t++) {
         const x = step * Math.sqrt(t) * Math.cos(t * 2.39996);
         const y = step * Math.sqrt(t) * Math.sin(t * 2.39996);
         if (placed.every((p) => Math.hypot(p.x - x, p.y - y) >= p.r + r + first * 0.01)) spot = { x, y, r };
@@ -167,12 +167,14 @@
 
   async function openRows(kind, i, button) {
     opener = button;
+    const mine = ++token;
+    const k0 = k;
     const panel = $('rows');
     const head = $('rows-title');
     const list = $('rows-list');
     const more = $('rows-more');
     const who = i === null ? 'everyone' : G[i].id;
-    const f = H.frames[k];
+    const f = H.frames[k0];
     list.replaceChildren();
     more.hidden = true;
     panel.hidden = false;
@@ -183,20 +185,23 @@
     try {
       if (kind === 'present') {
         if (i === G.length - 1) {
-          head.textContent = `${fmt(C[i][k])} servers from ${fmt(H.other_publishers)} smaller publishers`;
+          head.textContent = `${fmt(C[i][k0])} servers from ${fmt(H.other_publishers)} smaller publishers`;
           $('rows-note').textContent = 'Their names are in the weekly lists of arrivals and departures. Use the arrived and left numbers.';
           return;
         }
         const data = await load(`${BASE}rows/pub-${pad(i)}.json`);
-        rows = data.servers.filter(([, b, d]) => b <= k && (d < 0 || d > k)).map(([n, b]) => [`${G[i].id}/${n}`, `first published by ${day(H.frames[b].t)}`]);
+        if (mine !== token) return;
+        rows = data.servers.filter(([, b, d]) => b <= k0 && (d < 0 || d > k0)).map(([n, b]) => [n ? `${G[i].id}/${n}` : G[i].id, `first published by ${day(H.frames[b].t)}`]);
         head.textContent = `${fmt(rows.length)} servers listed by ${who}, ${when(f)}`;
       } else {
-        const data = await load(`${BASE}rows/week-${pad(k)}.json`);
+        const data = await load(`${BASE}rows/week-${pad(k0)}.json`);
+        if (mine !== token) return;
         const src = kind === 'arrived' ? data.arrivals : data.departures;
         rows = src.filter((r) => inGroup(r[0], i)).map((r) => (kind === 'arrived' ? [r[0], `first published ${r[1]}, ${r[2]} version(s)`] : [r[0], `marked deleted ${r[1]} (${r[2]} time)`]));
         head.textContent = `${fmt(rows.length)} servers ${kind === 'arrived' ? 'arrived' : 'left'}, ${who}, in the week before ${when(f)}`;
       }
     } catch (e) {
+      if (mine !== token) return;
       head.textContent = 'These rows could not be loaded.';
       return;
     }
@@ -213,6 +218,7 @@
   }
 
   function closeRows() {
+    token++;
     $('rows').hidden = true;
     if (opener && document.contains(opener)) opener.focus();
     opener = null;

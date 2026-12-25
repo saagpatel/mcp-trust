@@ -244,3 +244,91 @@ def test_fetcher_refuses_other_hosts_and_plain_http() -> None:
 def test_user_agent_is_generic() -> None:
     assert "@" not in collector.USER_AGENT and "github" not in collector.USER_AGENT.lower()
     assert os.path.basename(collector.__file__) == "collector.py"
+
+
+def test_a_page_without_a_proper_end_is_never_complete(tmp_path: Path) -> None:
+    for i, tail in enumerate(
+        (
+            {},
+            {"metadata": None},
+            {"metadata": {"nextCursor": 123}},
+            {"metadata": {"nextCursor": {"a": 1}}},
+            {"metadata": []},
+        )
+    ):
+        out = run(tmp_path / str(i), lambda url, t=tail: {"servers": [entry("a/b")], **t})
+        assert not out.complete, tail
+
+
+def test_repeated_cursor_page_is_not_stored_twice(tmp_path: Path) -> None:
+    calls = {"n": 0}
+
+    def fetch(url: str) -> Any:
+        calls["n"] += 1
+        return {"servers": [entry(f"a/{calls['n']}")], "metadata": {"nextCursor": "c1"}}
+
+    out = run(tmp_path, fetch)
+    assert not out.complete
+    import gzip
+
+    with gzip.open(next(tmp_path.glob("*.part.jsonl.gz")), "rt") as handle:
+        names = [json.loads(line)["name"] for line in handle]
+    assert len(names) == len(set(names)) == out.rows
+
+
+def test_second_reader_is_refused_and_fresh_sets_the_old_read_aside(tmp_path: Path) -> None:
+    import fcntl
+
+    with (tmp_path / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(CollectError, match="another read"):
+            run(tmp_path, Pages(pages(2)))
+    broken = Pages(pages(4))
+    broken.fail_after = 1
+    run(tmp_path, broken)
+    done = run(tmp_path, Pages(pages(4)), resume=False)
+    assert (
+        done.complete
+        and list(tmp_path.glob("*.abandoned"))
+        and not list(tmp_path.glob("*.state.json"))
+    )
+
+
+def test_odd_network_failures_become_retries_not_crashes(monkeypatch: pytest.MonkeyPatch) -> None:
+    import http.client
+    import io
+    import urllib.request
+
+    class Opener:
+        def __init__(self, error: BaseException) -> None:
+            self.error = error
+
+        def open(self, request: Any, timeout: float = 0) -> Any:
+            raise self.error
+
+    for error in (http.client.IncompleteRead(b"x"), http.client.BadStatusLine("x")):
+        monkeypatch.setattr(urllib.request, "build_opener", lambda *a, e=error: Opener(e))
+        with pytest.raises(Transient):
+            http_fetcher(REG)(REG + "/v0.1/servers")
+
+    class Body:
+        headers = {"Content-Encoding": "gzip"}
+
+        def __enter__(self) -> Body:
+            return self
+
+        def __exit__(self, *a: Any) -> None:
+            return None
+
+        def read(self, n: int) -> bytes:
+            return b"not gzip at all"
+
+    class Opener2:
+        def open(self, request: Any, timeout: float = 0) -> Any:
+            return Body()
+
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener2())
+    with pytest.raises(Transient):
+        http_fetcher(REG)(REG + "/v0.1/servers")
+    assert io.BytesIO  # keep import used
+    assert to_record({"server": {"name": "\ud800/b", "version": "1"}}) is None

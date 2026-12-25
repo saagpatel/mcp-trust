@@ -52,7 +52,11 @@ def main(argv: list[str] | None = None) -> int:
     wk.add_argument("--dir", type=Path, default=DEFAULT_DIR.expanduser())
     args = parser.parse_args(argv)
     if args.command == "weekly":
-        return run_weekly(args.dir, list(CHECKS))
+        try:
+            return run_weekly(args.dir, list(CHECKS))
+        except (CollectError, HistoryError) as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 5
     if args.command == "page":
         print(write_page(args.data, args.out))
         return 0

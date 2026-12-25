@@ -263,3 +263,55 @@ def test_cli_refuses_a_truncated_read_and_builds_a_complete_one(tmp_path: Path) 
     meta_path.write_text(json.dumps({**META, "rows": 1}))
     assert cli.main(["build", "--meta", str(meta_path), "--out", str(tmp_path / "o")]) == 0
     assert (tmp_path / "o" / "history.json").exists()
+
+
+def test_deleted_while_the_read_runs_stays_listed_then() -> None:
+    meta = {**META, "started_at": "2026-03-04T12:00:00Z"}
+    rows = [
+        row("a/x", "2025-09-10T00:00:00Z", status="deleted", changed="2026-03-04T12:10:00Z"),
+        row("a/y", "2025-09-10T00:00:00Z"),
+    ]
+    h = build_history(rows, meta)
+    assert h["total"]["c"][-1] == 2 and h["notes"]["deletions_after_read_start_kept_listed"] == 1
+    (res,) = compare(rows, meta, [Check("t", datetime(2026, 3, 4, 12, tzinfo=UTC), 2, "t")])
+    assert res.ours == 2
+
+
+def test_version_status_and_skipped_notes_count_versions_and_entries() -> None:
+    rows = [row("a/x", "2026-01-01T00:00:00Z", str(v), status=None) for v in range(5)]
+    h = build_history(rows, {**META, "skipped_entries": 99})
+    assert h["notes"]["versions_without_status_counted_as_listed"] == 5
+    assert h["notes"]["registry_entries_skipped_by_the_reader"] == 99
+
+
+def test_a_publisher_named_like_the_others_group_keeps_row_files_aligned(tmp_path: Path) -> None:
+    import json
+
+    rows = [row("(everyone else)/z", "2026-01-01T00:00:00Z")]
+    rows += [row(f"p{i}/s{j}", "2026-01-02T00:00:00Z") for i in range(3) for j in range(i + 1)]
+    h = write_history(rows, META, tmp_path)
+    for i, group in enumerate(h["groups"][:-1]):
+        assert (
+            json.loads((tmp_path / f"rows/pub-{i:03d}.json").read_text())["publisher"]
+            == group["id"]
+        )
+
+
+def test_fractional_start_lone_surrogate_and_boolean_expected(tmp_path: Path) -> None:
+    meta = {**META, "started_at": "2026-03-04T12:00:00.500Z"}
+    rows = [
+        row("a/x", "2026-03-04T12:00:00.300Z"),
+        row("\ud800/b", "2026-01-01T00:00:00Z"),
+        row("a/y", "2026-01-01T00:00:00Z"),
+    ]
+    h = write_history(rows, meta, tmp_path)
+    assert h["servers"] == 1
+    with pytest.raises(HistoryError, match="positive"):
+        compare(rows, meta, [Check("t", datetime(2026, 2, 1, tzinfo=UTC), True, "t")])  # type: ignore[arg-type]
+
+
+def test_name_without_a_slash_has_an_empty_suffix(tmp_path: Path) -> None:
+    import json
+
+    write_history([row("solo", "2026-01-01T00:00:00Z")], META, tmp_path)
+    assert json.loads((tmp_path / "rows/pub-000.json").read_text())["servers"][0][0] == ""
