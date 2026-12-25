@@ -247,6 +247,7 @@ def test_methodology_page_renders_rubric(client: TestClient) -> None:
     assert f"<td>{spec['worst_grade']}</td>" in body
     assert "critical" in body.lower()
     assert "cannot verify safe" in body
+    assert "so a score can be higher than the engine's own" in body
 
 
 def test_methodology_floor_flags_unverified_low_transparency() -> None:

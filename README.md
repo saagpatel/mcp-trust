@@ -125,6 +125,10 @@ The registry does **not** reimplement vulnerability detection. It orchestrates a
 pluggable scan engine -- the shipping backend wraps the public
 [`mcp-audits`](https://pypi.org/project/mcp-audits/) (>=3,<4) package -- and owns the
 catalog, the public trust-grade normalization, persistence, and the lookup API.
+One addition: it also gives the engine the names in a tool's input schema that
+`mcp-audits` does not read itself. So a score can be higher than the one from
+`mcp-audits` alone, and a dangerous name in an unused definition or in example data
+counts, too.
 
 ## Quickstart
 
