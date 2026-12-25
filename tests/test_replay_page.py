@@ -201,3 +201,49 @@ def test_the_working_folder_is_beside_the_site_folder_never_inside_it(
     write_page(base, out)
     assert seen[0].parent == tmp_path and seen[0].name.startswith("site.building-")
     assert [p.name for p in out.iterdir()] == ["boom"]
+
+
+def test_every_route_gets_exactly_one_rule_with_all_five_headers_and_only_boom_runs_scripts() -> (
+    None
+):
+    import re
+
+    config = json.loads((Path(__file__).parents[1] / "deploy" / "vercel.json").read_text())
+    rules = config["headers"]
+    assert len(rules) == 2
+    five = {
+        "X-Content-Type-Options",
+        "X-Frame-Options",
+        "Referrer-Policy",
+        "Permissions-Policy",
+        "Content-Security-Policy",
+    }
+    boom = {
+        "/boom",
+        "/boom/",
+        "/boom/index.html",
+        "/boom/rows/week-001.json",
+        "/boom//x",
+        "/boom/a/b/c",
+    }
+    other = {
+        "/",
+        "/index",
+        "/ui/methodology",
+        "/ui/servers/x",
+        "/servers/a/badge.json",
+        "/boomerang",
+        "/boom2",
+        "/x//y",
+        "//x",
+        "/ui/boom",
+    }
+    for path in sorted(boom | other):
+        matched = [r for r in rules if re.fullmatch(r["source"], path)]
+        assert len(matched) == 1, (path, [r["source"] for r in matched])
+        headers = {h["key"]: h["value"] for h in matched[0]["headers"]}
+        assert set(headers) == five, path
+        csp = headers["Content-Security-Policy"]
+        assert ("script-src 'self'" in csp) == (path in boom), path
+        assert ("script-src 'none'" in csp) == (path in other), path
+        assert "connect-src 'self'" in csp and "unsafe-eval" not in csp
