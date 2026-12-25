@@ -1,67 +1,142 @@
-"""Which computation fits which tool, with which arguments and which part of the reply.
+"""Which computation fits which tool, with which arguments and which form of the reply.
 
 Without this, a mistyped argument or the wrong field of a reply would go unnoticed, and a
-correct server would be called wrong.
+correct server would be called wrong. The form matters as much: only a reply in exactly the
+known form can be a wrong answer. Prose, half a date or a blank is no answer.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 
-def _field(name: str, **how: str) -> dict[str, Any]:
+def _field(name: str, **how: Any) -> dict[str, Any]:
     return {"from": "structured", "path": [name], **how}
+
+
+def _hex_text(question: dict[str, Any]) -> dict[str, Any]:
+    return {"from": "text", "pattern": f"^([0-9a-f]{{{len(question['expected'])}}})$"}
+
+
+def _with_unit(question: dict[str, Any]) -> dict[str, Any]:
+    unit = question["arguments"]["expression"].split()[-1]
+    number = r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?"
+    return _field("result", pattern=f"^({number}) {unit}$", **{"as": "number"})
 
 
 _DATE_ADD = {"start", "op", "years", "months", "weeks", "days"}
 _CONVERT = {"category", "value", "from", "to"}
 _PAIR = {"a", "b"}
+_DATE = r"^(\d{4}-\d{2}-\d{2})$"
+_WEEKDAY = "^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)$"
 _TEXT = {"from": "text"}
 _NUMBER = _field("result", **{"as": "number"})
-_WITH_UNIT = _field("result", pattern=r"^(\S+) \S+$", **{"as": "number"})
 _UNITS = {"value", "from_unit", "to_unit", "unit_type"}
 _COST = {"password", "salt", "dklen"}
 _HASHES = "md5 sha1 sha256 sha384 sha512 sha3_256 sha3_512 blake2b blake2s"
+_HEX_WORDS = "the text is only the digest in lowercase hex"
+_RESULT = "field result, a number"
+_CONVERTED = "field converted_value, a number"
+_DECLINED = {"declined": {"path": ["error"], "pattern": r"\S"}}
+Read = dict[str, Any] | Callable[[dict[str, Any]], dict[str, Any]]
 
-# (tool, check): the arguments that the check understands, and where the answer is.
-FITS: dict[tuple[str, str], tuple[set[str], dict[str, Any]]] = {
-    ("date_add", "date_add"): (_DATE_ADD, _field("result")),
-    ("date_add", "date_add_weekday"): (_DATE_ADD, _field("weekday")),
-    ("days_between", "days_between"): ({"from", "to", "inclusive"}, _field("days")),
-    ("business_days", "business_days"): ({"start", "end", "holidays"}, _field("business_days")),
-    ("unit_convert", "unit"): (_CONVERT, _field("result")),
-    ("unit_convert", "imperial_gallon"): (_CONVERT, _field("result")),
-    ("unit_convert", "temperature"): (_CONVERT, _field("result")),
-    ("contrast", "contrast"): (_PAIR, _field("ratio")),
-    ("contrast", "contrast_3"): (_PAIR, _field("aaLarge")),
-    ("contrast", "contrast_4.5"): (_PAIR, _field("aaNormal")),
-    ("contrast", "contrast_7"): (_PAIR, _field("aaaNormal")),
-    ("hash_text", "hash"): ({"text", "algorithm"}, _TEXT),
-    ("hash_text", "sha256_text"): ({"text"}, _TEXT),
-    ("verify_hash", "verify_hash"): ({"text", "hash", "algorithm"}, _TEXT),
-    **{(f"hash_{name}", f"hash_{name}"): ({"data"}, _TEXT) for name in _HASHES.split()},
-    ("hash_update", "sha256_parts"): ({"algorithm", "data_parts"}, _TEXT),
-    ("hash_pbkdf2_hmac", "kdf"): (_COST | {"iterations", "hash_name"}, _TEXT),
-    ("hash_scrypt", "kdf"): (_COST | {"n", "r", "p"}, _TEXT),
-    ("calculate", "expression"): ({"expression", "numericType"}, _NUMBER),
-    ("calculate", "fraction"): ({"expression", "numericType"}, _field("result")),
-    ("calculate", "statistics"): ({"expression"}, _NUMBER),
-    ("calculate", "determinant"): ({"expression"}, _NUMBER),
-    ("calculate", "expression_unit"): ({"expression"}, _WITH_UNIT),
-    ("calculate", "expression_temperature"): ({"expression"}, _WITH_UNIT),
-    ("calc_expression", "expression"): ({"expression"}, _field("result")),
-    ("calc_statistics", "statistics"): ({"numbers", "operation"}, _field("result")),
+# (tool, check): the arguments that the check understands, how to read the answer, and the
+# form of the reply in words. The names and forms were read from the published code.
+FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
+    ("date_add", "date_add"): (
+        _DATE_ADD,
+        _field("result", pattern=_DATE),
+        "field result, YYYY-MM-DD",
+    ),
+    ("date_add", "date_add_weekday"): (
+        _DATE_ADD,
+        _field("weekday", pattern=_WEEKDAY),
+        "field weekday, the full English name",
+    ),
+    ("days_between", "days_between"): (
+        {"from", "to", "inclusive"},
+        _field("days"),
+        "field days, a number",
+    ),
+    ("business_days", "business_days"): (
+        {"start", "end", "holidays"},
+        _field("business_days"),
+        "field business_days, a number",
+    ),
+    ("unit_convert", "unit"): (_CONVERT, _field("result"), "field result, a number"),
+    ("unit_convert", "imperial_gallon"): (_CONVERT, _field("result"), "field result, a number"),
+    ("unit_convert", "temperature"): (_CONVERT, _field("result"), "field result, a number"),
+    ("contrast", "contrast"): (_PAIR, _field("ratio"), "field ratio, rounded to two decimals"),
+    ("contrast", "contrast_3"): (_PAIR, _field("aaLarge"), "field aaLarge, true or false"),
+    ("contrast", "contrast_4.5"): (_PAIR, _field("aaNormal"), "field aaNormal, true or false"),
+    ("contrast", "contrast_7"): (_PAIR, _field("aaaNormal"), "field aaaNormal, true or false"),
+    ("hash_text", "hash"): ({"text", "algorithm"}, _hex_text, _HEX_WORDS),
+    ("hash_text", "sha256_text"): ({"text"}, _hex_text, _HEX_WORDS),
+    ("verify_hash", "verify_hash"): (
+        {"text", "hash", "algorithm"},
+        {**_TEXT, "pattern": "^(match|no match)$"},
+        "the text is match or no match",
+    ),
+    **{(f"hash_{n}", f"hash_{n}"): ({"data"}, _hex_text, _HEX_WORDS) for n in _HASHES.split()},
+    ("hash_update", "sha256_parts"): ({"algorithm", "data_parts"}, _hex_text, _HEX_WORDS),
+    ("hash_pbkdf2_hmac", "kdf"): (_COST | {"iterations", "hash_name"}, _hex_text, _HEX_WORDS),
+    ("hash_scrypt", "kdf"): (_COST | {"n", "r", "p"}, _hex_text, _HEX_WORDS),
+    ("calculate", "expression"): ({"expression", "numericType"}, _NUMBER, f"{_RESULT} as text"),
+    ("calculate", "fraction"): (
+        {"expression", "numericType"},
+        _field("result", pattern=r"^(-?\d+/\d+)$"),
+        "field result, numerator/denominator",
+    ),
+    ("calculate", "statistics"): ({"expression"}, _NUMBER, f"{_RESULT} as text"),
+    ("calculate", "determinant"): ({"expression"}, _NUMBER, f"{_RESULT} as text"),
+    **{
+        ("calculate", f"expression_{kind}"): (
+            {"expression"},
+            _with_unit,
+            "field result, the number, a space and the unit as it was asked for",
+        )
+        for kind in ("unit", "temperature")
+    },
+    ("calc_expression", "expression"): ({"expression"}, _field("result"), _RESULT),
+    ("calc_statistics", "statistics"): ({"numbers", "operation"}, _field("result"), _RESULT),
     ("calc_interest", "compound_interest"): (
         {"principal", "rate", "time", "compounds_per_year"},
         _field("final_amount"),
+        "field final_amount, a number",
     ),
-    ("calc_units", "unit"): (_UNITS, _field("converted_value")),
-    ("calc_units", "temperature"): (_UNITS, _field("converted_value")),
-    ("matrix_determinant", "determinant"): ({"matrix"}, _field("determinant")),
-    ("matrix_inverse", "inverse"): ({"matrix"}, _field("result_matrix")),
-    ("verify_numeric", "verified"): ({"value", "closed_form"}, _field("verified")),
+    ("calc_units", "unit"): (_UNITS, _field("converted_value"), _CONVERTED),
+    ("calc_units", "temperature"): (_UNITS, _field("converted_value"), _CONVERTED),
+    ("matrix_determinant", "determinant"): (
+        {"matrix"},
+        _field("determinant"),
+        "field determinant, a number",
+    ),
+    ("matrix_inverse", "inverse"): (
+        {"matrix"},
+        _field("result_matrix"),
+        "field result_matrix, a list of rows",
+    ),
+    ("verify_numeric", "verified"): (
+        {"value", "closed_form"},
+        _field("verified", **_DECLINED),
+        "field verified, true or false, and field error when it could not check",
+    ),
     ("verify_numeric", "closed_form"): (
         {"value", "closed_form"},
-        _field("reeval", **{"as": "number"}),
+        _field("reeval", **{"as": "number"}, **_DECLINED),
+        "field reeval, a number as text, and field error when it could not check",
     ),
 }
+
+
+def expected_read(question: dict[str, Any]) -> dict[str, Any]:
+    """How the answer to this question must be read."""
+    read = FITS[question["tool"], question["check"]][1]
+    return read(question) if callable(read) else read
+
+
+def form_sentence(question: dict[str, Any], version: str) -> str:
+    """What the rule of a question must say about the form of the reply."""
+    form = FITS[question["tool"], question["check"]][2]
+    return f"Form: {form}, as in the published {version} code."
