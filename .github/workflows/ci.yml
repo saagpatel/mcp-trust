@@ -22,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          persist-credentials: false
           # Evidence verification resolves the recorded source commit and hashes
           # its blobs, so CI must retain the referenced history.
           fetch-depth: 0
