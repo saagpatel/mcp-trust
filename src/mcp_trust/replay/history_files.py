@@ -98,8 +98,8 @@ _WORKING = re.compile(r".+\.building-(\d+)-\d+")
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+    except (ProcessLookupError, OverflowError, ValueError):
+        return False  # no such process (a number too large for a pid is no process either)
     except OSError:
         return True  # exists but is not ours to signal
     return True
@@ -174,6 +174,10 @@ def write_history(
             ) from None
         _fsync_dir(out_dir.parent)
     except BaseException:
+        try:
+            os.chmod(sibling, 0o700)  # it may carry the output's mode; make it removable
+        except OSError:
+            pass
         shutil.rmtree(sibling, ignore_errors=True)
         raise
     return history

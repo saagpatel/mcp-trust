@@ -13,8 +13,29 @@
   const PAGE = 100;
   const BASE = '/boom/';
   let H, G, C, pos, view, token = 0, k = 0, selected = -1, queued = false, opener = null, timer = null;
+  let table = [];
   const files = new Map();
   const topIds = new Set();
+  // Control and format characters (right-to-left marks and the like) would reorder or hide text:
+  // show each one as <U+XXXX> instead.
+  const visible = (s) =>
+    String(s).replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (c) => `<U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}>`);
+  const nameEl = (text) => {
+    const e = make('span', 'name', visible(text));
+    e.title = visible(text);
+    return e;
+  };
+  const isInt = (v) => Number.isInteger(v);
+  const intArray = (a, n) => Array.isArray(a) && a.length === n && a.every(isInt);
+  function check(h) {
+    if (!h || h.schema !== 1 || !Array.isArray(h.frames) || h.frames.length < 1) return false;
+    const n = h.frames.length;
+    if (!h.frames.every((f) => f && typeof f.t === 'string' && !Number.isNaN(Date.parse(f.t)))) return false;
+    if (!h.total || !intArray(h.total.c, n) || !intArray(h.total.a, n) || !intArray(h.total.d, n)) return false;
+    if (!intArray(h.publishers, n) || !intArray(h.other_publishers, n)) return false;
+    if (!Array.isArray(h.groups) || h.groups.length < 1) return false;
+    return h.groups.every((g) => g && typeof g.id === 'string' && intArray(g.a, n) && intArray(g.d, n));
+  }
   const canvas = $('bubbles');
   const ctx = canvas.getContext('2d');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -23,8 +44,8 @@
     new Date(iso).toLocaleDateString('en-US', { timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric' });
   const when = (f) =>
     f.partial
-      ? `${day(f.t)}, ${f.t.slice(11, 16)} UTC (partial week, the time of the read)`
-      : `Sunday ${day(f.t)}, 00:00 UTC`;
+      ? `${day(f.t)}, ${f.t.slice(11, 16)} (partial week, the time of the read)`
+      : `Sunday ${day(f.t)}, 00:00`;
 
   function layout() {
     const peaks = C.map((a) => a.reduce((m, v) => Math.max(m, v), 0));
@@ -101,32 +122,74 @@
     return b;
   }
 
+  function buildTable() {
+    const body = $('top').querySelector('tbody');
+    table = G.map((g, i) => {
+      const last = i === G.length - 1;
+      const th = make('th', null);
+      th.setAttribute('scope', 'row');
+      const label = last ? make('span', 'name', '') : nameEl(g.id);
+      th.append(label);
+      const cells = ['c', 'a', 'd'].map((kind) => {
+        const button = make('button', 'num', '0');
+        button.type = 'button';
+        const zero = make('span', 'zero', '0');
+        const td = make('td', 'n', button, zero);
+        return { kind, button, zero, td, shown: -1 };
+      });
+      const tr = make('tr', '', th, ...cells.map((c) => c.td));
+      cells[0].button.addEventListener('click', () => openRows('present', i, cells[0].button));
+      cells[1].button.addEventListener('click', () => openRows('arrived', i, cells[1].button));
+      cells[2].button.addEventListener('click', () => openRows('left', i, cells[2].button));
+      body.append(tr);
+      return { tr, label, cells, last, name: last ? '' : visible(g.id), shown: '' };
+    });
+  }
+
+  function updateTable() {
+    const had = $('top').contains(document.activeElement);
+    const wording = { c: 'servers listed by', a: 'servers arrived for', d: 'servers left for' };
+    const order = [];
+    G.forEach((g, i) => {
+      const t = table[i];
+      const values = { c: C[i][k], a: g.a[k], d: g.d[k] };
+      const live = values.c > 0 || values.a > 0 || values.d > 0;
+      t.tr.hidden = !live;
+      if (!live) return;
+      order.push(i);
+      const label = t.last ? `Other publishers (${fmt(H.other_publishers[k])}), together` : t.name;
+      if (t.shown !== label) {
+        t.shown = label;
+        if (t.last) t.label.textContent = label;
+      }
+      t.tr.className = i === selected ? 'sel' : '';
+      for (const cell of t.cells) {
+        const v = values[cell.kind];
+        if (cell.shown !== v) {
+          cell.shown = v;
+          cell.button.textContent = fmt(v);
+          cell.button.setAttribute('aria-label', `${fmt(v)} ${wording[cell.kind]} ${label}. Open the rows.`);
+        }
+        cell.button.hidden = v === 0;
+        cell.zero.hidden = v !== 0;
+      }
+    });
+    order.sort((x, y) => C[y][k] - C[x][k] || x - y);
+    $('top').querySelector('tbody').append(...order.map((i) => table[i].tr));
+    if (had && !$('top').contains(document.activeElement)) focusTable();
+  }
+
   function render() {
     queued = false;
     const f = H.frames[k];
     $('when').textContent = when(f);
     $('week').setAttribute('aria-valuetext', when(f));
     $('week').value = String(k);
-    const total = $('total');
-    total.replaceChildren(numberButton(H.total.c[k], 'servers listed', () => focusTable()));
+    $('total').replaceChildren(numberButton(H.total.c[k], 'servers listed', () => focusTable()));
     $('arrived').replaceChildren(numberButton(H.total.a[k], 'servers arrived', (b) => openRows('arrived', null, b)));
     $('left').replaceChildren(numberButton(H.total.d[k], 'servers left', (b) => openRows('left', null, b)));
-    const order = G.map((_, i) => i).filter((i) => C[i][k] > 0).sort((a, b) => C[b][k] - C[a][k]);
-    const body = $('top').querySelector('tbody');
-    body.replaceChildren();
-    for (const i of order.slice(0, 12)) {
-      const name = i === G.length - 1 ? `Everyone else (${fmt(H.other_publishers)} publishers)` : G[i].id;
-      const row = make('tr', i === selected ? 'sel' : '', make('th', null, name));
-      row.firstChild.setAttribute('scope', 'row');
-      const cells = [
-        numberButton(C[i][k], `servers listed by ${name}`, (b) => openRows('present', i, b)),
-        G[i].a[k] ? numberButton(G[i].a[k], `arrived for ${name}`, (b) => openRows('arrived', i, b)) : '0',
-        G[i].d[k] ? numberButton(G[i].d[k], `left for ${name}`, (b) => openRows('left', i, b)) : '0',
-      ];
-      for (const c of cells) row.append(make('td', 'n', c));
-      body.append(row);
-    }
-    canvas.setAttribute('aria-label', `Publisher bubbles for ${when(f)}: ${fmt(H.total.c[k])} servers.`);
+    updateTable();
+    canvas.setAttribute('aria-label', `Publisher bubbles for ${when(f)}: ${fmt(H.total.c[k])} servers. The same numbers are in the table below.`);
     draw();
   }
 
@@ -141,8 +204,8 @@
 
   function focusTable() {
     const t = $('top');
-    t.scrollIntoView({ block: 'start' });
-    t.focus();
+    t.focus({ preventScroll: true });
+    t.scrollIntoView({ block: 'nearest' });
   }
 
   async function load(path) {
@@ -173,7 +236,7 @@
     const head = $('rows-title');
     const list = $('rows-list');
     const more = $('rows-more');
-    const who = i === null ? 'everyone' : G[i].id;
+    const who = i === null ? 'everyone' : i === G.length - 1 ? 'the other publishers' : visible(G[i].id);
     const f = H.frames[k0];
     list.replaceChildren();
     more.hidden = true;
@@ -185,7 +248,7 @@
     try {
       if (kind === 'present') {
         if (i === G.length - 1) {
-          head.textContent = `${fmt(C[i][k0])} servers from ${fmt(H.other_publishers)} smaller publishers`;
+          head.textContent = `${fmt(C[i][k0])} servers from ${fmt(H.other_publishers[k0])} other publishers, ${when(f)}`;
           $('rows-note').textContent = 'Their names are in the weekly lists of arrivals and departures. Use the arrived and left numbers.';
           return;
         }
@@ -207,7 +270,7 @@
     }
     let shown = 0;
     const next = () => {
-      for (const [name, note] of rows.slice(shown, shown + PAGE)) list.append(make('li', null, make('span', 'name', name), ` ${note}`));
+      for (const [name, note] of rows.slice(shown, shown + PAGE)) list.append(make('li', null, nameEl(name), ` ${note}`));
       shown = Math.min(rows.length, shown + PAGE);
       more.hidden = shown >= rows.length;
       more.textContent = `Show ${Math.min(PAGE, rows.length - shown)} more`;
@@ -220,7 +283,8 @@
   function closeRows() {
     token++;
     $('rows').hidden = true;
-    if (opener && document.contains(opener)) opener.focus();
+    if (opener && document.contains(opener) && !opener.hidden && !opener.closest('[hidden]')) opener.focus();
+    else focusTable();
     opener = null;
   }
 
@@ -232,6 +296,12 @@
   }
 
   function init(history) {
+    $('loading').hidden = true;
+    if (!check(history)) {
+      $('error').textContent = 'The history file is not in the expected shape, so nothing is shown.';
+      $('error').hidden = false;
+      return;
+    }
     H = history;
     G = H.groups;
     const n = H.frames.length;
@@ -275,9 +345,14 @@
     });
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', draw);
     new ResizeObserver(() => fit()).observe(canvas);
+    buildTable();
     layout();
     const a = H.frames[0], z = H.frames[n - 1];
     $('span').textContent = `From ${fmt(H.total.c[0])} servers on ${day(a.t)} to ${fmt(H.total.c[n - 1])} on ${day(z.t)}.`;
+    if (z.partial && n > 1) {
+      const hours = Math.round((Date.parse(z.t) - Date.parse(H.frames[n - 2].t)) / 3600000);
+      $('last-step').textContent = `The last step is a partial week. It covers only ${Math.floor(hours / 24)} days and ${hours % 24} hours.`;
+    }
     $('ready').hidden = false;
     fit();
     render();
@@ -286,5 +361,5 @@
   fetch(`${BASE}history.json`)
     .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
     .then(init)
-    .catch(() => { $('error').hidden = false; });
+    .catch(() => { $('loading').hidden = true; $('error').textContent = 'The history file could not be loaded.'; $('error').hidden = false; });
 })();
