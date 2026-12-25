@@ -105,3 +105,17 @@ def test_a_good_run_loads_and_a_folder_without_metadata_does_not(tmp_path: Path)
     (folder / "meta.json").unlink()
     with pytest.raises(CollectError, match="not a snapshot"):
         read_run(folder)
+
+
+def test_deeply_nested_json_is_a_refusal_not_a_crash(tmp_path: Path) -> None:
+    deep = "[" * 100_000 + "]" * 100_000
+    folder = make_run(tmp_path)
+    (folder / "meta.json").write_text(deep)
+    with pytest.raises(CollectError):
+        read_run(folder)
+    (tmp_path / "x").mkdir()
+    other = make_run(tmp_path / "x")
+    with gzip.open(other / "rows.jsonl.gz", "wt") as handle:
+        handle.write(deep + "\n")
+    with pytest.raises(CollectError):
+        read_run(other)
