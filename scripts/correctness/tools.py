@@ -7,6 +7,7 @@ known form can be a wrong answer. Prose, half a date or a blank is no answer.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -25,6 +26,54 @@ def _with_unit(question: dict[str, Any]) -> dict[str, Any]:
     return _field("result", pattern=f"^({number}) {unit}$", **{"as": "number"})
 
 
+def _audit(*path: str | int, **how: Any) -> tuple[set[str], dict[str, Any]]:
+    return {"colors", "background"}, {"from": "json", "path": list(path), **how}
+
+
+def _all_three(question: dict[str, Any]) -> dict[str, Any]:
+    kinds = ("protan", "deutan", "tritan")
+    shown = ", ".join(f"{kind}: #[0-9a-f]{{6}}" for kind in kinds)
+    data = ",".join(f'"{kind}":"#[0-9a-f]{{6}}"' for kind in kinds)
+    return {
+        "from": "text",
+        "pattern": '"(protan|deutan|tritan)":"(#[0-9a-f]{6})"',
+        "all": True,
+        "whole": rf"^#[0-9a-f]{{6}} -> {shown}\n\n\{{{data}\}}$",
+    }
+
+
+def _found(*path: str | int, **how: Any) -> dict[str, Any]:
+    return {"from": "structured", "path": ["data", "patterns", 0, *path], **how}
+
+
+def _match_lines(question: dict[str, Any]) -> dict[str, Any]:
+    count = re.compile(question["arguments"]["pattern"]).groups
+    values = rf"(?:[^,\n]*, ){{{count - 1}}}[^,\n]*"
+    groups, shown = (f" groups: ({values})", f" groups: {values}") if count else ("", "")
+    line = rf'Match(?: \d+)?: "[^"]*" at index \d+{shown}'
+    return {
+        "from": "text",
+        "pattern": rf'"([^"]*)" at index (\d+){groups}',
+        "all": True,
+        "whole": rf"^(?:{line}(?:\n{line})*|No matches found\.)$",
+    }
+
+
+def _replaced(question: dict[str, Any]) -> dict[str, Any]:
+    """Characters that can be there, a letter or digit last, as long as the input or the answer."""
+    text = question["arguments"]["test_string"]
+    letters = "".join(sorted({*text, *question["arguments"]["replacement"]} - {"-"}))
+    if set(letters) & set("\\]^"):
+        raise ValueError("choose a text without \\, ] and ^")
+    lengths = sorted({len(text), len(question["expected"])})
+    forms = "|".join(f"[{letters}-]{{{length - 1}}}\\w" for length in lengths)
+    return {"from": "text", "pattern": f"^({forms})$"}
+
+
+def _pattern_text(question: dict[str, Any]) -> dict[str, Any]:
+    return _found("pattern", pattern=rf"^(\S{{{len(question['expected'])}}})$")
+
+
 _DATE_ADD = {"start", "op", "years", "months", "weeks", "days"}
 _CONVERT = {"category", "value", "from", "to"}
 _PAIR = {"a", "b"}
@@ -39,6 +88,12 @@ _HEX_WORDS = "the text is only the digest in lowercase hex"
 _RESULT = "field result, a number"
 _CONVERTED = "field converted_value, a number"
 _DECLINED = {"declined": {"path": ["error"], "pattern": r"\S"}}
+_REGEX = {"pattern", "flags", "test_string"}
+_SOURCE = {"content", "format"}
+_UNDECIDED = {
+    "path": ["data", "patterns", 0, "redos", "reason"],
+    "pattern": "^(?:not decided|Pattern is invalid)",
+}
 Read = dict[str, Any] | Callable[[dict[str, Any]], dict[str, Any]]
 
 # (tool, check): the arguments that the check understands, how to read the answer, and the
@@ -126,6 +181,80 @@ FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
         {"value", "closed_form"},
         _field("reeval", **{"as": "number"}, **_DECLINED),
         "field reeval, a number as text, and field error when it could not check",
+    ),
+    ("simulateColor", "simulated"): (
+        {"color", "type", "severity"},
+        {
+            **_TEXT,
+            "pattern": r"^#[0-9a-f]{6} -> (#[0-9a-f]{6}) \(as seen with (?:prot|deut|trit)an\)$",
+        },
+        "the text is #rrggbb -> #rrggbb (as seen with the type)",
+    ),
+    ("compareVision", "all_three"): (
+        {"color"},
+        _all_three,
+        "a line of text, a blank line and an object with #rrggbb per type",
+    ),
+    ("audit_palette", "first_contrast"): (
+        *_audit("contrast", 0, "ratio"),
+        "the text is JSON with contrast[0].ratio, a number that is not rounded",
+    ),
+    **{
+        ("audit_palette", f"closest_{vision}"): (
+            *_audit("perVision", index, "minDeltaE"),
+            f"the text is JSON with perVision[{index}].minDeltaE, a number that is not rounded",
+        )
+        for index, vision in enumerate(("normal", "deutan", "protan", "tritan"))
+    },
+    ("audit_palette", "palette_verdict"): (
+        *_audit("verdict", pattern="^(pass|fail)$"),
+        "the text is JSON with verdict, pass or fail",
+    ),
+    ("test_regex", "matches"): (
+        _REGEX,
+        _match_lines,
+        'one line per match, Match 1: "text" at index 0, or No matches found.',
+    ),
+    ("test_regex", "matches_groups"): (
+        _REGEX,
+        _match_lines,
+        'one line per match, Match 1: "text" at index 0 groups: a, b, or No matches found.',
+    ),
+    ("replace_regex", "replace"): (
+        _REGEX | {"replacement"},
+        _replaced,
+        "the text is only the string after replacing",
+    ),
+    ("validate_regex", "valid"): (
+        {"pattern"},
+        {**_TEXT, "pattern": "^(✓ Valid|✗ Invalid)(?: regex pattern|: .+)$"},
+        "the text is ✓ Valid regex pattern, or ✗ Invalid: and a reason",
+    ),
+    ("extract_patterns", "first_pattern"): (
+        _SOURCE,
+        _pattern_text,
+        "field data.patterns[0].pattern, the pattern without quotes",
+    ),
+    ("extract_patterns", "first_line"): (
+        _SOURCE,
+        _found("line"),
+        "field data.patterns[0].line, a number",
+    ),
+    ("extract_patterns", "first_column"): (
+        _SOURCE,
+        _found("column"),
+        "field data.patterns[0].column, a number, for the place where the call begins",
+    ),
+    ("extract_patterns", "explodes"): (
+        _SOURCE,
+        _found("redos", "detected", declined=_UNDECIDED),
+        "field data.patterns[0].redos.detected, true or false, and a reason that says when "
+        "it was not decided",
+    ),
+    ("extract_patterns", "distinct"): (
+        _SOURCE,
+        {"from": "structured", "path": ["meta", "count"]},
+        "field meta.count, a number",
     ),
 }
 
