@@ -18,7 +18,7 @@
    "status": "not tested"
   }
  },
- "schema": "McpTrustSideBySideReceiptV1",
+ "schema": "McpTrustSideBySideReceiptV2",
  "server_id": "made-up-no-tools",
  "source": "made-up",
  "tool_count": 0

@@ -5,8 +5,10 @@ server and never touches the network: it builds the tool models from the saved
 JSON and runs the scanner's own analyzer and scorer. Prints one JSON object.
 """
 
+import hashlib
 import importlib.metadata
 import json
+import platform
 import sys
 
 
@@ -39,12 +41,20 @@ def main(path: str) -> None:
                 output_schema=t.get("outputSchema"),
             )
         )
+    digest = hashlib.sha256(
+        json.dumps(raw["tools"], sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
     permissions = PermissionAnalyzer().analyze_server(tools)
     risk = RiskScorer().score_server(permissions)
     print(
         json.dumps(
             {
                 "scanner_version": importlib.metadata.version("mcp-audits"),
+                "input_sha256": digest,
+                "python": platform.python_version(),
+                "dependencies": {
+                    d.metadata["Name"]: d.version for d in importlib.metadata.distributions()
+                },
                 "dimensions": {
                     "file_access": risk.file_access,
                     "network_access": risk.network_access,
