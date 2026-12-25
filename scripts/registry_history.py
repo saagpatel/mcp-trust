@@ -18,7 +18,14 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mcp_trust.replay.collector import DEFAULT_DIR, CollectError, collect, read_run
+from mcp_trust.replay.collector import (
+    DEFAULT_DIR,
+    Busy,
+    CollectError,
+    collect,
+    describe,
+    read_run,
+)
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
 from mcp_trust.replay.history import HistoryError
 from mcp_trust.replay.page import write_page
@@ -52,6 +59,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "weekly":
         try:
             return run_weekly(args.dir, list(CHECKS))
+        except Busy as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 6
         except (CollectError, HistoryError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 5
@@ -83,9 +93,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"refused: {exc}", file=sys.stderr)
             return 5
     if args.command == "collect":
-        outcome = collect(args.dir)
-        state = "complete" if outcome.complete else f"incomplete ({outcome.reason})"
-        print(f"{state}: {outcome.pages} pages, {outcome.rows} rows, folder {outcome.run_dir}")
+        try:
+            outcome = collect(args.dir)
+        except Busy as exc:
+            print(f"not started: {exc}", file=sys.stderr)
+            return 6
+        except CollectError as exc:
+            print(f"refused: {exc}", file=sys.stderr)
+            return 5
+        print(describe(outcome, args.dir))
         return 0 if outcome.complete else 3
     return 2
 

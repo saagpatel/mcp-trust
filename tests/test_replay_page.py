@@ -103,3 +103,9 @@ def test_only_the_boom_path_may_run_scripts() -> None:
         assert ("script-src 'self'" in value) == source.startswith("/boom")
         assert "script-src 'none'" in value or source.startswith("/boom")
         assert "connect-src 'self'" in value and "unsafe-eval" not in value
+||||||| 09a1dc1
+
+
+def test_the_page_builder_refuses_to_overwrite_an_existing_boom_folder(built: Path) -> None:
+    with pytest.raises(FileExistsError):
+        write_page(built.parent.parent / "data", built.parent)
