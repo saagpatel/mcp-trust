@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import signal
 import subprocess
@@ -18,6 +19,7 @@ from mcp_trust.regrade import runner
 
 FIX = Path(__file__).parent / "fixtures" / "regrade"
 CLOCK = FIX / "raw-made-up-clock.json"
+PINS = ["--old", "mcp-audits==3.0.0", "--new", "mcp-audits==3.0.0"]
 GOOD = {
     "scanner_version": "3.0.0",
     "dimensions": dict.fromkeys(DANGER_DIMENSIONS, 1.0),
@@ -60,6 +62,7 @@ def test_uv_runner_passes_only_needed_environment_and_never_builds(
     assert argv[:5] == ["run", "--no-project", "--isolated", "--no-build", "--with"]
     assert "--offline" in argv and "-I" in argv
     assert out["requirement_sha256"] == hashlib.sha256(b"wheel bytes").hexdigest()
+    assert out["requirement"] == wheel.name
 
 
 def test_a_timeout_ends_the_whole_process_group(
@@ -94,10 +97,70 @@ def test_cli_never_overwrites_goes_on_after_a_bad_list_and_exits_nonzero(
     bad = tmp_path / "bad.json"
     bad.write_text("{}", encoding="utf-8")
     out = tmp_path / "out"
-    code = runner.main([str(bad), str(CLOCK), "--out", str(out)])
+    code = runner.main([str(bad), str(CLOCK), "--out", str(out), *PINS])
     assert code == 1 and (out / "made-up-clock.json").exists()
     assert "FAILED bad.json" in capsys.readouterr().out
     before = (out / "made-up-clock.json").read_bytes()
-    assert runner.main([str(CLOCK), "--out", str(out)]) == 1
+    assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 1
     assert (out / "made-up-clock.json").read_bytes() == before
-    assert runner.main([str(CLOCK), "--out", str(tmp_path / "fresh")]) == 0
+    assert runner.main([str(CLOCK), "--out", str(tmp_path / "fresh"), *PINS]) == 0
+
+
+def test_a_gradable_list_with_no_scanner_result_fails_and_writes_no_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def broken(path: Path) -> dict[str, Any]:
+        raise RuntimeError("worker exited 1")
+
+    monkeypatch.setattr(runner, "uv_runner", lambda req, **k: broken)
+    out = tmp_path / "out"
+    assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 1
+    assert not (out / "made-up-clock.json").exists()
+    assert "no result from scanner run" in capsys.readouterr().out
+    monkeypatch.setattr(runner, "uv_runner", lambda req, **k: fake_runner(GOOD))
+    assert runner.main([str(CLOCK), "--out", str(out), *PINS]) == 0  # a retry is not blocked
+    assert (out / "made-up-clock.json").exists()
+
+
+def test_a_list_that_cannot_be_graded_still_gets_its_not_tested_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "uv_runner", lambda req, **k: fake_runner(GOOD))
+    out = tmp_path / "out"
+    never = FIX / "raw-made-up-never-ran.json"
+    assert runner.main([str(never), "--out", str(out), *PINS]) == 0
+    written = json.loads((out / "made-up-never-ran.json").read_text(encoding="utf-8"))
+    assert {r["status"] for r in written["runs"].values()} == {h.NOT_TESTED}
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+def test_a_signal_ends_the_scanner_process_group_too(tmp_path: Path, sig: signal.Signals) -> None:
+    pidfile = tmp_path / "child.pid"
+    bin_dir = fake_uv(
+        tmp_path,
+        "import subprocess, time\n"
+        f"c = subprocess.Popen(['sleep', '60']); open({str(pidfile)!r}, 'w').write(str(c.pid))\n"
+        "time.sleep(60)\n",
+    )
+    code = (
+        "from pathlib import Path\n"
+        "from mcp_trust.regrade import runner\n"
+        f"runner.uv_runner('mcp-audits==3.0.0')(Path({str(CLOCK)!r}))\n"
+    )
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    parent = subprocess.Popen(["python3", "-c", code], env=env, start_new_session=True)  # noqa: S603, S607
+    for _ in range(100):
+        if pidfile.exists() and pidfile.read_text():
+            break
+        time.sleep(0.1)
+    child = int(pidfile.read_text())
+    parent.send_signal(sig)
+    parent.wait(timeout=15)
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        time.sleep(0.1)
+    os.kill(child, signal.SIGKILL)
+    raise AssertionError("the scanner's child survived the signal")

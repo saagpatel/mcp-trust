@@ -12,10 +12,29 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from mcp_trust.regrade.harness import RawListError, Runner, side_by_side
+from mcp_trust.regrade.harness import (
+    NOT_TESTED,
+    RawListError,
+    Runner,
+    load_raw,
+    side_by_side,
+    untested_reason,
+)
 
 WORKER = Path(__file__).parent / "assets" / "scan_worker.py"
 _ENV_KEEP = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR")
+
+
+def _raise_on_sigterm() -> Any:
+    """Turn SIGTERM into KeyboardInterrupt while a scanner runs (main thread only)."""
+
+    def stop(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    try:
+        return signal.signal(signal.SIGTERM, stop)
+    except ValueError:  # not the main thread
+        return None
 
 
 def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False) -> Runner:
@@ -45,20 +64,39 @@ def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False
                 env=env,
                 start_new_session=True,
             )
+            previous = _raise_on_sigterm()
             try:
                 stdout, _ = proc.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired:
+            except BaseException:  # timeout, Ctrl-C, SIGTERM: end the whole process group
                 os.killpg(proc.pid, signal.SIGKILL)
-                proc.communicate()
+                proc.wait()
                 raise
+            finally:
+                if previous is not None:
+                    signal.signal(signal.SIGTERM, previous)
         if proc.returncode != 0:
             raise RuntimeError(f"scanner worker exited {proc.returncode}")
         out = json.loads(stdout)
         if not isinstance(out, dict):
             raise RuntimeError("scanner worker printed no object")
-        return {**out, "requirement": requirement, "requirement_sha256": wheel_sha}
+        # Only the file name of a local wheel is recorded, never its path on this machine.
+        shown = wheel.name if wheel_sha else requirement
+        return {**out, "requirement": shown, "requirement_sha256": wheel_sha}
 
     return run
+
+
+def _refuse_missing_results(path: Path, receipt: Mapping[str, Any]) -> None:
+    """A list that could be graded but has a scanner without a result is a failed run.
+
+    Such a receipt is not written, so a retry can write it. A list that is
+    not gradable (the server never ran, no tools) is a real "not tested" and is written.
+    """
+    if untested_reason(load_raw(path)) is not None:
+        return
+    missing = [k for k, run in receipt["runs"].items() if run["status"] == NOT_TESTED]
+    if missing:
+        raise RuntimeError(f"no result from scanner run(s): {', '.join(sorted(missing))}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -81,10 +119,11 @@ def main(argv: list[str] | None = None) -> int:
     for path in args.raw:
         try:
             result = side_by_side(path, runners)
+            _refuse_missing_results(path, result)
             target = args.out / f"{result['server_id']}.json"
             with target.open("x", encoding="utf-8") as handle:  # never overwrite a receipt
                 handle.write(json.dumps(result, indent=1, sort_keys=True) + "\n")
-        except (RawListError, FileExistsError, OSError, ValueError) as exc:
+        except (RawListError, FileExistsError, OSError, ValueError, RuntimeError) as exc:
             print(f"FAILED {path.name}: {type(exc).__name__}: {exc}")
             failed += 1
             continue
