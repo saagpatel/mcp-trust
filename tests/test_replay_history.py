@@ -253,15 +253,17 @@ def test_cli_refuses_a_truncated_read_and_builds_a_complete_one(tmp_path: Path) 
     rows = [row("a/x", "2026-01-01T00:00:00Z")]
     import gzip
 
-    data = tmp_path / "registry-x.jsonl.gz"
+    run_dir = tmp_path / "registry-x"
+    run_dir.mkdir()
+    data = run_dir / "rows.jsonl.gz"
     with gzip.open(data, "wt") as handle:
         handle.write(json.dumps(rows[0]) + "\n")
-    meta_path = tmp_path / "registry-x.meta.json"
+    meta_path = run_dir / "meta.json"
     meta_path.write_text(json.dumps({**META, "rows": 1, "complete": False}))
-    assert cli.main(["compare", "--meta", str(meta_path)]) == 5
-    assert cli.main(["build", "--meta", str(meta_path), "--out", str(tmp_path / "o")]) == 5
+    assert cli.main(["compare", "--run", str(run_dir)]) == 5
+    assert cli.main(["build", "--run", str(run_dir), "--out", str(tmp_path / "o")]) == 5
     meta_path.write_text(json.dumps({**META, "rows": 1}))
-    assert cli.main(["build", "--meta", str(meta_path), "--out", str(tmp_path / "o")]) == 0
+    assert cli.main(["build", "--run", str(run_dir), "--out", str(tmp_path / "o")]) == 0
     assert (tmp_path / "o" / "history.json").exists()
 
 

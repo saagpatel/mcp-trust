@@ -28,7 +28,7 @@ from typing import Any
 SCHEMA = 1
 HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
 TOP_PUBLISHERS = 200
-READ_WINDOW = timedelta(days=2)  # longest a single read may run (resume limit is 36 hours)
+READ_WINDOW = timedelta(days=2)  # a read takes under an hour; allow slack
 OTHERS = "(everyone else)"
 
 

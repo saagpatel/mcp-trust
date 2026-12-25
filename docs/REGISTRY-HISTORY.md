@@ -8,16 +8,18 @@ the machine and out of git.
 
 1. Reads `/v0.1/servers` with deleted entries included: 100 per page, one request at a
    time, a short pause, and backoff on errors. It contacts no listed server.
-2. Saves `registry-<time>.jsonl.gz` and `registry-<time>.meta.json` in
-   `~/Library/Application Support/mcp-trust/census/`. The meta file holds the page count,
-   start and end time, and a `complete` flag.
+2. Saves it in a new folder, `registry-<time>/`, under
+   `~/Library/Application Support/mcp-trust/census/`. The folder holds `rows.jsonl.gz`,
+   written and renamed first, and `meta.json` (page count, start and end time, and a
+   `complete` flag), written last. A folder without `meta.json` is not a snapshot. Each run
+   has its own folder and never writes over an older one. A lock allows one run at a time.
 3. Only when `complete` is true: rebuilds `history-latest/` (history, row files and the
    two-date check), then compares with the newest earlier complete copy and writes
    `changes-<time>.md`.
 
 A read that stops early is marked `complete: false`. It is never rebuilt, never checked
-and never compared. An unfinished read resumes from its saved cursor if it is under 36
-hours old. An older one is set aside (files end in `.abandoned`) and a new read starts.
+and never compared. The next run deletes any folder that has no
+`meta.json` and starts from page one.
 
 Exit codes: 0 done, 3 incomplete read, 5 refused input.
 
@@ -25,7 +27,7 @@ Exit codes: 0 done, 3 incomplete read, 5 refused input.
 
     uv run --no-sync python scripts/registry_history.py weekly
 
-A full read takes about 45 minutes. Stop it any time and run it again to resume.
+A full read takes about 40 minutes. If it is stopped, run it again; it starts from page one.
 
 ## Turn it on (changes this Mac)
 
