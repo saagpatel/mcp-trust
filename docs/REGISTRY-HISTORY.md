@@ -44,12 +44,13 @@ are gone. The registry keeps deleted servers in its list, so both normally stay.
 then remains the one to compare with.
 
 The earlier copy is chosen once, before anything is fetched. A copy is passed over only when its own
-`meta.json` says why: another registry, an older format, an incomplete read, or a start in the future
-(this one is named). Anything else that looks like a copy and cannot be understood is named. The rows are opened from
-the newest copy on until one can be read, and those that cannot are named too.
-When there is no usable copy beside it, the new read is incomplete, because nothing can check it:
-move what is named to another folder and read again. When the chosen copy is moved or changed before
-the note is written, the job stops with a message and writes no note.
+`meta.json` says why: another registry, an older format or an incomplete read. Anything else that
+looks like a copy and cannot be used is named, also one whose start lies in the future. The rows are
+opened from the newest copy on until one can be read, so damage in an older copy is not noticed.
+When there are copies and none can be used, the job stops before it fetches anything (exit 5),
+because nothing could check the new read: move what is named to another folder and run again. When
+the chosen copy is moved or changed before the note is written, the job stops with a message and
+writes no note.
 
 Copies made before this rule (format 3) can still be read, but nothing is checked
 against them: the first complete read in format 4 starts the comparison, and its note says "No

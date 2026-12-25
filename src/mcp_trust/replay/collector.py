@@ -2,9 +2,10 @@
 
 Reads only the registry's public list endpoint, one request at a time, with a
 pause between requests and backoff on errors inside the run. No listed server is
-contacted. Deleted entries are included. A run that breaks off is marked incomplete (or,
-if it left no metadata, it is only counted and reported), and the next run starts from page
-one in a new folder. Nothing in this module deletes anything.
+contacted. Deleted entries are included. A run that breaks off is marked incomplete, and the
+next run starts from page one in a new folder. A killed run leaves no metadata: without
+finished rows its folder is only counted and reported, with them it is a copy that cannot be
+used. Nothing in this module deletes anything.
 
 Each run has its own folder under the lock and never writes over an older one. The
 data file is finished and renamed first; the metadata that says "complete" is
@@ -84,11 +85,10 @@ class Baseline:
 
     folder: Path | None = None
     digest: str = ""
-    # Everything that may be an earlier copy, newest first, the chosen one included.
+    # The chosen copy and all older ones, newest first. The older ones were not opened.
     copies: tuple[Path, ...] = ()
-    # What looks like a copy and cannot be used, and copies from the future, one line each.
+    # What looks like a copy and cannot be used, one line each.
     unusable: tuple[str, ...] = ()
-    future: tuple[str, ...] = ()
 
     def load(self) -> Run | None:
         """The rows of the chosen copy, exactly as they were when it was chosen."""
@@ -159,7 +159,7 @@ def describe(outcome: Outcome, out_dir: Path) -> str:
     if outcome.skipped:
         text += f"; {outcome.skipped} entries were unusable"
     baseline = outcome.baseline
-    text += "".join(f"\n{line}" for line in (*baseline.unusable, *baseline.future))
+    text += "".join(f"\n{line}" for line in baseline.unusable)
     if outcome.unfinished:
         shown = ", ".join(outcome.unfinished[:10])
         more = f" and {len(outcome.unfinished) - 10} more" if len(outcome.unfinished) > 10 else ""
@@ -216,12 +216,16 @@ def _start_of_copy(folder: Path, source: str) -> datetime | None:
 
 
 def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
-    """Look at every copy once, before anything is fetched, and take the newest usable one."""
+    """Look at every copy once, before anything is fetched, and take the newest usable one.
+
+    Copies without a single usable one are an error: nothing could check the new read.
+    """
     copies: list[tuple[datetime, str, Path]] = []
     unusable: list[str] = []
-    future: list[str] = []
     for folder in sorted(out_dir.iterdir()):
-        if not RUN_NAME.fullmatch(folder.name) and not os.path.exists(folder / META_NAME):
+        if not RUN_NAME.fullmatch(folder.name) and not any(
+            os.path.exists(folder / name) for name in (META_NAME, DATA_NAME)
+        ):
             continue
         try:
             started = _start_of_copy(folder, source)
@@ -235,21 +239,24 @@ def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
                 f"a run with this start time exists already: {folder.name}; nothing was fetched"
             )
         if started > now:
-            future.append(f"copy {folder.name} is left out: its start is in the future")
+            unusable.append(f"copy {folder.name} could not be used (its start is in the future)")
         else:
             copies.append((started, folder.name, folder))
     ordered = tuple(folder for _, _, folder in sorted(copies, reverse=True))
-    chosen, digest = None, ""
-    for folder in ordered:
+    for position, folder in enumerate(ordered):
         try:
             digest = _digest(folder)
             read_run(folder)
         except CollectError as exc:
             unusable.append(f"copy {folder.name} could not be used ({exc})")
             continue
-        chosen = folder
-        break
-    return Baseline(chosen, digest if chosen else "", ordered, tuple(unusable), tuple(future))
+        return Baseline(folder, digest, ordered[position:], tuple(unusable))
+    if unusable:
+        raise CollectError(
+            "there is no usable earlier copy to check a new read against, so nothing was "
+            f"fetched: {'; '.join(unusable)}. Move these to another folder and run again"
+        )
+    return Baseline()
 
 
 def too_short(baseline: Baseline, versions: Collection[tuple[str, str]]) -> str | None:
@@ -258,13 +265,8 @@ def too_short(baseline: Baseline, versions: Collection[tuple[str, str]]) -> str 
         earlier = baseline.load()
     except CollectError as exc:
         return f"{exc}, so nothing can check this read"
-    if earlier is None:
-        if not baseline.unusable:
-            return None
-        return (
-            "there is no usable earlier copy to check this read against; move what could not be "
-            "used to another folder and read again"
-        )
+    if baseline.folder is None or earlier is None:
+        return None
     before = {(row["name"], row["version"]) for row in earlier.rows}
     now = set(versions)
     for what, old, new in (
@@ -274,8 +276,9 @@ def too_short(baseline: Baseline, versions: Collection[tuple[str, str]]) -> str 
         lost = len(old - new)
         if lost > LOST_LIMIT * len(old):
             return (
-                f"{lost} of the {len(old)} {what} in the earlier copy are gone; if the registry "
-                "really dropped them, move the older copies to another folder and read again"
+                f"{lost} of the {len(old)} {what} in {baseline.folder.name} are gone; if the "
+                "registry really dropped them, move the older copies to another folder and run "
+                "again"
             )
     return None
 

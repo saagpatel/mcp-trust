@@ -171,7 +171,7 @@ def test_a_short_read_is_not_compared_and_the_old_copy_stays_the_baseline(
     stop = {"registry_url": REG, "pause": 0, "sleep": lambda _s: None}
     assert run_weekly(tmp_path, [CHECK], fetch=cut, now=at(T2), **stop) == 3
     out = capsys.readouterr().out
-    assert "220 of the 300 names in the earlier copy are gone" in out
+    assert f"220 of the 300 names in {first.name} are gone" in out
     assert "nothing was compared" in out
     assert len(list(tmp_path.glob("changes-*"))) == 1  # Only that of the first week.
     assert choose_baseline(tmp_path, LATER, REG).folder == first
@@ -250,6 +250,7 @@ UNCLEAR: dict[str, Any] = {
     "complete as a number": {**GOOD, "complete": 1},
     "stopped early": {**GOOD, "stop_reason": "page_cap"},
     "odd start": {**GOOD, "started_at": "soon"},
+    "start in the future": {**GOOD, "started_at": "2099-01-01T00:00:00Z"},
     "start without a zone": {**GOOD, "started_at": "2026-01-10T00:00:00"},
     "more rows": {**GOOD, "rows": 2},
 }
@@ -263,22 +264,35 @@ def _copy(folder: Path, meta: Any) -> Path:
     return folder
 
 
+def _refused(folder: Path, reason: str) -> None:
+    """The weekly job stops before it asks for anything, and leaves no trace."""
+    before, asked = {p.name for p in folder.iterdir()}, []
+    with pytest.raises(CollectError, match=reason) as caught:
+        run_weekly(folder, [], fetch=asked.append, registry_url=REG, now=at(T1))
+    assert asked == [] and {p.name for p in folder.iterdir()} == before | {".lock"}
+    assert "nothing was fetched" in str(caught.value)
+
+
 @pytest.mark.parametrize("name", UNCLEAR)
-def test_a_copy_that_does_not_say_clearly_what_it_is_stops_the_check(
-    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_a_copy_that_cannot_be_used_stops_the_run_when_it_is_the_only_one(
+    name: str, tmp_path: Path
 ) -> None:
-    folder = _copy(tmp_path / "registry-20260110T000000Z", UNCLEAR[name])
-    assert weekly(tmp_path, FIRST, T1) == 3
-    out = capsys.readouterr().out
-    assert f"copy {folder.name} could not be used" in out and "no usable earlier copy" in out
-    assert not list(tmp_path.glob("changes-*"))
+    _copy(tmp_path / "registry-20260110T000000Z", UNCLEAR[name])
+    _refused(tmp_path, "copy registry-20260110T000000Z could not be used")
+
+
+@pytest.mark.parametrize("part", ["rows.jsonl.gz", "meta.json"])
+def test_half_a_copy_counts_whatever_its_folder_is_called(part: str, tmp_path: Path) -> None:
+    folder = _copy(tmp_path / "called differently", GOOD)
+    (folder / part).unlink()
+    _refused(tmp_path, "copy called differently could not be used")
 
 
 @pytest.mark.parametrize(
     "change",
     [
         *({"schema": 1}, {"schema": 3}, {"complete": False, "stop_reason": "page_cap"}),
-        *({"source": "https://other.example.test"}, {"started_at": "2099-01-01T00:00:00Z"}),
+        {"source": "https://other.example.test"},
     ],
 )
 def test_a_copy_that_says_clearly_that_it_is_none_is_passed_over(
@@ -288,7 +302,6 @@ def test_a_copy_that_says_clearly_that_it_is_none_is_passed_over(
     assert weekly(tmp_path, FIRST, T1) == 0
     out = capsys.readouterr().out
     assert "no comparison yet" in out and "could not be used" not in out
-    assert ("its start is in the future" in out) == ("started_at" in change)
 
 
 def test_odd_folders_are_named_and_the_newest_good_copy_is_used(
@@ -298,6 +311,7 @@ def test_odd_folders_are_named_and_the_newest_good_copy_is_used(
     second = _copy(tmp_path / "called differently", {**GOOD, "started_at": "2026-01-11T00:00:00Z"})
     damaged = _copy(tmp_path / "damaged", {**GOOD, "started_at": "2026-01-12T00:00:00Z"})
     (damaged / "rows.jsonl.gz").write_bytes(b"damaged")
+    _copy(tmp_path / "from the future", {**GOOD, "started_at": "2099-01-01T00:00:00Z"})
     (tmp_path / "registry-20260101T000000Z").mkdir()
     (tmp_path / "registry-20260102T000000Z").write_text("a file")
     (tmp_path / "registry-20260103T000000Z").symlink_to(tmp_path / "nowhere")
@@ -308,8 +322,11 @@ def test_odd_folders_are_named_and_the_newest_good_copy_is_used(
     assert weekly(tmp_path, [entry("a/one", "1"), *FIRST], T1) == 0
     out = capsys.readouterr().out
     odd = [f"registry-2026010{day}T000000Z" for day in (2, 3, 4)]
-    assert re.findall(r"copy (.+) could not be used", out) == [*odd, "damaged"]
+    assert re.findall(r"copy (.+) could not be used", out) == ["from the future", *odd, "damaged"]
     assert f"compared with {second.name}" in out and "notes" not in out
+    # Only what can be used is worth a history.
+    named = re.findall(r"complete read (.+) has no history", out)
+    assert named == [second.name, "registry-20990101T000000Z"]
 
 
 @pytest.mark.parametrize(
@@ -366,20 +383,15 @@ def test_the_chosen_copy_must_stay_as_it_was(
 
 
 @pytest.mark.parametrize("part", ["rows.jsonl.gz", "meta.json"])
-def test_a_read_that_no_copy_can_check_is_not_complete(
-    part: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_a_damaged_only_copy_stops_the_job_until_it_is_moved_away(
+    part: str, tmp_path: Path
 ) -> None:
-    assert weekly(tmp_path, SECOND, T1) == 0
-    (only,) = tmp_path.glob("registry-*")
+    only = read(tmp_path, SECOND, "2026-01-08T00:00:00+00:00")
     (only / part).write_bytes((only / part).read_bytes()[:-20])
-    assert weekly(tmp_path, FIRST[:1], T2) == 3
-    out = capsys.readouterr().out
-    assert "no usable earlier copy" in out and f"copy {only.name} could not be used" in out
-    assert "move what could not be used to another folder" in out
-    # Once it is moved away, the next read starts over.
+    _refused(tmp_path, f"copy {only.name} could not be used")
     (tmp_path / "aside").mkdir()
     only.rename(tmp_path / "aside" / only.name)
-    assert weekly(tmp_path, FIRST, "2026-02-12T00:00:00+00:00") == 0
+    assert weekly(tmp_path, FIRST, T2) == 0
 
 
 def test_lost_versions_are_noticed_when_every_name_is_still_there(
@@ -388,7 +400,7 @@ def test_lost_versions_are_noticed_when_every_name_is_still_there(
     versions = [entry("a/one", f"1.0.{number:03}") for number in range(200)]
     assert weekly(tmp_path, versions, T1) == 0
     assert weekly(tmp_path, versions[:150], T2) == 3
-    assert "50 of the 200 versions in the earlier copy" in capsys.readouterr().out
+    assert "50 of the 200 versions in registry-20260115T000000Z are gone" in capsys.readouterr().out
     assert weekly(tmp_path, versions[2:], "2026-02-12T00:00:00+00:00") == 0
 
 

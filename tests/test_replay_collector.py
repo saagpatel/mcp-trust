@@ -239,13 +239,14 @@ def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
     with pytest.raises(CollectError):
         read_run(folder)
     monkeypatch.undo()
-    out = run(tmp_path, Pages(pages(1)))
     # Rows under their final name without metadata: a copy that nobody can understand.
-    assert not out.complete and "no usable earlier copy" in out.reason and folder.exists()
-    assert out.unfinished == ()
-    assert f"copy {folder.name} could not be used" in collector.describe(out, tmp_path)
-    folder.rename(tmp_path / "aside")
-    assert run(tmp_path, Pages(pages(1)), now=lambda: FIXED + timedelta(days=1)).complete
+    asked: list[str] = []
+    with pytest.raises(CollectError, match=f"copy {folder.name} could not be used"):
+        run(tmp_path, asked.append)
+    assert asked == [] and [p.name for p in tmp_path.glob("registry-*")] == [folder.name]
+    (tmp_path / "aside").mkdir()
+    folder.rename(tmp_path / "aside" / folder.name)
+    assert run(tmp_path, Pages(pages(1))).complete
 
 
 def test_second_reader_is_refused_and_the_lock_is_never_truncated(tmp_path: Path) -> None:
