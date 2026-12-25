@@ -56,7 +56,7 @@ def _match_lines(groups: str, all_groups: str) -> dict[str, Any]:
 
 
 def _replaced(question: dict[str, Any]) -> dict[str, Any]:
-    """Only characters that can be there, a letter or digit last, and not shorter than both texts."""
+    """Only characters that can be there, a letter or digit last, and not cut short."""
     text = question["arguments"]["test_string"]
     letters = "".join(sorted({*text, *question["arguments"]["replacement"]} - {"-"}))
     if set(letters) & set("\\]^"):
