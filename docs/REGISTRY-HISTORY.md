@@ -1,0 +1,55 @@
+# Registry history: the weekly copy
+
+This saves one dated, compressed read of the whole MCP registry each week, rebuilds the
+weekly history from it, and writes a short note on what changed most. Raw copies stay on
+the machine and out of git.
+
+## What a run does
+
+1. Reads `/v0.1/servers` with deleted entries included: 100 per page, one request at a
+   time, a short pause, and backoff on errors. It contacts no listed server.
+2. Saves `registry-<time>.jsonl.gz` and `registry-<time>.meta.json` in
+   `~/Library/Application Support/mcp-trust/census/`. The meta file holds the page count,
+   start and end time, and a `complete` flag.
+3. Only when `complete` is true: rebuilds `history-latest/` (history, row files and the
+   two-date check), then compares with the newest earlier complete copy and writes
+   `changes-<time>.md`.
+
+A read that stops early is marked `complete: false`. It is never rebuilt, never checked
+and never compared. An unfinished read resumes from its saved cursor if it is under 36
+hours old. An older one is set aside (files end in `.abandoned`) and a new read starts.
+
+Exit codes: 0 done, 3 incomplete read, 5 refused input.
+
+## Try it by hand
+
+    uv run --no-sync python scripts/registry_history.py weekly
+
+A full read takes about 45 minutes. Stop it any time and run it again to resume.
+
+## Turn it on (changes this Mac)
+
+Use a stable checkout with dependencies installed (`make setup`).
+
+    cd /path/to/mcp-trust
+    sed -e "s#__UV__#$(command -v uv)#" -e "s#__REPO__#$PWD#" -e "s#__HOME__#$HOME#" \
+      deploy/launchd/com.mcp-trust.registry-history.plist.template \
+      > ~/Library/LaunchAgents/com.mcp-trust.registry-history.plist
+    plutil -lint ~/Library/LaunchAgents/com.mcp-trust.registry-history.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.mcp-trust.registry-history.plist
+
+It runs on Sundays at 04:30 local time (or at the next wake). Log:
+`~/Library/Logs/mcp-trust-registry-history.log`.
+
+## Turn it off
+
+    launchctl bootout gui/$(id -u)/com.mcp-trust.registry-history
+    rm ~/Library/LaunchAgents/com.mcp-trust.registry-history.plist
+
+## Build the page
+
+    uv run --no-sync python scripts/registry_history.py page \
+      --data "$HOME/Library/Application Support/mcp-trust/census/history-latest" --out site
+
+This writes `site/boom/`. The page needs scripts from its own folder, so `deploy/vercel.json`
+gives `/boom` a script policy of `'self'` and leaves the rest of the site at `'none'`.

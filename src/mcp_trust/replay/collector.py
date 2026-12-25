@@ -21,7 +21,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -190,6 +190,7 @@ def collect(
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
     resume: bool = True,
     page_budget: int | None = None,
+    max_resume_age: timedelta = timedelta(hours=36),
 ) -> Outcome:
     """Read the whole registry, or as much as ``page_budget`` pages, and save it.
 
@@ -199,6 +200,18 @@ def collect(
     out_dir.mkdir(parents=True, exist_ok=True)
     fetcher = fetch or http_fetcher(registry_url)
     run_id = find_resumable(out_dir) if resume else None
+    if run_id is not None:
+        try:
+            saved = json.loads((out_dir / f"{run_id}.state.json").read_text(encoding="utf-8"))
+            begun = datetime.strptime(saved["started_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+        except (OSError, ValueError, KeyError, TypeError):
+            begun = None
+        if begun is None or now() - begun > max_resume_age:
+            # A read that spans days would mix two moments of the registry: set it aside.
+            for leftover in out_dir.glob(f"{run_id}.*"):
+                if leftover.name != f"{run_id}.meta.json":
+                    leftover.rename(leftover.with_name(leftover.name + ".abandoned"))
+            run_id = None
     state: dict[str, Any]
     if run_id is None:
         started = now()

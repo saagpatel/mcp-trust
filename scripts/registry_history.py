@@ -4,6 +4,8 @@
     uv run python scripts/registry_history.py collect [--dir DIR] [--page-budget N]
     uv run python scripts/registry_history.py build --meta FILE --out DIR
     uv run python scripts/registry_history.py compare --meta FILE
+    uv run python scripts/registry_history.py page --data DIR --out SITE_DIR
+    uv run python scripts/registry_history.py weekly [--dir DIR]
 
 One request at a time, with a pause and backoff. A stopped read resumes from its
 saved cursor on the next run. Raw copies stay on this machine, out of git.
@@ -18,7 +20,9 @@ from pathlib import Path
 
 from mcp_trust.replay.collector import DEFAULT_DIR, CollectError, collect, read_run
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
-from mcp_trust.replay.history import HistoryError, write_history
+from mcp_trust.replay.history import HistoryError
+from mcp_trust.replay.page import write_page
+from mcp_trust.replay.weekly import publish_outputs, run_weekly
 
 # Two numbers stated by another public tracker (apitracker.io/mcp-growth, read Dec 24 2026).
 # Only these two figures are used; none of its series is copied.
@@ -39,15 +43,24 @@ def main(argv: list[str] | None = None) -> int:
     built = sub.add_parser("build", help="write the weekly history and row files")
     built.add_argument("--meta", type=Path, required=True)
     built.add_argument("--out", type=Path, required=True)
-    built.add_argument("--no-rows", action="store_true")
     cmp = sub.add_parser("compare", help="compare two dates with another tracker")
     cmp.add_argument("--meta", type=Path, required=True)
+    pg = sub.add_parser("page", help="write the replay page from a history folder")
+    pg.add_argument("--data", type=Path, required=True)
+    pg.add_argument("--out", type=Path, required=True)
+    wk = sub.add_parser("weekly", help="the weekly job: copy, history, what changed")
+    wk.add_argument("--dir", type=Path, default=DEFAULT_DIR.expanduser())
     args = parser.parse_args(argv)
+    if args.command == "weekly":
+        return run_weekly(args.dir, list(CHECKS))
+    if args.command == "page":
+        print(write_page(args.data, args.out))
+        return 0
     if args.command in ("build", "compare"):
         try:
             run = read_run(args.meta)
             if args.command == "build":
-                history = write_history(run.rows, run.meta, args.out, with_rows=not args.no_rows)
+                history = publish_outputs(run, args.out, list(CHECKS))
                 print(f"history: {len(history['frames'])} frames, {history['servers']} servers")
                 print(f"set aside: {history['notes']}")
                 return 0
