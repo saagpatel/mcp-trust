@@ -142,7 +142,8 @@ def write_history(
         )
         if comparison is not None:
             _write_synced(
-                sibling / "comparison.json", json.dumps(comparison, indent=1, allow_nan=False) + "\n"
+                sibling / "comparison.json",
+                json.dumps(comparison, indent=1, allow_nan=False) + "\n",
             )
         if with_rows:
             as_of = read_started(meta)
