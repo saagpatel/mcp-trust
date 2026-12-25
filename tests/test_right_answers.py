@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,6 +35,7 @@ MAPS = {
 
 def _entry(server: dict[str, str] = TIME, **change: Any) -> dict[str, Any]:
     entry = {**server, "version": "1.0.0", "date": "2026-12-24", "questions": "made-up"}
+    entry["questions_commit"] = "c" * 40
     counts = {"right": 10, "wrong": ["leap-1900"], "no_answer": ["zero-width"], "thrown_out": 2}
     return {**entry, **counts, **change}
 
@@ -139,7 +141,10 @@ def test_the_page_names_every_question_that_went_wrong() -> None:
     assert "1 of 12 answers were wrong. 1 got no usable answer." in page
     assert "<li>mcp-server-time, wrong: leap-1900</li>" in page
     assert "<li>mcp-server-time, no usable answer: zero-width</li>" in page
-    assert "/correctness/questions/made-up.json" in page and 'href="/ui/dispute">Contest' in page
+    assert (
+        f"/blob/{'c' * 40}/correctness/questions/made-up.json" in page
+        and 'href="/ui/dispute">Contest' in page
+    )
     assert "no verdict on its safety" in page and "What the exam cannot see" in page
     clean = render_right_answers(_shown(right=12, wrong=[], no_answer=[]))
     assert "No wrong answer was found.</p>" in clean
@@ -154,6 +159,7 @@ def test_the_page_names_every_question_that_went_wrong() -> None:
         *([_entry(wrong=value)] for value in (1, None, [1], [""], ["a", "a"], ["zero-width"])),
         *([_entry(date=value)] for value in ("24-12-2026", None, "20261224")),
         *([_entry(version="")], [_entry(questions="../x")]),
+        *([_entry(questions_commit=value)] for value in ("main", "c" * 39, "C" * 40, None)),
     ],
 )
 def test_malformed_results_are_an_error(loaded: Any) -> None:
@@ -192,22 +198,87 @@ def _run(minute: int, **verdicts: str) -> dict[str, Any]:
     }
 
 
-def _publish(folder: Path, first: Any, second: Any, *more: str, asked: Any = None) -> int:
+def _git(folder: Path, *args: str) -> str:
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    command = ["git", "-C", str(folder), *who, *args]
+    return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _commit(root: Path, asked: Any) -> str:
+    """Put a questions file on the main branch of a made-up repository."""
+    path = root / "correctness" / "questions" / "made-up.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(asked), encoding="utf-8")
+    _git(root, "add", ".")
+    _git(root, "commit", "-m", "questions")
+    _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    return _git(root, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "repository"
+    root.mkdir()
+    _git(root, "init", "--quiet")
+    monkeypatch.setattr(publish_right_answers, "ROOT", root)
+    return root
+
+
+def _publish(
+    folder: Path, first: Any, second: Any, *more: str, asked: Any = None, slug: str = TIME["slug"]
+) -> int:
     for name, content in (("made-up.json", asked or _asked()), ("1", first), ("2", second)):
         text = content if isinstance(content, str) else json.dumps(content)
         (folder / name).write_text(text, encoding="utf-8")
     files = [str(folder / name) for name in ("made-up.json", "1", "2")]
-    return publish_right_answers.main([TIME["slug"], *files, "--out", str(folder / "out"), *more])
+    return publish_right_answers.main([slug, *files, "--out", str(folder / "out"), *more])
 
 
-def test_two_runs_that_agree_become_one_entry(tmp_path: Path) -> None:
+def test_two_runs_that_agree_become_one_entry(tmp_path: Path, repository: Path) -> None:
+    commit = _commit(repository, _asked())
     first, second = (_run(minute, q1="wrong", q2="no answer") for minute in (1, 2))
     assert _publish(tmp_path, first, second) == 1
     assert _publish(tmp_path, first, second, "--rechecked", "q2") == 1
     assert not (tmp_path / "out").exists()
     assert _publish(tmp_path, first, second, "--rechecked", "q1") == 0
     entry = build_site._load_right_answers(str(tmp_path / "out"))[TIME["slug"]]
-    assert asdict(entry) == _entry(wrong=["q1"], no_answer=["q2"], thrown_out=1)
+    assert asdict(entry) == _entry(
+        wrong=["q1"], no_answer=["q2"], thrown_out=1, questions_commit=commit
+    )
+
+
+def test_the_link_goes_to_the_questions_as_they_were_used(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = _run(1), _run(2)
+    assert _publish(tmp_path, *runs) == 1
+    assert "never held correctness/questions/made-up.json" in capsys.readouterr().err
+    used = _commit(repository, _asked())
+    # A later version of the file on main, and one more that never got there.
+    _commit(repository, {**_asked(), "version": "2.0.0"})
+    assert _publish(tmp_path, *runs) == 0
+    entry = build_site._load_right_answers(str(tmp_path / "out"))[TIME["slug"]]
+    assert entry.questions_commit == used
+    _git(repository, "commit", "--allow-empty", "-m", "elsewhere")
+    asked = {**_asked(), "note": "only here"}
+    assert _publish(tmp_path, *runs, asked=asked) == 1
+
+
+@pytest.mark.parametrize(
+    ("slug", "reason"),
+    [("nobody", "is not in the catalog"), (ADEU["slug"], "the result is about")],
+)
+def test_only_a_server_of_the_catalog_gets_a_result(
+    slug: str,
+    reason: str,
+    tmp_path: Path,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _commit(repository, _asked())
+    assert _publish(tmp_path, _run(1), _run(2), slug=slug) == 1
+    assert reason in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
 
 
 def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
@@ -241,8 +312,13 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
     ],
 )
 def test_a_run_that_proves_nothing_is_refused_in_one_line(
-    second: Any, reason: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    second: Any,
+    reason: str,
+    tmp_path: Path,
+    repository: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
+    _commit(repository, _asked())
     assert _publish(tmp_path, _run(1), second) == 1
     said = capsys.readouterr().err
     assert reason in said and said.count("\n") == 1
