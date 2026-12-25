@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
+import gzip
+import http.client
+import io
 import json
-import os
+import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
@@ -21,6 +26,7 @@ from mcp_trust.replay.collector import (
 )
 
 REG = "https://registry.example.test"
+FIXED = datetime(2026, 1, 5, 12, 0, 0, tzinfo=UTC)
 
 
 def entry(name: str, version: str = "1.0.0", status: str = "active", **meta: Any) -> dict[str, Any]:
@@ -49,14 +55,11 @@ class Pages:
     def __init__(self, pages: list[list[Any]]) -> None:
         self.pages = pages
         self.urls: list[str] = []
-        self.fail_after: int | None = None
 
     def __call__(self, url: str) -> Any:
         self.urls.append(url)
         query = parse_qs(urlsplit(url).query)
         index = int(query["cursor"][0].removeprefix("c")) if "cursor" in query else 0
-        if self.fail_after is not None and len(self.urls) > self.fail_after:
-            raise Transient("http 503")
         body: dict[str, Any] = {"servers": self.pages[index], "metadata": {"count": 1}}
         if index + 1 < len(self.pages):
             body["metadata"]["nextCursor"] = f"c{index + 1}"
@@ -68,19 +71,20 @@ def pages(n: int) -> list[list[Any]]:
 
 
 def run(tmp: Path, fetch: Any, **kw: Any) -> collector.Outcome:
+    kw.setdefault("now", lambda: FIXED)
     return collect(tmp, fetch=fetch, registry_url=REG, pause=0, sleep=lambda _s: None, **kw)
 
 
-def test_complete_read_is_marked_and_loads(tmp_path: Path) -> None:
+def test_complete_read_has_data_first_and_meta_last(tmp_path: Path) -> None:
     fake = Pages(pages(4))
     out = run(tmp_path, fake)
     assert out.complete and out.pages == 4 and out.rows == 12
-    meta = json.loads(out.meta_path.read_text())
-    assert meta["complete"] is True and meta["stop_reason"] == "end"
-    assert meta["started_at"] <= meta["ended_at"] and meta["pages"] == 4
-    loaded = read_run(out.meta_path)
-    assert len(loaded.rows) == 12
-    assert not list(tmp_path.glob("*.state.json")) and not list(tmp_path.glob("*.part.*"))
+    assert out.run_dir.parent == tmp_path and out.run_dir.name == "registry-20260105T120000Z"
+    assert sorted(p.name for p in out.run_dir.iterdir()) == ["meta.json", "rows.jsonl.gz"]
+    meta = json.loads((out.run_dir / "meta.json").read_text())
+    assert meta["complete"] is True and meta["stop_reason"] == "end" and meta["pages"] == 4
+    assert meta["started_at"] <= meta["ended_at"]
+    assert len(read_run(out.run_dir).rows) == 12
     query = parse_qs(urlsplit(fake.urls[0]).query)
     assert query["include_deleted"] == ["true"] and "version" not in query
     assert query["limit"] == ["100"]
@@ -99,55 +103,44 @@ def test_cursor_is_url_encoded_and_unchanged(tmp_path: Path) -> None:
     assert seen[1].endswith("cursor=a%2Fb%3A1.0.0%20x%26y")
 
 
-def test_page_cap_marks_truncated_and_compare_refuses(tmp_path: Path) -> None:
+def test_page_cap_marks_truncated_and_refuses(tmp_path: Path) -> None:
     out = run(tmp_path, Pages(pages(6)), max_pages=2)
     assert not out.complete and out.reason == "page_cap" and out.pages == 2
-    meta = json.loads(out.meta_path.read_text())
-    assert meta["complete"] is False
+    assert json.loads((out.run_dir / "meta.json").read_text())["complete"] is False
     with pytest.raises(CollectError, match="not marked complete"):
-        read_run(out.meta_path)
+        read_run(out.run_dir)
 
 
-def test_resume_matches_an_uninterrupted_read(tmp_path: Path) -> None:
-    whole = run(tmp_path / "whole", Pages(pages(5)))
-    broken = Pages(pages(5))
-    broken.fail_after = 2
-    first = run(tmp_path / "split", broken)
-    assert not first.complete and first.pages == 2 and "error" in first.reason
-    second = run(tmp_path / "split", Pages(pages(5)))
-    assert second.complete and second.pages == 5
-    assert read_run(second.meta_path).rows == read_run(whole.meta_path).rows
-    assert (
-        json.loads(second.meta_path.read_text())["started_at"]
-        == json.loads(first.meta_path.read_text())["started_at"]
-    )
+def test_two_runs_in_the_same_second_get_their_own_folders(tmp_path: Path) -> None:
+    first = run(tmp_path, Pages(pages(2)))
+    before = (first.run_dir / "rows.jsonl.gz").read_bytes()
+    second = run(tmp_path, Pages(pages(6)), max_pages=1)
+    third = run(tmp_path, Pages(pages(3)))
+    assert len({first.run_dir, second.run_dir, third.run_dir}) == 3
+    assert second.run_dir.name.endswith("-2") and third.run_dir.name.endswith("-3")
+    assert (first.run_dir / "rows.jsonl.gz").read_bytes() == before
+    assert read_run(first.run_dir).meta["pages"] == 2 and len(read_run(third.run_dir).rows) == 9
 
 
-def test_resume_ignores_a_half_written_page(tmp_path: Path) -> None:
-    broken = Pages(pages(4))
-    broken.fail_after = 2
-    first = run(tmp_path, broken)
-    part = next(tmp_path.glob("*.part.jsonl.gz"))
-    with part.open("ab") as handle:
-        handle.write(b"\x1f\x8b garbage from a crash")
-    second = run(tmp_path, Pages(pages(4)))
-    assert second.complete and first.pages == 2
-    assert len(read_run(second.meta_path).rows) == 12
+def test_cursor_repeated_anywhere_in_the_run_ends_it(tmp_path: Path) -> None:
+    sequence = iter(["a", "b", "a"])
 
-
-def test_page_budget_leaves_the_read_resumable(tmp_path: Path) -> None:
-    out = run(tmp_path, Pages(pages(5)), page_budget=2)
-    assert not out.complete and out.reason == "page_budget"
-    done = run(tmp_path, Pages(pages(5)))
-    assert done.complete and done.pages == 5
-
-
-def test_repeated_cursor_stops_the_read(tmp_path: Path) -> None:
     def fetch(url: str) -> Any:
-        return {"servers": [entry("a/b")], "metadata": {"nextCursor": "same"}}
+        return {"servers": [entry("a/x")], "metadata": {"nextCursor": next(sequence)}}
 
     out = run(tmp_path, fetch)
-    assert not out.complete and "repeated cursor" in out.reason and out.pages <= 3
+    assert not out.complete and "repeated cursor" in out.reason and out.pages == 2
+    with gzip.open(out.run_dir / "rows.jsonl.gz", "rt") as handle:
+        assert len(handle.readlines()) == out.rows == 2
+
+
+def test_cursors_that_are_not_clean_text_end_the_run(tmp_path: Path) -> None:
+    for i, cursor in enumerate(("\ud800x", 123, {"a": 1}, ["a"])):
+        out = run(
+            tmp_path / str(i),
+            lambda url, c=cursor: {"servers": [entry("a/b")], "metadata": {"nextCursor": c}},
+        )
+        assert not out.complete, cursor
 
 
 def test_empty_pages_with_cursor_stop_the_read(tmp_path: Path) -> None:
@@ -162,18 +155,16 @@ def test_empty_pages_with_cursor_stop_the_read(tmp_path: Path) -> None:
     assert not out.complete and out.pages == 3
 
 
-def test_empty_registry_is_not_a_complete_read(tmp_path: Path) -> None:
-    out = run(tmp_path, lambda url: {"servers": [], "metadata": {}})
+def test_empty_registry_and_bad_shapes_are_not_complete(tmp_path: Path) -> None:
+    out = run(tmp_path / "a", lambda url: {"servers": [], "metadata": {}})
     assert not out.complete and "no rows" in out.reason
     with pytest.raises(CollectError):
-        read_run(out.meta_path)
-
-
-def test_bad_page_shape_is_incomplete(tmp_path: Path) -> None:
-    out = run(tmp_path, lambda url: {"servers": "nope"})
-    assert not out.complete and "page shape" in out.reason
-    out = run(tmp_path / "b", lambda url: [1, 2])
-    assert not out.complete
+        read_run(out.run_dir)
+    assert "page shape" in run(tmp_path / "b", lambda url: {"servers": "nope"}).reason
+    assert not run(tmp_path / "c", lambda url: [1, 2]).complete
+    for i, tail in enumerate(({}, {"metadata": None}, {"metadata": []})):
+        out = run(tmp_path / f"d{i}", lambda url, t=tail: {"servers": [entry("a/b")], **t})
+        assert not out.complete, tail
 
 
 def test_backoff_waits_grow_and_honor_retry_after(tmp_path: Path) -> None:
@@ -193,37 +184,89 @@ def test_backoff_waits_grow_and_honor_retry_after(tmp_path: Path) -> None:
     assert out.complete and waits == [7.0, 4.0, 8.0]
 
 
-def test_retries_run_out_and_the_read_stays_resumable(tmp_path: Path) -> None:
+def test_retries_run_out_and_the_run_is_marked_incomplete(tmp_path: Path) -> None:
     def fetch(url: str) -> Any:
         raise Transient("network URLError")
 
     out = run(tmp_path, fetch)
-    assert not out.complete and out.pages == 0 and list(tmp_path.glob("*.state.json"))
+    assert not out.complete and out.pages == 0 and "error" in out.reason
+    assert json.loads((out.run_dir / "meta.json").read_text())["complete"] is False
 
 
 def test_odd_entries_are_skipped_and_counted(tmp_path: Path) -> None:
     odd = [entry("a/ok"), {"server": {"name": "no-version"}}, "text", None, {"x": 1}]
     out = run(tmp_path, lambda url: {"servers": odd, "metadata": {}})
-    meta = json.loads(out.meta_path.read_text())
+    meta = json.loads((out.run_dir / "meta.json").read_text())
     assert out.complete and meta["rows"] == 1 and meta["skipped_entries"] == 4
 
 
-def test_read_run_refuses_mismatched_files(tmp_path: Path) -> None:
+def test_a_run_without_metadata_is_not_a_snapshot_and_the_next_run_deletes_it(
+    tmp_path: Path,
+) -> None:
+    keep = run(tmp_path, Pages(pages(2)))
+    broken = tmp_path / "registry-20250101T000000Z"
+    broken.mkdir()
+    (broken / "rows.jsonl.gz").write_bytes(b"half")
+    with pytest.raises(CollectError, match="not a snapshot"):
+        read_run(broken)
+    run(tmp_path, Pages(pages(2)))
+    assert not broken.exists() and (keep.run_dir / "meta.json").exists()
+
+
+def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(path: Path, payload: dict[str, Any]) -> None:
+        raise OSError("disk went away")
+
+    monkeypatch.setattr(collector, "_write_meta", boom)
+    with pytest.raises(OSError):
+        run(tmp_path, Pages(pages(1)))
+    (folder,) = [p for p in tmp_path.glob("registry-*")]
+    assert (folder / "rows.jsonl.gz").exists() and not (folder / "meta.json").exists()
+    with pytest.raises(CollectError):
+        read_run(folder)
+    monkeypatch.undo()
+    out = run(tmp_path, Pages(pages(1)))
+    assert out.complete and len(read_run(out.run_dir).rows) == 3
+
+
+def test_second_reader_is_refused(tmp_path: Path) -> None:
+    with (tmp_path / ".lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with pytest.raises(CollectError, match="another read"):
+            run(tmp_path, Pages(pages(2)))
+
+
+def test_read_run_refuses_bad_meta_and_bad_rows(tmp_path: Path) -> None:
     out = run(tmp_path, Pages(pages(2)))
-    meta = json.loads(out.meta_path.read_text())
+    meta_path = out.run_dir / "meta.json"
+    meta = json.loads(meta_path.read_text())
     meta["rows"] += 1
-    out.meta_path.write_text(json.dumps(meta))
+    meta_path.write_text(json.dumps(meta))
     with pytest.raises(CollectError, match="row count"):
-        read_run(out.meta_path)
+        read_run(out.run_dir)
     meta["rows"] = True
-    out.meta_path.write_text(json.dumps(meta))
+    meta_path.write_text(json.dumps(meta))
     with pytest.raises(CollectError, match="rows"):
-        read_run(out.meta_path)
+        read_run(out.run_dir)
     meta["rows"] = 6
     meta["complete"] = 1
-    out.meta_path.write_text(json.dumps(meta))
+    meta_path.write_text(json.dumps(meta))
     with pytest.raises(CollectError, match="not marked complete"):
-        read_run(out.meta_path)
+        read_run(out.run_dir)
+    meta["complete"] = True
+    meta_path.write_text(json.dumps(meta))
+    for bad in ("[1,2]", '{"name": 3, "version": "1"}', '{"name": "a/b"}', "not json"):
+        with gzip.open(out.run_dir / "rows.jsonl.gz", "wt") as handle:
+            handle.write(bad + "\n")
+        meta["rows"] = 1
+        meta_path.write_text(json.dumps(meta))
+        with pytest.raises(CollectError):
+            read_run(out.run_dir)
+    (out.run_dir / "rows.jsonl.gz").write_bytes(b"not gzip")
+    with pytest.raises(CollectError, match="not readable"):
+        read_run(out.run_dir)
 
 
 def test_to_record_keeps_text_as_data_and_odd_dates() -> None:
@@ -232,6 +275,7 @@ def test_to_record_keeps_text_as_data_and_odd_dates() -> None:
     assert row["kinds"] == ["npm", "remote"] and row["transports"] == ["stdio", "streamable-http"]
     assert to_record({"server": {"name": "", "version": "1"}}) is None
     assert to_record({"server": {"name": "a", "version": 3}}) is None
+    assert to_record({"server": {"name": "\ud800/b", "version": "1"}}) is None
 
 
 def test_fetcher_refuses_other_hosts_and_plain_http() -> None:
@@ -243,62 +287,55 @@ def test_fetcher_refuses_other_hosts_and_plain_http() -> None:
 
 def test_user_agent_is_generic() -> None:
     assert "@" not in collector.USER_AGENT and "github" not in collector.USER_AGENT.lower()
-    assert os.path.basename(collector.__file__) == "collector.py"
 
 
-def test_a_page_without_a_proper_end_is_never_complete(tmp_path: Path) -> None:
-    for i, tail in enumerate(
-        (
-            {},
-            {"metadata": None},
-            {"metadata": {"nextCursor": 123}},
-            {"metadata": {"nextCursor": {"a": 1}}},
-            {"metadata": []},
-        )
-    ):
-        out = run(tmp_path / str(i), lambda url, t=tail: {"servers": [entry("a/b")], **t})
-        assert not out.complete, tail
+class _Socket:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+
+    def makefile(self, mode: str) -> io.BytesIO:
+        return io.BytesIO(self.data)
 
 
-def test_repeated_cursor_page_is_not_stored_twice(tmp_path: Path) -> None:
-    calls = {"n": 0}
-
-    def fetch(url: str) -> Any:
-        calls["n"] += 1
-        return {"servers": [entry(f"a/{calls['n']}")], "metadata": {"nextCursor": "c1"}}
-
-    out = run(tmp_path, fetch)
-    assert not out.complete
-    import gzip
-
-    with gzip.open(next(tmp_path.glob("*.part.jsonl.gz")), "rt") as handle:
-        names = [json.loads(line)["name"] for line in handle]
-    assert len(names) == len(set(names)) == out.rows
+def _response(
+    body: bytes, declared: int | None, encoding: str | None = None
+) -> http.client.HTTPResponse:
+    head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+    if declared is not None:
+        head += f"Content-Length: {declared}\r\n"
+    if encoding:
+        head += f"Content-Encoding: {encoding}\r\n"
+    reply = http.client.HTTPResponse(_Socket(head.encode() + b"\r\n" + body))  # type: ignore[arg-type]
+    reply.begin()
+    return reply
 
 
-def test_second_reader_is_refused_and_fresh_sets_the_old_read_aside(tmp_path: Path) -> None:
-    import fcntl
+def _serve(monkeypatch: pytest.MonkeyPatch, reply: http.client.HTTPResponse) -> Any:
+    class Opener:
+        def open(self, request: Any, timeout: float = 0) -> Any:
+            return reply
 
-    with (tmp_path / ".lock").open("w") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        with pytest.raises(CollectError, match="another read"):
-            run(tmp_path, Pages(pages(2)))
-    broken = Pages(pages(4))
-    broken.fail_after = 1
-    run(tmp_path, broken)
-    done = run(tmp_path, Pages(pages(4)), resume=False)
-    assert (
-        done.complete
-        and list(tmp_path.glob("*.abandoned"))
-        and not list(tmp_path.glob("*.state.json"))
-    )
+    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener())
+    return http_fetcher(REG)
+
+
+def test_short_body_is_a_retryable_error_and_full_body_parses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = json.dumps({"servers": [], "metadata": {}}).encode()
+    url = REG + "/v0.1/servers"
+    assert _serve(monkeypatch, _response(body, len(body)))(url) == {"servers": [], "metadata": {}}
+    with pytest.raises(Transient, match="shorter"):
+        _serve(monkeypatch, _response(body[:-5], len(body)))(url)
+    packed = gzip.compress(body)
+    assert _serve(monkeypatch, _response(packed, len(packed), "gzip"))(url)["servers"] == []
+    with pytest.raises(Transient):
+        _serve(monkeypatch, _response(packed[:-4], len(packed), "gzip"))(url)
+    with pytest.raises(Transient):
+        _serve(monkeypatch, _response(b"not gzip at all", 15, "gzip"))(url)
 
 
 def test_odd_network_failures_become_retries_not_crashes(monkeypatch: pytest.MonkeyPatch) -> None:
-    import http.client
-    import io
-    import urllib.request
-
     class Opener:
         def __init__(self, error: BaseException) -> None:
             self.error = error
@@ -310,25 +347,3 @@ def test_odd_network_failures_become_retries_not_crashes(monkeypatch: pytest.Mon
         monkeypatch.setattr(urllib.request, "build_opener", lambda *a, e=error: Opener(e))
         with pytest.raises(Transient):
             http_fetcher(REG)(REG + "/v0.1/servers")
-
-    class Body:
-        headers = {"Content-Encoding": "gzip"}
-
-        def __enter__(self) -> Body:
-            return self
-
-        def __exit__(self, *a: Any) -> None:
-            return None
-
-        def read(self, n: int) -> bytes:
-            return b"not gzip at all"
-
-    class Opener2:
-        def open(self, request: Any, timeout: float = 0) -> Any:
-            return Body()
-
-    monkeypatch.setattr(urllib.request, "build_opener", lambda *a: Opener2())
-    with pytest.raises(Transient):
-        http_fetcher(REG)(REG + "/v0.1/servers")
-    assert io.BytesIO  # keep import used
-    assert to_record({"server": {"name": "\ud800/b", "version": "1"}}) is None

@@ -101,20 +101,21 @@ def render_changes(c: Changes) -> str:
 
 
 def previous_complete(out_dir: Path, before: str) -> Path | None:
-    """The newest finished copy that started before ``before`` (a meta file name stem)."""
+    """The newest finished run folder whose name sorts before ``before``."""
     found: list[Path] = []
-    for meta in sorted(out_dir.glob("registry-*.meta.json")):
-        if meta.name >= before:
+    for folder in sorted(out_dir.glob("registry-*")):
+        if folder.name >= before or folder.is_symlink() or not folder.is_dir():
             continue
         try:
-            data = json.loads(meta.read_text(encoding="utf-8"))
+            meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if (
-            data.get("complete") is True
-            and meta.with_name(meta.name.removesuffix(".meta.json") + ".jsonl.gz").exists()
+            isinstance(meta, dict)
+            and meta.get("complete") is True
+            and (folder / "rows.jsonl.gz").exists()
         ):
-            found.append(meta)
+            found.append(folder)
     return found[-1] if found else None
 
 
@@ -155,7 +156,7 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     if not outcome.complete:
         print(f"incomplete ({outcome.reason}); nothing was compared")
         return 3
-    new = read_run(outcome.meta_path)
+    new = read_run(outcome.run_dir)
     staging = data_dir / "history-latest.tmp"
     if staging.exists():
         shutil.rmtree(staging)
@@ -164,7 +165,7 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     if final.exists():
         shutil.rmtree(final)
     staging.rename(final)
-    prior = previous_complete(data_dir, outcome.meta_path.name)
+    prior = previous_complete(data_dir, outcome.run_dir.name)
     if prior is None:
         print("first complete copy; nothing to compare with")
         return 0
@@ -173,7 +174,7 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     except (CollectError, HistoryError) as exc:
         print(f"copy kept, not compared with {prior.name}: {exc}")
         return 0
-    stem = outcome.meta_path.name.removesuffix(".meta.json")
+    stem = outcome.run_dir.name
     (data_dir / f"changes-{stem}.md").write_text(render_changes(changes), encoding="utf-8")
     print(f"wrote changes-{stem}.md")
     return 0
