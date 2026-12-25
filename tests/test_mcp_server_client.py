@@ -13,7 +13,7 @@ from typing import Any
 from mcp.client import Client
 from mcp.types import TextContent
 
-from mcp_trust import mcp_server
+from mcp_trust import __version__, mcp_server
 
 _VOLATILE = {"scan_age_days", "stale"}
 
@@ -43,6 +43,7 @@ async def _session() -> dict[str, Any]:
         slug = json.loads(listed)["servers"][0]["slug"]
         return {
             "tools": {t.name: t for t in tools},
+            "server_info": client.server_info,
             "listed": listed,
             "slug": slug,
             "checked": await _call(client, "check_server", {"slug": slug}),
@@ -51,19 +52,31 @@ async def _session() -> dict[str, Any]:
         }
 
 
+_TEXT_OUTPUT = {
+    "type": "object",
+    "properties": {"result": {"type": "string"}},
+    "required": ["result"],
+}
+
+
 def test_client_sees_same_tools_and_schemas_as_before_the_port() -> None:
-    tools = asyncio.run(_session())["tools"]
+    session = asyncio.run(_session())
+    tools = session["tools"]
     assert sorted(tools) == ["check_server", "get_methodology", "list_servers"]
+    assert tools["list_servers"].input_schema == {"type": "object", "properties": {}}
+    assert tools["get_methodology"].input_schema == {"type": "object", "properties": {}}
+    assert tools["check_server"].input_schema == {
+        "type": "object",
+        "properties": {"slug": {"type": "string"}},
+        "required": ["slug"],
+    }
     for tool in tools.values():
-        assert tool.input_schema["type"] == "object"
-    assert tools["list_servers"].input_schema["properties"] == {}
-    assert tools["get_methodology"].input_schema["properties"] == {}
-    check_schema = tools["check_server"].input_schema
-    assert check_schema["required"] == ["slug"]
-    assert check_schema["properties"]["slug"]["type"] == "string"
+        assert tool.output_schema == _TEXT_OUTPUT
     assert tools["list_servers"].description.startswith("List every graded MCP server")
     assert tools["check_server"].description.startswith("Look up the full trust grade")
     assert tools["get_methodology"].description.startswith("Explain how trust grades")
+    assert session["server_info"].name == "mcp-trust"
+    assert session["server_info"].version == __version__
 
 
 def test_client_tool_text_matches_payload_functions() -> None:

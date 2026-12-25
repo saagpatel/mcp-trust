@@ -443,8 +443,8 @@ def test_engine_lock_binding_rejects_format_and_noncanonical_urls(
             "engine = [\n]",
         ),
         (
-            '{ name = "mcp-audits", marker = "extra == \'engine\'", specifier = ">=3,<5" },',
-            '{ name = "mcp-audits", marker = "extra == \'dev\'", specifier = ">=3,<5" },',
+            '{ name = "mcp-audits", marker = "extra == \'engine\'", specifier = ">=3,<4" },',
+            '{ name = "mcp-audits", marker = "extra == \'dev\'", specifier = ">=3,<4" },',
         ),
         (
             'provides-extras = ["engine", "dev"]',

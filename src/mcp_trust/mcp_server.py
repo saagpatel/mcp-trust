@@ -17,6 +17,7 @@ from functools import lru_cache
 from importlib.resources import files
 from typing import Any
 
+from mcp_trust import __version__
 from mcp_trust.catalog.runtime_snapshot import (
     MAX_RAW_BYTES,
     CatalogSnapshotValidationError,
@@ -45,8 +46,10 @@ MCP Trust grades public MCP servers on two orthogonal axes.
 
 2. Transparency (high/medium/low). How much the server declares about its own
    behavior via tool annotations. Low transparency means "cannot verify safe",
-   NOT "known dangerous" — the danger grade is then inferred from spec defaults
-   rather than the server's own declarations.
+   NOT "known dangerous" — for records scanned by engine versions before 3, the
+   danger grade is then inferred from spec defaults rather than the server's
+   own declarations. From engine 3 on, missing labels are not counted as danger
+   and those grades are not comparable with earlier ones.
 
 Honesty model:
 - Grades are real, derived from a real scan. A server with no scan on record is
@@ -196,6 +199,7 @@ def build_server() -> Any:
 
     app: Any = MCPServer(
         name="mcp-trust",
+        version=__version__,
         instructions=(
             "Check the danger grade of a public MCP server before you connect. "
             "Read-only registry of real scan-derived A-F trust grades with "

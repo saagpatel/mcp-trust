@@ -61,7 +61,7 @@ IMAGE_BUILD_QUALIFICATION_SCHEMA = "McpTrustImageBuildQualificationV4"
 ENGINE_MATERIALIZATION_SCHEMA = "McpTrustEngineMaterializationReceiptV1"
 ENGINE_MATERIALIZATION_VERIFICATION_SCHEMA = "McpTrustEngineMaterializationVerificationV1"
 EXPECTED_MCP_AUDITS_VERSION = "3.0.0"
-EXPECTED_MCP_AUDITS_REQUIREMENT = "mcp-audits>=3,<5"
+EXPECTED_MCP_AUDITS_REQUIREMENT = "mcp-audits>=3,<4"
 ENGINE_MATERIALIZATION_MAX_AGE_SECONDS = 900
 _ENGINE_MATERIALIZATION_AUTHORITY = {
     "observation_only": True,
@@ -922,7 +922,7 @@ def _locked_engine_binding(repo_root: Path) -> dict[str, Any] | None:
             {
                 "name": "mcp-audits",
                 "marker": "extra == 'engine'",
-                "specifier": ">=3,<5",
+                "specifier": ">=3,<4",
             }
         ]
         or not isinstance(locked_extras, list)
