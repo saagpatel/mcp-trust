@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from scripts.correctness import arithmetic, check, colors, dates, hashes
+from scripts.correctness import arithmetic, check, colors, dates, hashes, vision
 
 FILES = sorted(check.QUESTIONS.glob("*.json"))
 
@@ -21,7 +21,7 @@ def _question(slug: str, name: str) -> tuple[dict[str, Any], set[str]]:
 
 
 def test_there_are_questions() -> None:
-    assert len(FILES) >= 6
+    assert len(FILES) >= 8
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
@@ -125,3 +125,18 @@ def test_a_claim_near_the_digit_limit_is_not_a_question() -> None:
     question, tools = _question("archerkattri-mathlas", "euler-number")
     question["arguments"]["value"] = "2.7182818284590452354"
     assert "too close to the limit" in " ".join(check.check_question(question, tools))
+
+
+def test_simulation_leaves_grey_alone_and_refuses_partial_severity() -> None:
+    simulated = vision.CHECKS["simulated"]
+    for compute in (simulated[1], simulated[3]):
+        for kind in ("protan", "deutan", "tritan"):
+            assert compute({"color": "#808080", "type": kind}) == "#808080"
+        with pytest.raises(ValueError, match="full one"):
+            compute({"color": "#808080", "type": "protan", "severity": 0.5})
+
+
+def test_a_palette_near_a_limit_is_not_a_question() -> None:
+    question, tools = _question("socraticstatic-chart-color-audit", "verdict-clear-pass")
+    question["arguments"]["colors"][0] = "#949494"
+    assert "too close to a limit" in " ".join(check.check_question(question, tools))

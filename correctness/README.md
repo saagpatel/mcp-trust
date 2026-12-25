@@ -1,7 +1,7 @@
 # Correctness questions
 
 These files hold questions with provable answers for catalog servers that compute
-things, such as dates, units, contrast, hashes and arithmetic. They are for one purpose: to find out
+things, such as dates, units, contrast, hashes, arithmetic and colour vision. They are for one purpose: to find out
 whether a server's answers are right. The safety grade does not use them.
 
 No results are stored here. The questions say nothing about whether a server

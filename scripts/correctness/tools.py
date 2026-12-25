@@ -22,6 +22,13 @@ _WITH_UNIT = _field("result", pattern=r"^(\S+) \S+$", **{"as": "number"})
 _UNITS = {"value", "from_unit", "to_unit", "unit_type"}
 _COST = {"password", "salt", "dklen"}
 _HASHES = "md5 sha1 sha256 sha384 sha512 sha3_256 sha3_512 blake2b blake2s"
+_PALETTE = {"colors", "background"}
+_HEX = "(#[0-9a-f]{6})"
+
+
+def _audit(*path: str | int) -> tuple[set[str], dict[str, Any]]:
+    return _PALETTE, {"from": "json", "path": list(path)}
+
 
 # (tool, check): the arguments that the check understands, and where the answer is.
 FITS: dict[tuple[str, str], tuple[set[str], dict[str, Any]]] = {
@@ -64,4 +71,18 @@ FITS: dict[tuple[str, str], tuple[set[str], dict[str, Any]]] = {
         {"value", "closed_form"},
         _field("reeval", **{"as": "number"}),
     ),
+    ("simulateColor", "simulated"): (
+        {"color", "type", "severity"},
+        {**_TEXT, "pattern": rf"^#[0-9a-f]{{6}} -> {_HEX} \(as seen with \w+\)$"},
+    ),
+    ("compareVision", "all_three"): (
+        {"color"},
+        {**_TEXT, "pattern": rf'"(protan|deutan|tritan)":"{_HEX}"', "all": True},
+    ),
+    ("audit_palette", "first_contrast"): _audit("contrast", 0, "ratio"),
+    ("audit_palette", "closest_normal"): _audit("perVision", 0, "minDeltaE"),
+    ("audit_palette", "closest_deutan"): _audit("perVision", 1, "minDeltaE"),
+    ("audit_palette", "closest_protan"): _audit("perVision", 2, "minDeltaE"),
+    ("audit_palette", "closest_tritan"): _audit("perVision", 3, "minDeltaE"),
+    ("audit_palette", "palette_verdict"): _audit("verdict"),
 }
