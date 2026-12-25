@@ -121,7 +121,7 @@ the table can be used without the bubbles.</p>
 <li>Edits to an entry can be lost. The registry keeps the latest state of each entry, so an earlier edit leaves no trace here.</li>
 <li>A rename looks like one server leaving and another arriving.</li>
 <li>This is how the registry looks today when read back in time. It is not what people saw then.</li>
-<li>Weeks end on Sunday at 00:00. The last step ends at the moment of the read and covers less than a week. <span id="last-step"></span></li>
+<li>Weeks end on Sunday at 00:00. <span id="last-step"></span></li>
 <li>For any two steps, the later count equals the earlier count, plus arrivals, minus departures, exactly. We check this for the total, for each named publisher and for everyone else as one group. Named publishers are the 200 with the most names ever, plus every publisher that was among the 20 largest in any week.</li>
 <li>No listed server was contacted. Only the registry's public list was read.</li>
 </ul>

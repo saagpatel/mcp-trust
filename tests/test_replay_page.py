@@ -103,7 +103,12 @@ def test_the_page_explains_the_bubbles_the_time_zone_and_the_numbers(built: Path
     assert "All times on this page are UTC" in html and html.count("UTC") == 1
     assert "Click any number" not in html and "smaller publishers" not in html
     assert "Each bubble is a publisher" not in html
-    assert 'id="loading"' in html and 'id="last-step"' in html and "covers less than a week" in html
+    assert (
+        'id="loading"' in html
+        and 'id="last-step"' in html
+        and "covers less than a week" not in html
+        and "The last step" not in html
+    )
 
 
 def _write_history_folder(tmp: Path, mutate: Any = None) -> Path:
