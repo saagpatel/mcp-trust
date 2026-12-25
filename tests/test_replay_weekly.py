@@ -95,7 +95,8 @@ def test_diff_counts_arrivals_departures_and_publishers(tmp_path: Path) -> None:
     changes = diff_runs(old, new)
     assert (changes.listed_old, changes.listed_new) == (3, 5)
     assert (changes.arrived, changes.left) == (3, 1)
-    assert changes.new_versions == 3 and changes.newly_deleted_versions == 1
+    # a/two is stamped as published on Feb 1 in the second read, so four versions fall in the window
+    assert changes.new_versions == 4 and changes.newly_deleted_versions == 1
     assert changes.gainers[0] == ("b", 2) and changes.losers[0] == ("a", -1)
     text = render_changes(changes)
     assert "+1" in text and "one name leaving and one arriving" in text
@@ -167,8 +168,8 @@ def test_previous_complete_ignores_reads_in_an_older_format(tmp_path: Path) -> N
     assert previous_complete(tmp_path, "registry-9999") is None
 
 
-def test_the_page_command_builds_the_comparison_from_the_read_and_refuses_bad_input(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+def test_the_page_command_uses_the_history_comparison_and_refuses_bad_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import importlib.util
 
@@ -182,10 +183,7 @@ def test_the_page_command_builds_the_comparison_from_the_read_and_refuses_bad_in
     assert weekly(tmp_path, SECOND, T2) == 0
     run_dir = sorted(tmp_path.glob("registry-*"))[-1]
     site = tmp_path / "site"
-    code = cli.main(
-        ["page", "--data", str(run_dir / "history"), "--run", str(run_dir), "--out", str(site)]
-    )
-    assert code == 0
+    assert cli.main(["page", "--data", str(run_dir / "history"), "--out", str(site)]) == 0
     html = (site / "boom" / "index.html").read_text()
     assert "unit not confirmed" in html and "distinct server names" in html
     leftover = tmp_path / "site.building-999999999-1"
@@ -194,3 +192,73 @@ def test_the_page_command_builds_the_comparison_from_the_read_and_refuses_bad_in
     captured = capsys.readouterr()
     assert "already exists" in captured.err
     assert "left over from an earlier killed build" in captured.out and leftover.exists()
+    assert cli.main(["page", "--data", str(tmp_path), "--out", str(tmp_path / "s2")]) == 5
+    assert "build" in capsys.readouterr().err
+    monkeypatch.chdir(tmp_path / "site")
+    assert cli.main(["page", "--data", str(run_dir / "history"), "--out", "."]) == 5
+    assert "current folder" in capsys.readouterr().err
+    doc = cli.__doc__ or ""
+    assert "page --data HISTORY_DIR --out SITE_DIR\n" in doc and "[--run" not in doc
+
+
+def test_the_change_note_counts_versions_by_their_own_times_and_marks_names() -> None:
+    from mcp_trust.replay.snapshot import Run
+    from mcp_trust.replay.weekly import code, visible
+
+    def run(rows: list[dict[str, object]], started: str) -> Run:
+        meta = {"complete": True, "schema": 3, "stop_reason": "end", "started_at": started}
+        return Run(meta, rows)  # type: ignore[arg-type]
+
+    def row(
+        name: str, version: str, status: str, changed: str, published: str
+    ) -> dict[str, object]:
+        return {
+            "name": name,
+            "version": version,
+            "status": status,
+            "status_changed": changed,
+            "published": published,
+            "updated": changed,
+        }
+
+    old_rows = [
+        row(f"p/s{i}", "1", "active", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z")
+        for i in range(12)
+    ]
+    new_rows = [
+        row(f"p/s{i}", "1", "deleted", "2026-01-20T00:00:00Z", "2026-01-01T00:00:00Z")
+        for i in range(10)
+    ] + old_rows[10:]
+    changes = diff_runs(
+        run(old_rows, "2026-01-10T00:00:00Z"), run(new_rows, "2026-02-01T00:00:00Z")
+    )
+    assert changes.newly_deleted_versions == 10 and changes.new_versions == 0
+    assert visible("a\u202eb\u200dc") == "a<U+202E>b<U+200D>c"
+    assert code("x`y") == "``x`y``" and code("`a") == "`` `a ``"
+    text = render_changes(type(changes)("a", "b", 1, 2, 3, 4, 5, 6, [("evil\u202e`name", 2)], []))
+    assert "<U+202E>" in text and "\u202e" not in text and "``evil<U+202E>`name``" in text
+
+
+def test_an_unreadable_newest_copy_falls_back_to_the_one_before(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert weekly(tmp_path, FIRST, T1) == 0
+    middle = read(tmp_path, SECOND, "2026-01-29T00:00:00+00:00")
+    (middle / "rows.jsonl.gz").write_bytes(b"damaged")
+    assert weekly(tmp_path, SECOND, "2026-02-12T00:00:00+00:00") == 0
+    out = capsys.readouterr().out
+    assert "could not be used" in out and "trying the one before" in out
+    (note,) = tmp_path.glob("changes-registry-20260212*.md")
+    assert "2026-01-15T00:00:00Z" in note.read_text()
+    assert not list(tmp_path.glob("*.tmp-*"))
+
+
+def test_the_job_prints_the_comparison_and_names_reads_without_history(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old = read(tmp_path, FIRST, T1)
+    assert (old / "history").exists() is False
+    assert weekly(tmp_path, SECOND, T2) == 0
+    out = capsys.readouterr().out
+    assert "jan 20: ours" in out and "theirs 2" in out
+    assert f"complete read {old.name} has no history" in out and "registry_history.py build" in out

@@ -2,11 +2,17 @@
 
 A truncated or failed read is marked and stops here: it is never rebuilt into a
 history, never compared with the checks, and never diffed against another copy.
+
+The job prints the result of the two-date comparison but never fails on it: exit code 4 belongs
+to the ``compare`` command only. There is no overall time limit for a run (each request has
+its own); a stuck run holds the folder lock until it is stopped, and the next run says so.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,6 +46,25 @@ class Changes:
     losers: list[tuple[str, int]]
 
 
+def visible(text: str) -> str:
+    """Control and format characters shown as <U+XXXX> so a name cannot reorder or hide text."""
+    return re.sub(
+        r"[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u2028-\u202e"
+        r"\u2060-\u206f\ufeff\ufff9-\ufffb]",
+        lambda m: f"<U+{ord(m.group()):04X}>",
+        text,
+    )
+
+
+def code(text: str) -> str:
+    """A name in code marks, using a fence longer than any run of backticks inside it."""
+    shown = visible(text)
+    runs = re.findall(r"`+", shown)
+    fence = "`" * (max((len(r) for r in runs), default=0) + 1)
+    pad = " " if shown.startswith("`") or shown.endswith("`") else ""
+    return f"{fence}{pad}{shown}{pad}{fence}"
+
+
 def _listed(run: Run) -> set[str]:
     as_of = read_started(run.meta)
     if as_of is None:
@@ -55,14 +80,20 @@ def diff_runs(old: Run, new: Run) -> Changes:
     if old_at is None or new_at is None or not old_at < new_at:
         raise HistoryError("the older copy must have started before the newer one")
     before, after = _listed(old), _listed(new)
-    seen_old = {(r.get("name"), r.get("version")): r.get("status") for r in old.rows}
-    new_versions = newly_deleted = 0
     unique = {(r.get("name"), r.get("version")): r for r in new.rows}
-    for key, r in unique.items():
-        if key not in seen_old:
-            new_versions += 1
-        elif seen_old[key] != "deleted" and r.get("status") == "deleted":
-            newly_deleted += 1
+
+    def between(value: object) -> bool:
+        moment = parse_time(value)
+        return moment is not None and old_at < moment <= new_at
+
+    # Versions are counted by their own times between the two starts, not by comparing the
+    # two lists: a status can change on a version that both reads hold.
+    new_versions = sum(1 for r in unique.values() if between(r.get("published")))
+    newly_deleted = sum(
+        1
+        for r in unique.values()
+        if r.get("status") == "deleted" and between(r.get("status_changed"))
+    )
     net: Counter[str] = Counter()
     for name in after - before:
         net[publisher_of(name)] += 1
@@ -85,23 +116,23 @@ def diff_runs(old: Run, new: Run) -> Changes:
 
 def render_changes(c: Changes) -> str:
     def lines(pairs: list[tuple[str, int]]) -> str:
-        return "\n".join(f"- {name}: {n:+,}" for name, n in pairs) or "- none"
+        return "\n".join(f"- {code(name)}: {n:+,}" for name, n in pairs) or "- none"
 
     delta = c.listed_new - c.listed_old
     return (
         f"# What changed\n\nFrom the read of {c.old_started} to the read of {c.new_started}.\n\n"
         f"- Servers listed: {c.listed_old:,} then, {c.listed_new:,} now ({delta:+,}).\n"
         f"- Names that arrived: {c.arrived:,}. Names that left: {c.left:,}.\n"
-        f"- New versions: {c.new_versions:,}. "
-        f"Versions newly marked deleted: {c.newly_deleted_versions:,}.\n"
+        f"- Versions published between the two reads: {c.new_versions:,}. "
+        f"Versions marked deleted between the two reads: {c.newly_deleted_versions:,}.\n"
         f"- A rename shows as one name leaving and one arriving.\n\n"
         f"## Publishers that gained the most\n\n{lines(c.gainers)}\n\n"
         f"## Publishers that lost the most\n\n{lines(c.losers)}\n"
     )
 
 
-def previous_complete(out_dir: Path, before: str) -> Path | None:
-    """The newest finished run folder (exact run-name pattern, current format) before ``before``."""
+def previous_copies(out_dir: Path, before: str) -> list[Path]:
+    """Finished run folders (run-name pattern, current format) before ``before``, newest first."""
     found: list[Path] = []
     for folder in sorted(out_dir.glob("registry-*")):
         try:
@@ -124,7 +155,33 @@ def previous_complete(out_dir: Path, before: str) -> Path | None:
             and ready
         ):
             found.append(folder)
-    return found[-1] if found else None
+    return found[::-1]
+
+
+def previous_complete(out_dir: Path, before: str) -> Path | None:
+    copies = previous_copies(out_dir, before)
+    return copies[0] if copies else None
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write through a temporary file in the same folder and rename it into place."""
+    tmp = path.with_name(path.name + f".tmp-{os.getpid()}")
+    try:
+        with tmp.open("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def format_result(result: Result) -> str:
+    return (
+        f"{result.check.label}: ours {result.ours:,}, theirs {result.check.expected:,}, "
+        f"difference {result.difference:+.2%} ({'within' if result.within else 'OUTSIDE'} 3%)"
+    )
 
 
 def comparison_payload(results: list[Result]) -> list[dict[str, Any]]:
@@ -180,18 +237,39 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
     new = read_run(outcome.run_dir)
     target = outcome.run_dir / "history"
     target.mkdir(exist_ok=False)
-    publish_outputs(new, target, checks)
+    results = compare_each(new, checks)
+    write_history(
+        new.rows,
+        new.meta,
+        target,
+        comparison=comparison_payload(results) if results else None,
+    )
     print(f"history written to {target}")
-    prior = previous_complete(data_dir, outcome.run_dir.name)
-    if prior is None:
+    for result in results:
+        print(format_result(result))
+    if any(not r.within for r in results):
+        print(
+            "a date is outside the tolerance; exit code 4 belongs to compare only, this job goes on"
+        )
+    copies = previous_copies(data_dir, outcome.run_dir.name)
+    for older in copies:
+        if not (older / "history" / "history.json").exists():
+            print(
+                f"complete read {older.name} has no history; build one with: "
+                f"scripts/registry_history.py build --run {older} --out {older / 'history'}"
+            )
+    if not copies:
         print("first complete copy; nothing to compare with")
         return 0
-    try:
-        changes = diff_runs(read_run(prior), new)
-    except (CollectError, HistoryError) as exc:
-        print(f"copy kept, not compared with {prior.name}: {exc}")
+    for prior in copies:
+        try:
+            changes = diff_runs(read_run(prior), new)
+        except (CollectError, HistoryError) as exc:
+            print(f"copy {prior.name} could not be used ({exc}); trying the one before")
+            continue
+        stem = outcome.run_dir.name
+        _write_atomic(data_dir / f"changes-{stem}.md", render_changes(changes))
+        print(f"wrote changes-{stem}.md (compared with {prior.name})")
         return 0
-    stem = outcome.run_dir.name
-    (data_dir / f"changes-{stem}.md").write_text(render_changes(changes), encoding="utf-8")
-    print(f"wrote changes-{stem}.md")
+    print("copy kept; no earlier copy could be compared")
     return 0
