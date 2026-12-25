@@ -262,7 +262,7 @@ def test_cli_refuses_a_truncated_read_and_builds_a_complete_one(tmp_path: Path) 
     meta_path.write_text(json.dumps({**META, "rows": 1, "complete": False}))
     assert cli.main(["compare", "--run", str(run_dir)]) == 5
     assert cli.main(["build", "--run", str(run_dir), "--out", str(tmp_path / "o")]) == 5
-    meta_path.write_text(json.dumps({**META, "rows": 1}))
+    meta_path.write_text(json.dumps({**META, "rows": 1, "schema": 2, "stop_reason": "end"}))
     assert cli.main(["build", "--run", str(run_dir), "--out", str(tmp_path / "o")]) == 0
     assert (tmp_path / "o" / "history.json").exists()
 
