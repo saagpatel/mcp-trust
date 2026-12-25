@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -32,13 +33,38 @@ def test_page_data_counts_are_the_experiment_and_sorted_solid_to_shaky() -> None
         assert e["published_grade"] == fm.letter(e["dimensions"], e["critical"], data["weights"])
 
 
+class _Tags(HTMLParser):
+    """Every start tag with its attributes; the parser lower-cases both names."""
+
+    def __init__(self, html: str) -> None:
+        super().__init__()
+        self.tags: list[tuple[str, dict[str, str | None]]] = []
+        self.feed(html)
+        self.close()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.tags.append((tag, dict(attrs)))
+
+
+def _inline_code(html: str) -> list[str]:
+    found = []
+    for tag, attrs in _Tags(html).tags:
+        if tag == "script" and "src" not in attrs and attrs.get("type") != "application/json":
+            found.append("script")
+        found += [name for name in attrs if name.startswith("on")]
+    return found
+
+
+def test_inline_code_is_found_in_any_spelling() -> None:
+    assert _inline_code("<SCRIPT>x()</SCRIPT>") == ["script"]
+    assert _inline_code('<p ONCLICK="x()">a</p>') == ["onclick"]
+    assert _inline_code('<script src="/a.js"></script><p class="on">a</p>') == []
+
+
 def test_page_has_no_inline_script_and_names_its_source() -> None:
     html = page.render(page.build_data(now=NOW))
-    scripts = re.findall(r"<script\b[^>]*>", html)
-    assert scripts
-    for tag in scripts:
-        assert "src=" in tag or 'type="application/json"' in tag
-    assert not re.search(r"\son[a-z]+=", html)
+    assert [tag for tag, _ in _Tags(html).tags].count("script") == 3
+    assert _inline_code(html) == []
     assert "http://" not in html and "https://" not in html
     assert "2026-07-04" in html and "MCPAudit 2.4.0" in html
     assert "A steady grade is not proof of a true one." in html
