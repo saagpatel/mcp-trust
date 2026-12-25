@@ -79,8 +79,6 @@ def check_question(question: dict[str, Any], listed: set[str]) -> list[str]:
         return ["the check does not fit the tool"]
     if set(question.get("arguments") or {}) - fit[0]:
         return ["has an argument that the check does not know"]
-    if question.get("read") != fit[1]:
-        return ["reads another part of the reply than the check computes"]
     problems = []
     if question.get("sources") != [check.source_a, check.source_b]:
         problems.append("sources do not name the two computations")
@@ -92,6 +90,8 @@ def check_question(question: dict[str, Any], listed: set[str]) -> list[str]:
         return [*problems, "has no usable tolerance"]
     if question.get("expected") in (None, [], ""):
         return [*problems, "has no expected answer"]
+    if question.get("read") != tools.expected_read(question):
+        return [*problems, "reads another part or form of the reply than the check computes"]
     for source, compute in (
         (check.source_a, check.compute_a),
         (check.source_b, check.compute_b),
@@ -125,7 +125,11 @@ def check_file(path: Path) -> list[str]:
         problems.append("question ids are missing or repeated")
     listed = {tool["name"] for tool in pin["tools"]}
     for question in questions:
-        problems += [f"{question.get('id')}: {text}" for text in check_question(question, listed)]
+        found = check_question(question, listed)
+        if not found and "thrown_out" not in question:
+            if not question["rule"].endswith(". " + tools.form_sentence(question, pin["version"])):
+                found = ["the rule does not say which form of the reply it expects"]
+        problems += [f"{question.get('id')}: {text}" for text in found]
     return [f"{path.name}: {text}" for text in problems]
 
 
