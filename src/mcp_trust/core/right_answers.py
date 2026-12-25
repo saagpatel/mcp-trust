@@ -24,6 +24,8 @@ RESULTS_SCHEMA = "correctness-results/1"
 MIN_ASKED = 10
 # What a run must have taken over unchanged from the questions file.
 _COPIED = ("tool", "arguments", "expected", "tolerance", "sources", "rule", "read")
+# Every verdict that the runner counts in its totals.
+_VERDICTS = ("right", "wrong", "thrown out", "no answer", "not tested")
 _SLUG_VERSION = re.compile(r"-(\d+(?:-\d+)+(?:-(?:alpha|beta|rc)-\d+)?)$")
 
 
@@ -211,9 +213,7 @@ def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetim
         if (result["verdict"] == "thrown out") != thrown_out:
             raise RightAnswersError(f"{question['id']}: thrown out in only one of run and file")
         verdicts[question["id"]] = result["verdict"]
-    counts = {
-        name: list(verdicts.values()).count(name) for name in run["totals"] if name != "asked"
-    }
+    counts = {name: list(verdicts.values()).count(name) for name in _VERDICTS}
     counts["asked"] = sum(verdict != "thrown out" for verdict in verdicts.values())
     if _text(run["totals"]) != _text(counts):
         raise RightAnswersError("the totals of the run do not match its results")
@@ -239,7 +239,7 @@ def summarize_runs(
         raise RightAnswersError(
             "the second run must be later than the first, and not in the future"
         )
-    if runs[0]["run"]["image"] != runs[1]["run"]["image"]:
+    if _text(runs[0]["run"]["image"]) != _text(runs[1]["run"]["image"]):
         raise RightAnswersError("the two runs used different images")
     if first != second:
         raise RightAnswersError("the two runs do not agree")

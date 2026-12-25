@@ -355,6 +355,15 @@ def test_only_a_whole_public_file_counts(
             publish_right_answers.check_public(COMMIT, "made-up", b"1234")
 
 
+def test_a_results_file_that_cannot_be_written_is_one_line(
+    tmp_path: Path, public: dict[str, bytes], capsys: pytest.CaptureFixture[str]
+) -> None:
+    public[_address()] = json.dumps(_asked()).encode()
+    assert _publish(tmp_path, _run(1), _run(2), "--out", str(tmp_path / "absent" / "out")) == 1
+    said = capsys.readouterr().err
+    assert said.startswith("refused: ") and said.count("\n") == 1
+
+
 def test_the_commit_is_the_checkout_unless_one_is_given(
     tmp_path: Path, public: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -422,6 +431,9 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
         (_changed(("results", 0, "expected"), True), "q0: the run asked something else"),
         (_changed(("results", 0, "read", "path"), [False]), "q0: the run asked something else"),
         (_changed(("totals", "right"), 13), "totals"),
+        (_changed(("totals",), {}), "totals"),
+        (_changed(("totals",), {"asked": 12, "right": 12}), "totals"),
+        (_changed(("totals", "maybe"), 0), "totals"),
         (_changed(("totals", "not tested"), False), "totals"),
         (_run(2, q1="not tested"), "q1: was not asked"),
         (_run(2, q1="thrown out"), "q1: thrown out in only one"),

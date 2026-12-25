@@ -103,11 +103,11 @@ def main(argv: list[str] | None = None) -> int:
         old = json.loads(args.out.read_text(encoding="utf-8")) if args.out.exists() else []
         entries = replace_entry(parse_right_answers(old), entry)
         text = json.dumps([asdict(entries[slug]) for slug in sorted(entries)], indent=2)
+        args.out.write_text(text + "\n", encoding="utf-8")
     except (AttributeError, KeyError, OSError, RecursionError, TypeError, ValueError) as exc:
         reason = str(exc) if isinstance(exc, (OSError, ValueError)) else f"malformed: {exc!r}"
         print(f"refused: {reason}", file=sys.stderr)
         return 1
-    args.out.write_text(text + "\n", encoding="utf-8")
     return 0
 
 

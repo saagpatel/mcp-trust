@@ -53,7 +53,7 @@ server is installed with its `scientific` extra, which its matrix tools need.
 
 The script needs mcp-kit without local changes and writes its commit to `about.json`. An
 mcp-kit that does not record how each reply was read is too old and is refused: version
-0.3.0 or later is needed. Stopping the script with Ctrl-C lets the runner remove its
+0.3.0 (not released yet) or later is needed. Stopping the script with Ctrl-C lets the runner remove its
 container first. A third Ctrl-C kills a runner that does not react. The script then prints
 a command that lists containers of the examined image, because one can be left. After a
 stop during the first check, it prints the name of the container that can be left.
