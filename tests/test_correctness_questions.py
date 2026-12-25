@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from scripts.correctness import check, colors, dates
+from scripts.correctness import arithmetic, check, colors, dates, hashes
 
 FILES = sorted(check.QUESTIONS.glob("*.json"))
 
@@ -21,7 +21,7 @@ def _question(slug: str, name: str) -> tuple[dict[str, Any], set[str]]:
 
 
 def test_there_are_questions() -> None:
-    assert len(FILES) >= 2
+    assert len(FILES) >= 6
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
@@ -101,3 +101,24 @@ def test_units_of_different_kinds_do_not_convert() -> None:
     question, tools = _question("nanocalcs-calculators", "us-gallon")
     question["arguments"]["to"] = "kg"
     assert "cannot use these arguments" in " ".join(check.check_question(question, tools))
+
+
+def test_separate_sha256_gives_the_published_values() -> None:
+    vectors = [vector for vector in hashes.VECTORS if vector["algorithm"] == "sha256"]
+    assert len(vectors) == 3
+    for vector in vectors:
+        assert hashes.sha256(vector["message"].encode()) == vector["digest"]
+    with pytest.raises(LookupError):
+        hashes.published("sha256", "never published")
+
+
+@pytest.mark.parametrize("text", ["2 - 3 - 4", "2 * (3 + 4) ** 2 / 7", "-2 ** 2", "3! + 2 ^ 3"])
+def test_both_parsers_read_expressions_the_same_way(text: str) -> None:
+    assert arithmetic.by_python_parser(text) == arithmetic.by_own_parser(text)
+
+
+@pytest.mark.parametrize("text", ["2 +", "2 % 3", "(2", "2 3", "open(1)"])
+def test_both_parsers_refuse_what_they_do_not_know(text: str) -> None:
+    for parse in (arithmetic.by_python_parser, arithmetic.by_own_parser):
+        with pytest.raises((SyntaxError, LookupError, ValueError)):
+            parse(text)
