@@ -17,11 +17,12 @@ from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
     HistoryError,
     build_lives,
+    check_meta,
     parse_time,
     publisher_of,
     read_started,
-    write_history,
 )
+from mcp_trust.replay.history_files import write_history
 from mcp_trust.replay.snapshot import SCHEMA, Run, read_run
 
 
@@ -49,8 +50,7 @@ def _listed(run: Run) -> set[str]:
 def diff_runs(old: Run, new: Run) -> Changes:
     """What changed between two complete reads. Both must be complete and in time order."""
     for run in (old, new):
-        if run.meta.get("complete") is not True:
-            raise HistoryError("only complete reads are compared with each other")
+        check_meta(run.meta)
     old_at, new_at = parse_time(old.meta.get("started_at")), parse_time(new.meta.get("started_at"))
     if old_at is None or new_at is None or not old_at < new_at:
         raise HistoryError("the older copy must have started before the newer one")
@@ -127,8 +127,8 @@ def previous_complete(out_dir: Path, before: str) -> Path | None:
     return found[-1] if found else None
 
 
-def write_comparison(results: list[Result], path: Path) -> None:
-    payload: list[dict[str, Any]] = [
+def comparison_payload(results: list[Result]) -> list[dict[str, Any]]:
+    return [
         {
             "label": r.check.label,
             "ours": r.ours,
@@ -136,26 +136,32 @@ def write_comparison(results: list[Result], path: Path) -> None:
             "difference": r.difference,
             "within": r.within,
             "source": r.check.source,
+            "our_unit": r.our_unit,
+            "their_wording": r.check.their_wording,
+            "their_unit": r.check.their_unit,
+            "notes": r.notes or {},
         }
         for r in results
     ]
-    path.write_text(json.dumps(payload, indent=1) + "\n", encoding="utf-8")
 
 
-def publish_outputs(run: Run, out_dir: Path, checks: list[Check]) -> dict[str, Any]:
-    """History, row files and the check results for one complete read."""
-    history = write_history(run.rows, run.meta, out_dir)
+def publish_outputs(
+    run: Run, out_dir: Path, checks: list[Check], *, with_rows: bool = True
+) -> dict[str, Any]:
+    """History, row files and the check results for one complete read, written in one step."""
     results: list[Result] = []
     for check in checks:
         try:
             results.extend(compare(run.rows, run.meta, [check]))
         except HistoryError:
             continue
-    if results:
-        write_comparison(results, out_dir / "comparison.json")
-    else:
-        (out_dir / "comparison.json").unlink(missing_ok=True)
-    return history
+    return write_history(
+        run.rows,
+        run.meta,
+        out_dir,
+        with_rows=with_rows,
+        comparison=comparison_payload(results) if results else None,
+    )
 
 
 def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:

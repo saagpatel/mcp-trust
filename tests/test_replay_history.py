@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import random
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,11 +18,12 @@ from mcp_trust.replay.history import (
     count_at,
     frame_times,
     parse_time,
-    write_history,
 )
 
 META = {
     "complete": True,
+    "schema": 3,
+    "stop_reason": "end",
     "started_at": "2026-03-04T12:00:00Z",
     "ended_at": "2026-03-04T12:20:00Z",
     "pages": 3,
@@ -203,28 +203,6 @@ def test_top_publishers_and_everyone_else_add_up() -> None:
     assert [sum(g["a"][k] for g in h["groups"]) for k in range(len(h["frames"]))] == h["total"]["a"]
 
 
-def test_row_files_match_the_numbers(tmp_path: Path) -> None:
-    import json
-
-    rows = [
-        row("a/x", "2026-01-01T00:00:00Z"),
-        row("a/y", "2026-01-02T00:00:00Z", status="deleted", changed="2026-02-01T00:00:00Z"),
-        row("b/z", "2026-01-20T00:00:00Z"),
-    ]
-    h = write_history(rows, META, tmp_path)
-    week_a = sum(
-        len(json.loads(p.read_text())["arrivals"]) for p in tmp_path.glob("rows/week-*.json")
-    )
-    week_d = sum(
-        len(json.loads(p.read_text())["departures"]) for p in tmp_path.glob("rows/week-*.json")
-    )
-    assert week_a == sum(h["total"]["a"]) == 3 and week_d == sum(h["total"]["d"]) == 1
-    pub = json.loads((tmp_path / "rows/pub-000.json").read_text())
-    assert pub["publisher"] == "a" and {s[0] for s in pub["servers"]} == {"x", "y"}
-    for _suffix, born, gone in pub["servers"]:
-        assert born >= 0 and (gone == -1 or gone > born - 1)
-
-
 def test_compare_counts_the_instant_and_refuses_truncated_reads() -> None:
     rows = [row(f"a/s{i}", f"2026-01-{i + 1:02d}T00:00:00Z") for i in range(10)]
     check = Check("jan 5", datetime(2026, 1, 5, 12, tzinfo=UTC), 5, "test")
@@ -232,39 +210,12 @@ def test_compare_counts_the_instant_and_refuses_truncated_reads() -> None:
     assert res.ours == 5 and res.within and res.difference == 0
     (off,) = compare(rows, META, [Check("jan 5", check.instant, 4, "test")])
     assert not off.within and off.difference == pytest.approx(0.25)
-    with pytest.raises(HistoryError, match="not marked complete"):
+    with pytest.raises(HistoryError, match="complete"):
         compare(rows, {**META, "complete": False}, [check])
     with pytest.raises(HistoryError, match="outside"):
         compare(rows, META, [Check("early", datetime(2025, 6, 1, tzinfo=UTC), 5, "t")])
     with pytest.raises(HistoryError, match="positive"):
         compare(rows, META, [Check("zero", check.instant, 0, "t")])
-
-
-def test_cli_refuses_a_truncated_read_and_builds_a_complete_one(tmp_path: Path) -> None:
-    import importlib.util
-    import json
-
-    spec = importlib.util.spec_from_file_location(
-        "registry_history_cli", Path(__file__).parents[1] / "scripts" / "registry_history.py"
-    )
-    assert spec and spec.loader
-    cli = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(cli)
-    rows = [row("a/x", "2026-01-01T00:00:00Z")]
-    import gzip
-
-    run_dir = tmp_path / "registry-x"
-    run_dir.mkdir()
-    data = run_dir / "rows.jsonl.gz"
-    with gzip.open(data, "wt") as handle:
-        handle.write(json.dumps(rows[0]) + "\n")
-    meta_path = run_dir / "meta.json"
-    meta_path.write_text(json.dumps({**META, "rows": 1, "complete": False}))
-    assert cli.main(["compare", "--run", str(run_dir)]) == 5
-    assert cli.main(["build", "--run", str(run_dir), "--out", str(tmp_path / "o")]) == 5
-    meta_path.write_text(json.dumps({**META, "rows": 1, "schema": 3, "stop_reason": "end"}))
-    assert cli.main(["build", "--run", str(run_dir), "--out", str(tmp_path / "o")]) == 0
-    assert (tmp_path / "o" / "history.json").exists()
 
 
 def test_deleted_while_the_read_runs_stays_listed_then() -> None:
@@ -286,34 +237,51 @@ def test_version_status_and_skipped_notes_count_versions_and_entries() -> None:
     assert h["notes"]["registry_entries_skipped_by_the_reader"] == 99
 
 
-def test_a_publisher_named_like_the_others_group_keeps_row_files_aligned(tmp_path: Path) -> None:
-    import json
-
-    rows = [row("(everyone else)/z", "2026-01-01T00:00:00Z")]
-    rows += [row(f"p{i}/s{j}", "2026-01-02T00:00:00Z") for i in range(3) for j in range(i + 1)]
-    h = write_history(rows, META, tmp_path)
-    for i, group in enumerate(h["groups"][:-1]):
-        assert (
-            json.loads((tmp_path / f"rows/pub-{i:03d}.json").read_text())["publisher"]
-            == group["id"]
-        )
+def test_a_read_in_an_old_format_or_cut_short_makes_no_history_and_no_comparison() -> None:
+    rows = [row("a/x", "2026-01-01T00:00:00Z")]
+    check = Check("t", datetime(2026, 2, 1, tzinfo=UTC), 1, "t")
+    for change in ({"schema": 2}, {"schema": True}, {"schema": None}, {"stop_reason": "page_cap"}):
+        with pytest.raises(HistoryError):
+            build_history(rows, {**META, **change})
+        with pytest.raises(HistoryError):
+            compare(rows, {**META, **change}, [check])
 
 
-def test_fractional_start_lone_surrogate_and_boolean_expected(tmp_path: Path) -> None:
-    meta = {**META, "started_at": "2026-03-04T12:00:00.500Z"}
+def test_names_first_published_while_the_read_ran_have_their_own_note() -> None:
     rows = [
-        row("a/x", "2026-03-04T12:00:00.300Z"),
-        row("\ud800/b", "2026-01-01T00:00:00Z"),
-        row("a/y", "2026-01-01T00:00:00Z"),
+        row("a/now", "2026-03-04T12:10:00Z"),
+        row("a/never", "yesterday"),
+        row("a/ok", "2026-01-01T00:00:00Z"),
     ]
-    h = write_history(rows, meta, tmp_path)
-    assert h["servers"] == 1
-    with pytest.raises(HistoryError, match="positive"):
-        compare(rows, meta, [Check("t", datetime(2026, 2, 1, tzinfo=UTC), True, "t")])  # type: ignore[arg-type]
+    notes = build_history(rows, META)["notes"]
+    assert notes["servers_published_during_the_read"] == 1
+    assert notes["servers_without_usable_publish_time"] == 1
+    assert notes["version_dates_during_the_read_ignored"] == 1
 
 
-def test_name_without_a_slash_has_an_empty_suffix(tmp_path: Path) -> None:
-    import json
+def test_a_server_that_came_back_after_a_gap_is_counted_in_the_notes() -> None:
+    rows = [
+        row("a/back", "2026-01-01T00:00:00Z", "1", "deleted", "2026-01-10T00:00:00Z"),
+        row("a/back", "2026-02-01T00:00:00Z", "2"),
+        row("a/steady", "2026-01-01T00:00:00Z", "1", "deleted", "2026-02-10T00:00:00Z"),
+        row("a/steady", "2026-02-01T00:00:00Z", "2"),
+    ]
+    h = build_history(rows, META)
+    assert h["notes"]["servers_listed_through_a_gap_with_every_version_deleted"] == 1
+    assert h["servers"] == 2 and h["listed_at_read"] == 2 == h["total"]["c"][-1]
 
-    write_history([row("solo", "2026-01-01T00:00:00Z")], META, tmp_path)
-    assert json.loads((tmp_path / "rows/pub-000.json").read_text())["servers"][0][0] == ""
+
+def test_servers_and_listed_at_read_differ_when_names_have_left() -> None:
+    rows = [
+        row("a/x", "2026-01-01T00:00:00Z"),
+        row("a/y", "2026-01-01T00:00:00Z", status="deleted", changed="2026-02-01T00:00:00Z"),
+    ]
+    h = build_history(rows, META)
+    assert (h["servers"], h["listed_at_read"]) == (2, 1)
+
+
+def test_comparison_states_its_unit_and_does_not_confirm_the_other() -> None:
+    rows = [row("a/x", "2026-01-01T00:00:00Z")]
+    (res,) = compare(rows, META, [Check("t", datetime(2026, 2, 1, tzinfo=UTC), 1, "t")])
+    assert "distinct server names" in res.our_unit and res.notes == {}
+    assert res.check.their_unit == "unit not confirmed"

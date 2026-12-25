@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mcp_trust.replay.history import write_history
+from mcp_trust.replay.history_files import write_history
 from mcp_trust.replay.page import render_index, write_page
 from tests.replay_fixture import SYNTHETIC_META, synthetic_rows
 
@@ -108,3 +108,19 @@ def test_only_the_boom_path_may_run_scripts() -> None:
 def test_the_page_builder_refuses_to_overwrite_an_existing_boom_folder(built: Path) -> None:
     with pytest.raises(FileExistsError):
         write_page(built.parent.parent / "data", built.parent)
+
+
+def test_comparison_text_does_not_claim_the_units_agree() -> None:
+    html = render_index(
+        {"read": {}, "notes": {}},
+        [
+            {
+                "label": "d",
+                "ours": 9,
+                "expected": 10,
+                "difference": -0.1,
+                "their_unit": "unit not confirmed",
+            }
+        ],
+    )
+    assert "unit not confirmed" in html and "does not show that the two count the same" in html
