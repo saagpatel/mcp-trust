@@ -49,6 +49,7 @@ def test_both_sources_give_every_expected_answer(path: Any) -> None:
         ({"check": "contrast"}, "does not fit the tool"),
         ({"read": None}, "reads another part"),
         ({"read": {"from": "structured", "path": ["weekday"]}}, "reads another part"),
+        ({"read": {"from": "structured", "path": ["result"]}}, "reads another part or form"),
         ({"thrown_out": "unclear"}, "must not carry an expected answer"),
     ],
 )
@@ -70,12 +71,14 @@ def test_a_file_must_match_its_trust_card(tmp_path: Any) -> None:
     data = json.loads(path.read_text(encoding="utf-8"))
     data["version"] = "9.9.9"
     data["questions"] = [data["questions"][0]] * 2
+    data["questions"][0]["rule"] = "tool description"
     changed = tmp_path / path.name
     changed.write_text(json.dumps(data), encoding="utf-8")
     problems = " ".join(check.check_file(changed))
     assert "differs from the trust card" in problems
     assert "fewer than 10 questions" in problems
     assert "repeated" in problems
+    assert "does not say which form" in problems
 
 
 def test_no_questions_is_a_failure(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
