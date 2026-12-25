@@ -105,14 +105,26 @@ on the 2.x scale, so 2.x and 3.x letters are not comparable.
 
 ## The real scan, with the container app
 
-1. Capture a raw tool list for each of the 18 rescannable published entries,
-   inside the sandbox image with `MCP_TRUST_SANDBOX=docker`,
-   `MCP_TRUST_SANDBOX_NETWORK=none` and `MCP_TRUST_SCAN_CREDENTIALS=dummy` where
-   an entry needs keys. Write `McpTrustRawToolListV1` files with `source:
-   "recorded"`, `scan_status`, `complete` and the tools. Capture each list
-   twice, in two separate runs, and compare the canonical hashes (the
-   `input_sha256` of a receipt); a list that differs between its two captures is
-   not used. No capture script exists yet; writing it is the first step.
+1. Capture the raw tool lists of the 18 rescannable published entries, one image
+   at a time:
+
+   ```bash
+   uv run python -m mcp_trust.regrade.capture --image mcp-trust-batch3:20260703 \
+     --docker-host unix:///path/to/docker.sock --out lists --notes /tmp/regrade/real-new
+   ```
+
+   - Before the first server of an image, that image (by its id) reached an
+     outside address with a network and not without one. Servers start from the
+     same id, and the scan engine checks each running container.
+   - A list is written only if two containers gave every page, with the same
+     canonical hash, and the server reported no change up to a second after that
+     check. A change that a server does not report is not seen.
+   - Otherwise a `.failed` note says why, in the `--notes` folder (the one of the
+     new receipts), unless a note from elsewhere is there.
+   - If the closed network or the removal of a container is not proven, it stops
+     with exit code 2 and says so. `kill -9` can leave a container.
+   - No proxy setting of the Docker client reaches a container.
+
 2. Run the three commands above on those files, with the 2.4.0 bridge in its
    own folder.
 3. The five archived entries get a "not tested" row with the policy reason.
