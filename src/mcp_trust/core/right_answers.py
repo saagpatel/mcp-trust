@@ -6,6 +6,7 @@ a transparency level, a badge or the JSON API.
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, fields
@@ -14,6 +15,8 @@ from typing import Any
 
 from mcp_trust.core.models import Server
 from mcp_trust.core.recorded_replies import verdict_of
+
+_log = logging.getLogger(__name__)
 
 # The public repository that holds the questions. The page links there.
 REPOSITORY = "saagpatel/mcp-trust"
@@ -26,6 +29,10 @@ _SLUG_VERSION = re.compile(r"-(\d+(?:-\d+)+(?:-(?:alpha|beta|rc)-\d+)?)$")
 
 class RightAnswersError(ValueError):
     """A result that must not be published, said in one line."""
+
+
+class OtherVersionError(RightAnswersError):
+    """A result about another version of the server than the catalog has now."""
 
 
 def questions_path(name: str) -> str:
@@ -135,24 +142,46 @@ def match_catalog(result: RightAnswers, server: Server) -> ShownResult:
     in_slug = _SLUG_VERSION.search(server.slug)
     tested = re.sub(r"[^0-9a-z]+", "-", result.version.lower())
     if (pinned and pinned != result.version) or (in_slug and in_slug[1] != tested):
-        raise RightAnswersError(
+        raise OtherVersionError(
             f"{server.slug}: the catalog entry is about another version than {result.version}"
         )
     return ShownResult(result, version_in_catalog=bool(pinned or in_slug))
+
+
+def _entry_for(slug: str, result: RightAnswers, catalog: Mapping[str, Server]) -> Server:
+    """The catalog entry with this slug. Some slugs end in the version and change with it."""
+    if slug in catalog:
+        return catalog[slug]
+    base = _SLUG_VERSION.sub("", slug)
+    if base != slug:
+        for server in catalog.values():
+            if _SLUG_VERSION.sub("", server.slug) == base:
+                # The same server under its new slug. This refuses another package.
+                match_catalog(result, server)
+    raise RightAnswersError(f"right answers name a server outside the catalog: {slug}")
 
 
 def shown_results(
     results: Mapping[str, RightAnswers] | None,
     servers: Iterable[Server],
     withheld: Collection[str],
+    *,
+    today: date,
 ) -> dict[str, ShownResult]:
-    """The results to show, each checked against the server that it is shown for."""
+    """The results to show, each checked against the server that it is shown for.
+
+    A result for another version than the catalog has now is left out with a warning, so
+    updating an entry does not stop the site. ``today`` is the UTC date of the build.
+    """
     catalog = {server.slug: server for server in servers}
-    if unknown := set(results or {}) - set(catalog):
-        raise RightAnswersError(
-            f"right answers name servers outside the catalog: {sorted(unknown)}"
-        )
-    shown = {slug: match_catalog(result, catalog[slug]) for slug, result in (results or {}).items()}
+    shown = {}
+    for slug, result in (results or {}).items():
+        if date.fromisoformat(result.date) > today:
+            raise RightAnswersError(f"{slug}: the date {result.date} is in the future")
+        try:
+            shown[slug] = match_catalog(result, _entry_for(slug, result, catalog))
+        except OtherVersionError as error:
+            _log.warning("a right answers result is left out: %s", error)
     return {slug: result for slug, result in shown.items() if slug not in withheld}
 
 
