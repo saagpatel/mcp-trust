@@ -121,7 +121,10 @@ def test_weekly_writes_history_comparison_and_changes(tmp_path: Path) -> None:
     assert (newest / "history" / "history.json").exists()
     comparison = json.loads((newest / "history" / "comparison.json").read_text())
     assert comparison[0]["label"] == "jan 20"
-    assert comparison[0]["their_unit"] == "unit not confirmed" and "distinct" in comparison[0]["our_unit"]
+    assert (
+        comparison[0]["their_unit"] == "unit not confirmed"
+        and "distinct" in comparison[0]["our_unit"]
+    )
     (changes,) = tmp_path.glob("changes-*.md")
     assert "Servers listed" in changes.read_text()
 
