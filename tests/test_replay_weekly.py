@@ -5,18 +5,19 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mcp_trust.replay.collector import collect
+from mcp_trust.replay.collector import baseline, collect, previous_copies
 from mcp_trust.replay.compare import Check
 from mcp_trust.replay.fetcher import Transient
 from mcp_trust.replay.history import HistoryError
 from mcp_trust.replay.snapshot import read_run
-from mcp_trust.replay.weekly import diff_runs, previous_complete, render_changes, run_weekly
+from mcp_trust.replay.weekly import diff_runs, render_changes, run_weekly
 
 REG = "https://registry.example.test"
 CHECK = Check("jan 20", datetime(2026, 1, 20, tzinfo=UTC), 2, "test")
@@ -128,7 +129,7 @@ def test_weekly_writes_history_comparison_and_changes(tmp_path: Path) -> None:
         comparison[0]["their_unit"] == "unit not confirmed"
         and "distinct" in comparison[0]["our_unit"]
     )
-    (changes,) = tmp_path.glob("changes-*.md")
+    _, changes = sorted(tmp_path.glob("changes-*.md"))
     assert "Servers listed" in changes.read_text()
 
 
@@ -138,7 +139,7 @@ def test_truncated_read_is_marked_and_never_compared(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("changes-*.md")) and not list(tmp_path.glob("registry-*/history"))
     bad = sorted(tmp_path.glob("registry-*"))[-1]
     assert json.loads((bad / "meta.json").read_text())["complete"] is False
-    assert previous_complete(tmp_path, "registry-9999") == first
+    assert baseline(tmp_path, "registry-9999", REG).folder == first
 
 
 def test_next_weekly_run_starts_over_and_leaves_an_unfinished_folder_alone(
@@ -168,11 +169,11 @@ def test_a_short_read_is_not_compared_and_the_old_copy_stays_the_baseline(
     assert run_weekly(tmp_path, [CHECK], fetch=cut, now=at(T2), **stop) == 3
     out = capsys.readouterr().out
     assert f"220 of the 300 names in {first.name} are gone" in out and "nothing was compared" in out
-    assert not list(tmp_path.glob("changes-*"))
-    assert previous_complete(tmp_path, "registry-9999") == first
+    assert len(list(tmp_path.glob("changes-*"))) == 1  # Only that of the first week.
+    assert baseline(tmp_path, "registry-9999", REG).folder == first
     # Three of 300 names is still one percent.
     assert weekly(tmp_path, servers[3:], "2026-02-12T00:00:00+00:00") == 0
-    (note,) = tmp_path.glob("changes-*")
+    _, note = sorted(tmp_path.glob("changes-*"))
     assert "2026-01-15T00:00:00Z" in note.read_text(encoding="utf-8")
 
 
@@ -184,13 +185,53 @@ def test_weekly_deletes_nothing_it_did_not_make(tmp_path: Path) -> None:
     assert (foreign / "keep.txt").read_text() == "mine"
 
 
-def test_previous_complete_ignores_reads_in_an_older_format(tmp_path: Path) -> None:
-    old = read(tmp_path, FIRST, T1)
-    meta_path = old / "meta.json"
-    meta = json.loads(meta_path.read_text())
-    meta["schema"] = 2
-    meta_path.write_text(json.dumps(meta))
-    assert previous_complete(tmp_path, "registry-9999") is None
+def _marked(folder: Path, **change: Any) -> Path:
+    """Change what a copy says about itself."""
+    path = folder / "meta.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **change}))
+    return folder
+
+
+def test_a_copy_in_the_older_format_is_never_a_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A full copy and a short one that the old rules called complete.
+    _marked(read(tmp_path, SECOND, T1), schema=3)
+    short = _marked(read(tmp_path, FIRST[:1], "2026-01-22T00:00:00+00:00"), schema=3)
+    assert len(read_run(short).rows) == 1
+    assert weekly(tmp_path, FIRST[:2], T2) == 0
+    (note,) = tmp_path.glob("changes-*.md")
+    assert "No comparison yet" in note.read_text() and "registry-" not in note.read_text()
+    assert "no comparison yet" in capsys.readouterr().out
+    # From here on there is a baseline, and a shorter read is refused.
+    assert weekly(tmp_path, FIRST[:1], "2026-02-12T00:00:00+00:00") == 3
+
+
+def test_only_a_copy_of_the_same_registry_is_a_baseline(tmp_path: Path) -> None:
+    def week(entries: list[Any], url: str, start: str) -> int:
+        stop = {"pause": 0, "sleep": lambda _s: None}
+        fetch = fake(entries)
+        return run_weekly(tmp_path, [], fetch=fetch, registry_url=url, now=at(start), **stop)
+
+    other = [entry("z/other")]
+    assert week(FIRST, REG, T1) == 0
+    assert week(other, "https://other.example.test", "2026-01-22T00:00:00+00:00") == 0
+    # The same address with a slash at the end is the same registry.
+    assert week(SECOND, REG + "/", T2) == 0
+    first, second, third = sorted(tmp_path.glob("changes-*.md"))
+    assert "No comparison yet" in first.read_text() and "No comparison yet" in second.read_text()
+    assert "2026-01-15T00:00:00Z" in third.read_text() and "z" not in third.read_text().split("`")
+    assert week(FIRST[:1], REG, "2026-02-12T00:00:00+00:00") == 3
+
+
+def test_runs_of_one_second_are_ordered_by_their_number(tmp_path: Path) -> None:
+    first = read(tmp_path, FIRST, T1)
+    names = [first.name, *(f"{first.name}-{number}" for number in (2, 9, 10, 11))]
+    for name in names[1:]:
+        shutil.copytree(first, tmp_path / name)
+    found = [folder.name for folder in previous_copies(tmp_path, names[-1], REG)]
+    assert found == names[-2::-1]
+    assert baseline(tmp_path, names[3], REG).folder == tmp_path / names[2]
 
 
 def test_the_page_command_uses_the_history_comparison_and_refuses_bad_input(

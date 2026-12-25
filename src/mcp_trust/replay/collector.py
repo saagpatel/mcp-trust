@@ -39,7 +39,7 @@ from mcp_trust.replay.fetcher import (
     Transient,
     http_fetcher,
 )
-from mcp_trust.replay.snapshot import DATA_NAME, META_NAME, SCHEMA, read_run, to_record
+from mcp_trust.replay.snapshot import DATA_NAME, META_NAME, SCHEMA, Run, read_run, to_record
 
 PAGE_LIMIT = 100
 MAX_PAGES = 20_000
@@ -142,20 +142,26 @@ def _new_run_dir(out_dir: Path, started: datetime) -> Path:
     raise CollectError("could not allocate a run folder")
 
 
-def previous_copies(out_dir: Path, before: str) -> list[Path]:
-    """Finished run folders (run-name pattern, current format) before ``before``, newest first."""
+def _order(name: str) -> tuple[str, int]:
+    """Runs in time order; within one second by the number at the end, -9 before -10."""
+    stamp, _, number = name.removeprefix("registry-").partition("-")
+    return stamp, int(number or 1)
+
+
+def previous_copies(out_dir: Path, before: str, source: str) -> list[Path]:
+    """Complete copies of the current format from one registry before ``before``, newest first."""
     found: list[Path] = []
-    for folder in sorted(out_dir.glob("registry-*")):
+    for folder in out_dir.glob("registry-*"):
         try:
             if (
                 not RUN_NAME.fullmatch(folder.name)
-                or folder.name >= before
+                or _order(folder.name) >= _order(before)
                 or folder.is_symlink()
                 or not folder.is_dir()
             ):
                 continue
-            meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-            ready = (folder / "rows.jsonl.gz").exists()
+            meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
+            ready = (folder / DATA_NAME).exists()
         except (OSError, ValueError):
             continue
         if (
@@ -163,30 +169,45 @@ def previous_copies(out_dir: Path, before: str) -> list[Path]:
             and meta.get("complete") is True
             and meta.get("schema") == SCHEMA
             and meta.get("stop_reason") == "end"
+            and str(meta.get("source")).rstrip("/") == source.rstrip("/")
             and ready
         ):
             found.append(folder)
-    return found[::-1]
+    return sorted(found, key=lambda folder: _order(folder.name), reverse=True)
 
 
-def names_lost(out_dir: Path, run_name: str, source: str, names: set[str]) -> str | None:
-    """Why this read is too short, compared with the newest earlier complete copy, or None."""
-    for older in previous_copies(out_dir, run_name):
+@dataclass(frozen=True)
+class Baseline:
+    """The copy that a read is checked against and compared with, if there is one."""
+
+    folder: Path | None = None
+    run: Run | None = None
+    unusable: tuple[str, ...] = ()
+
+
+def baseline(out_dir: Path, before: str, source: str) -> Baseline:
+    """The newest earlier copy that can be read. The only place that picks one."""
+    unusable: list[str] = []
+    for folder in previous_copies(out_dir, before, source):
         try:
-            earlier = read_run(older)
-        except CollectError:
-            continue
-        if earlier.meta.get("source") != source:
-            continue
-        before = {row["name"] for row in earlier.rows}
-        lost = len(before - names)
-        if lost <= LOST_LIMIT * len(before):
-            return None
-        return (
-            f"{lost} of the {len(before)} names in {older.name} are gone; if the registry really "
-            "dropped them, move the older copies to another folder and read again"
-        )
-    return None
+            return Baseline(folder, read_run(folder), tuple(unusable))
+        except CollectError as exc:
+            unusable.append(f"copy {folder.name} could not be used ({exc}); trying the one before")
+    return Baseline(unusable=tuple(unusable))
+
+
+def names_lost(earlier: Baseline, names: set[str]) -> str | None:
+    """Why this read is too short, compared with the earlier copy, or None."""
+    if earlier.folder is None or earlier.run is None:
+        return None
+    before = {row["name"] for row in earlier.run.rows}
+    lost = len(before - names)
+    if lost <= LOST_LIMIT * len(before):
+        return None
+    return (
+        f"{lost} of the {len(before)} names in {earlier.folder.name} are gone; if the registry "
+        "really dropped them, move the older copies to another folder and read again"
+    )
 
 
 def collect(
@@ -313,7 +334,7 @@ def _collect(
         reason = f"error: {skipped} of {rows + skipped} entries were unusable"
     if reason == "end":
         names = {name for name, _version in fingerprints}
-        if lost := names_lost(out_dir, run_dir.name, registry_url, names):
+        if lost := names_lost(baseline(out_dir, run_dir.name, registry_url), names):
             reason = f"error: {lost}"
     complete = reason == "end"
     with part.open("rb") as handle:

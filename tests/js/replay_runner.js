@@ -77,7 +77,9 @@ async function main() {
       if (openWeeks.has(k)) for (const button of buttons) shown.opened.push(button.hidden ? null : await opened(button));
       rows.push(shown);
     }
-    weeks.push({ total, rows });
+    const headline = [];
+    if (openWeeks.has(k)) for (const id of ["arrived", "left"]) headline.push(await opened(byId[id].kids[0]));
+    weeks.push({ total, headline, rows });
   }
   process.stdout.write(JSON.stringify(weeks));
 }

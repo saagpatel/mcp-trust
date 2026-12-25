@@ -20,7 +20,7 @@ from typing import Any
 
 from mcp_trust.replay.collector import (
     RUN_NAME,
-    CollectError,
+    baseline,
     collect,
     describe,
     previous_copies,
@@ -37,6 +37,10 @@ from mcp_trust.replay.history import (
 from mcp_trust.replay.history_files import process_alive, write_history
 from mcp_trust.replay.snapshot import Run, read_run
 
+NO_COMPARISON = (
+    "# What changed\n\nNo comparison yet: there is no earlier complete copy of this registry, "
+    "in the current format, that can be read.\n"
+)
 # A change note is written under this name first, then renamed.
 _UNFINISHED_NOTE = re.compile(rf"changes-{RUN_NAME.pattern}\.md\.tmp-([1-9][0-9]*)")
 
@@ -138,11 +142,6 @@ def render_changes(c: Changes) -> str:
         f"## Publishers that gained the most\n\n{lines(c.gainers)}\n\n"
         f"## Publishers that lost the most\n\n{lines(c.losers)}\n"
     )
-
-
-def previous_complete(out_dir: Path, before: str) -> Path | None:
-    copies = previous_copies(out_dir, before)
-    return copies[0] if copies else None
 
 
 def _write_atomic(path: Path, text: str) -> None:
@@ -247,24 +246,20 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
         print(
             "a date is outside the tolerance; exit code 4 belongs to compare only, this job goes on"
         )
-    copies = previous_copies(data_dir, outcome.run_dir.name)
-    for older in copies:
+    stem, source = outcome.run_dir.name, str(new.meta["source"])
+    for older in previous_copies(data_dir, stem, source):
         if not (older / "history" / "history.json").exists():
             build = ["uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"]
             build += ["--run", str(older), "--out", str(older / "history")]
             print(f"complete read {older.name} has no history; build one with: {shlex.join(build)}")
-    if not copies:
-        print("first complete copy; nothing to compare with")
+    earlier = baseline(data_dir, stem, source)
+    for line in earlier.unusable:
+        print(line)
+    note = data_dir / f"changes-{stem}.md"
+    if earlier.folder is None or earlier.run is None:
+        _write_atomic(note, NO_COMPARISON)
+        print(f"wrote {note.name} (no comparison yet)")
         return 0
-    for prior in copies:
-        try:
-            changes = diff_runs(read_run(prior), new)
-        except (CollectError, HistoryError) as exc:
-            print(f"copy {prior.name} could not be used ({exc}); trying the one before")
-            continue
-        stem = outcome.run_dir.name
-        _write_atomic(data_dir / f"changes-{stem}.md", render_changes(changes))
-        print(f"wrote changes-{stem}.md (compared with {prior.name})")
-        return 0
-    print("copy kept; no earlier copy could be compared")
+    _write_atomic(note, render_changes(diff_runs(earlier.run, new)))
+    print(f"wrote {note.name} (compared with {earlier.folder.name})")
     return 0

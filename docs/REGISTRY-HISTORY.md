@@ -40,7 +40,9 @@ than 1% of entries are unusable, or when the same server version shows up twice 
 different content. It is also incomplete when a page has another number of entries than it says,
 or when more than 1% of the names in the newest earlier complete copy are gone. The registry keeps
 deleted servers in its list, so names normally stay. The earlier copy then remains the one to
-compare with. If the registry really dropped the names, move the older copies to another folder
+compare with. Copies made before this rule (format 3) can still be read, but nothing is checked
+against them: the first complete read in format 4 starts the comparison, and its note says "No
+comparison yet". If the registry really dropped the names, move the older copies to another folder
 and read again.
 
 ## Try it by hand

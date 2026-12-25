@@ -76,6 +76,11 @@ def check(site: Path) -> None:
     for k, (page, groups) in enumerate(zip(pages, weeks, strict=True)):
         lengths = {name: [len(part) for part in parts] for name, parts in groups.items()}
         assert page["total"] == [sum(column) for column in zip(*lengths.values(), strict=True)], k
+        for kind, opened in enumerate(page["headline"], start=1):
+            everyone = [name for parts in groups.values() for name in parts[kind]]
+            assert sorted(opened["names"]) == sorted(everyone), (k, kind)
+            assert int(opened["title"].split()[0].replace(",", "")) == len(everyone)
+        assert len(page["headline"]) == (2 if k in OPENED else 0)
         rows = {
             None if row["label"].startswith("Other publishers (") else row["label"]: row
             for row in page["rows"]
@@ -111,6 +116,7 @@ def test_every_number_on_the_page_matches_the_rows(site: Path) -> None:
         ("(d < 0 || d > k0)", "(d < 0 || d >= k0)"),
         ("run += g.a[j] - g.d[j]", "run += g.a[j] + g.d[j]"),
         ("b <= k0", "b < k0"),
+        ("openRows('arrived', null, b)", "openRows('left', null, b)"),
         ("C[y][k] - C[x][k]", "C[x][k] - C[y][k]"),
     ],
 )
