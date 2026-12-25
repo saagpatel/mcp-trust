@@ -89,14 +89,18 @@ def main(argv: list[str] | None = None) -> int:
             _unmatched_notes(args.new_receipts, slugs) if args.new_receipts.is_dir() else set()
         )
         news = _receipt_entries(args.new_receipts, args.new_label, slugs, unused)
-        bridges = (
-            _receipt_entries(args.bridge_receipts, args.bridge_label, slugs, unused)
-            if args.bridge_receipts
-            else {}
-        )
+        bridges = {}
+        if args.bridge_receipts:
+            bridges = _receipt_entries(args.bridge_receipts, args.bridge_label, slugs, unused)
+            # A failure note in the bridge folder means a bridge run failed: do not build the
+            # table as if no bridge had been asked for.
+            unused |= {printable(p.name) for p in args.bridge_receipts.glob("*.failed")}
         if unused:
             names = ", ".join(sorted(printable(n) for n in unused))
-            raise CauseError(f"receipts or failure notes that match no earlier entry: {names}")
+            raise CauseError(
+                "receipts or failure notes that match no earlier entry, or mark a failed "
+                f"bridge run: {names}"
+            )
         reasons = {**_failure_notes(args.new_receipts, slugs, news), **policy_reasons()}
         table = render_markdown(build_table(olds, news, bridges, reasons))
     except (CauseError, ValueError, OSError, KeyError, TypeError, AttributeError) as exc:

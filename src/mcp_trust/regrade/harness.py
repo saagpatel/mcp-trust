@@ -178,8 +178,12 @@ def _finding(f: Mapping[str, Any]) -> dict[str, Any]:
 
 def grade_worker_output(out: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[str, Any]:
     """Map one worker answer to a graded run. Any malformed field means not tested."""
-    version = printable(out.get("scanner_version") or "", 40)
+    raw_version = out.get("scanner_version")
+    version = printable(raw_version or "", 40)
     try:
+        # Check the raw text: if cleaning changes it, it is not the version it looks like.
+        if not isinstance(raw_version, str) or version != raw_version:
+            raise ValueError("scanner version is not clean text")
         dims = {d: _finite(out["dimensions"][d], 0.0, 10.0) for d in DANGER_DIMENSIONS}
         coverage = _finite(out["annotation_coverage"], 0.0, 1.0)
         raw_findings = out["findings"]

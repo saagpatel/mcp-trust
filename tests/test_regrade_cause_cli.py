@@ -145,3 +145,19 @@ def test_the_table_and_the_terminal_drop_control_and_direction_characters(
     text = out.read_text(encoding="utf-8")
     assert all(ch.isprintable() or ch == "\n" for ch in text)
     assert "timed out\\[31m evil" in text and "second line" not in text
+
+
+def test_a_failure_note_in_the_bridge_folder_stops_the_table(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bridge = tmp_path / "bridge"
+    bridge.mkdir()
+    (bridge / "made-up-clock.failed").write_text("the scanner timed out", encoding="utf-8")
+    out = tmp_path / "t.md"
+    recorded = str(FIX / "recorded")
+    args = ["--old-receipts", recorded, "--old-label", "v2_7", "--new-receipts", recorded]
+    code = cause_cli.main(
+        [*args, "--new-label", "v3_0", "--bridge-receipts", str(bridge)] + ["--out", str(out)]
+    )
+    assert code == 1 and not out.exists()
+    assert "made-up-clock.failed" in capsys.readouterr().out

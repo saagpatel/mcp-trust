@@ -208,8 +208,13 @@ def test_an_os_error_leaves_only_its_type_in_the_note_and_the_line(
 
 def test_reasons_lose_control_and_text_direction_characters() -> None:
     assert h.printable("3.0.0\u202e\x1b[31m\nx") == "3.0.0[31mx"
-    out = {**GOOD, "scanner_version": "3.0.0\u202e\n\x1b"}
-    run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version="2.7.0")
-    assert run["status"] == h.NOT_TESTED and run["reason"] == (
-        "the environment ran scanner 3.0.0, not 2.7.0"
-    )
+
+
+@pytest.mark.parametrize(
+    "version", ["2.7.0\u200b", "2.7.0\u202e", "2.7.0\n", "\x1b2.7.0", "x" * 41, 2.7]
+)
+def test_a_version_that_cleaning_would_change_is_not_a_version(version: Any) -> None:
+    out = {**GOOD, "scanner_version": version}
+    run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version=None)
+    assert run["status"] == h.NOT_TESTED and "malformed" in run["reason"]
+    assert "calibrated" not in run
