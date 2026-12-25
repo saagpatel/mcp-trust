@@ -318,10 +318,10 @@ def _engine_distribution_binding() -> dict[str, object]:
     return {
         "distribution": {
             "name": "mcp-audits",
-            "version": "2.7.0",
+            "version": "3.0.0",
             "metadata_version": "2.4",
             "installer": "uv",
-            "record_path": "mcp_audits-2.7.0.dist-info/RECORD",
+            "record_path": "mcp_audits-3.0.0.dist-info/RECORD",
             "record_sha256": "sha256:" + "d" * 64,
             "record_size": 100,
         },
@@ -344,7 +344,7 @@ def _ready_engine_receipt(
 ) -> dict[str, object]:
     monkeypatch.setattr(grade_refresh, "source_binding", lambda _root: _clean_source_binding())
     monkeypatch.setattr(grade_refresh.platform, "python_version", lambda: "3.15.0")
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "3.0.0")
     monkeypatch.setattr(
         grade_refresh,
         "distribution_runtime_binding",
@@ -370,7 +370,7 @@ def test_engine_lock_binding_is_exact_and_pypi_only() -> None:
 
     assert binding is not None
     assert binding["package"] == "mcp-audits"
-    assert binding["version"] == "2.7.0"
+    assert binding["version"] == "3.0.0"
     assert binding["registry"] == "https://pypi.org/simple"
     assert binding["source_policy"]["editable_project"] == "mcp-trust:."
     assert binding["source_policy"]["registry_packages"] > 1
@@ -443,8 +443,8 @@ def test_engine_lock_binding_rejects_format_and_noncanonical_urls(
             "engine = [\n]",
         ),
         (
-            '{ name = "mcp-audits", marker = "extra == \'engine\'", specifier = ">=2.7.0,<3" },',
-            '{ name = "mcp-audits", marker = "extra == \'dev\'", specifier = ">=2.7.0,<3" },',
+            '{ name = "mcp-audits", marker = "extra == \'engine\'", specifier = ">=3,<4" },',
+            '{ name = "mcp-audits", marker = "extra == \'dev\'", specifier = ">=3,<4" },',
         ),
         (
             'provides-extras = ["engine", "dev"]',
@@ -482,7 +482,7 @@ def test_engine_lock_binding_rejects_project_engine_requirement_drift(
         tmp_path,
         project=project.replace(
             grade_refresh.EXPECTED_MCP_AUDITS_REQUIREMENT,
-            "mcp-audits>=2.6.0,<3",
+            "mcp-audits>=2.6.0,<4",
             1,
         ),
     )
@@ -566,7 +566,7 @@ def test_engine_materialization_runner_is_observation_only(
     monkeypatch.setattr(grade_refresh.shutil, "which", lambda _name: str(executable))
     monkeypatch.setattr(grade_refresh.platform, "python_version", lambda: "3.15.0")
     monkeypatch.setattr(grade_refresh, "source_binding", lambda _root: _clean_source_binding())
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "3.0.0")
     monkeypatch.setattr(
         grade_refresh,
         "distribution_runtime_binding",
@@ -594,7 +594,7 @@ def test_engine_materialization_integrity_mismatch_is_blocked(
 ) -> None:
     monkeypatch.setattr(grade_refresh, "source_binding", lambda _root: _clean_source_binding())
     monkeypatch.setattr(grade_refresh.platform, "python_version", lambda: "3.15.0")
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "3.0.0")
     monkeypatch.setattr(
         grade_refresh,
         "distribution_runtime_binding",
@@ -633,7 +633,7 @@ def test_engine_materialization_verifier_reproduces_blocked_receipt(
 ) -> None:
     monkeypatch.setattr(grade_refresh, "source_binding", lambda _root: _clean_source_binding())
     monkeypatch.setattr(grade_refresh.platform, "python_version", lambda: "3.15.0")
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _name: "3.0.0")
     monkeypatch.setattr(
         grade_refresh,
         "_uv_binding",
@@ -858,6 +858,26 @@ def test_preflight_binds_verified_engine_materialization(
     assert not any(reason.startswith("engine_materialization") for reason in receipt["reasons"])
 
 
+def test_preflight_receipt_is_blocked_while_the_frozen_engine_is_uncalibrated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    materialization = _ready_engine_receipt(monkeypatch)
+    monkeypatch.setattr(grade_refresh.shutil, "which", lambda _: None)
+
+    receipt = build_preflight_receipt(
+        repo_root=ROOT,
+        seed_path=SEED,
+        masked_path=MASKED,
+        policy_path=POLICY,
+        engine_materialization_receipt=materialization,
+        host_capacity_receipt=host_capacity_receipt(observed_at=NOW),
+        now=NOW,
+    )
+
+    assert "engine_rubric_uncalibrated" in receipt["reasons"]
+    assert receipt["status"] != "READY"
+
+
 def test_preflight_fails_closed_without_engine_materialization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -904,7 +924,7 @@ def test_preflight_reports_every_missing_catalog_image(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(grade_refresh.shutil, "which", lambda _: "/usr/local/bin/docker")
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _: "3.0.0")
 
     def runner(args, **_kwargs):
         if args[1:3] == ["context", "inspect"]:
@@ -945,7 +965,7 @@ def test_preflight_rejects_mcp_audits_runtime_lock_mismatch(
     monkeypatch.setattr(
         grade_refresh,
         "_package_version",
-        lambda distribution: "2.6.0" if distribution == "mcp-audits" else "2.7.0",
+        lambda distribution: "2.6.0" if distribution == "mcp-audits" else "3.0.0",
     )
 
     receipt = build_preflight_receipt(
@@ -960,7 +980,7 @@ def test_preflight_rejects_mcp_audits_runtime_lock_mismatch(
     assert receipt["status"] == "BLOCKED"
     assert receipt["safe_to_execute_catalog"] is False
     assert receipt["tool_versions"]["mcp_audits"] == "2.6.0"
-    assert receipt["tool_versions"]["mcp_audits_locked"] == "2.7.0"
+    assert receipt["tool_versions"]["mcp_audits_locked"] == "3.0.0"
     assert "mcp_audits_runtime_lock_mismatch" in receipt["reasons"]
 
 
@@ -968,7 +988,7 @@ def test_preflight_rejects_metadata_without_distribution_owned_module(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(grade_refresh.shutil, "which", lambda _: None)
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _: "3.0.0")
     monkeypatch.setattr(
         grade_refresh,
         "modules_belong_to_distribution",
@@ -986,7 +1006,7 @@ def test_preflight_rejects_metadata_without_distribution_owned_module(
 
     assert receipt["status"] == "BLOCKED"
     assert receipt["safe_to_execute_catalog"] is False
-    assert receipt["tool_versions"]["mcp_audits"] == "2.7.0"
+    assert receipt["tool_versions"]["mcp_audits"] == "3.0.0"
     assert "mcp_audits_module_distribution_mismatch" in receipt["reasons"]
 
 
@@ -1001,7 +1021,7 @@ def test_module_binding_requires_all_distribution_owned_module_files(
     for module in module_paths.values():
         module.parent.mkdir(parents=True, exist_ok=True)
         module.write_text("", encoding="utf-8")
-    record_path = tmp_path / "mcp_audits-2.7.0.dist-info/RECORD"
+    record_path = tmp_path / "mcp_audits-3.0.0.dist-info/RECORD"
     record_path.parent.mkdir()
     record_path.write_text("fixture-record\n", encoding="utf-8")
 
@@ -1015,9 +1035,9 @@ def test_module_binding_requires_all_distribution_owned_module_files(
 
     class Distribution:
         metadata = {"Name": "mcp-audits", "Metadata-Version": "2.4"}
-        version = "2.7.0"
+        version = "3.0.0"
         files = [
-            RecordedFile("mcp_audits-2.7.0.dist-info/RECORD"),
+            RecordedFile("mcp_audits-3.0.0.dist-info/RECORD"),
             *(
                 RecordedFile(path.relative_to(tmp_path).as_posix())
                 for path in module_paths.values()
@@ -1060,10 +1080,10 @@ def test_module_binding_requires_all_distribution_owned_module_files(
     assert binding is not None
     assert binding["distribution"] == {
         "name": "mcp-audits",
-        "version": "2.7.0",
+        "version": "3.0.0",
         "metadata_version": "2.4",
         "installer": "uv",
-        "record_path": "mcp_audits-2.7.0.dist-info/RECORD",
+        "record_path": "mcp_audits-3.0.0.dist-info/RECORD",
         "record_sha256": grade_refresh.digest_file(record_path),
         "record_size": len(b"fixture-record\n"),
     }
@@ -1150,7 +1170,7 @@ def test_module_binding_rejects_symlinked_package_ancestor(
     for path in paths:
         path.write_text("", encoding="utf-8")
     (tmp_path / "mcp_audit").symlink_to(package, target_is_directory=True)
-    record_path = tmp_path / "mcp_audits-2.7.0.dist-info/RECORD"
+    record_path = tmp_path / "mcp_audits-3.0.0.dist-info/RECORD"
     record_path.parent.mkdir()
     record_path.write_text("fixture-record\n", encoding="utf-8")
 
@@ -1164,9 +1184,9 @@ def test_module_binding_rejects_symlinked_package_ancestor(
 
     class Distribution:
         metadata = {"Name": "mcp-audits", "Metadata-Version": "2.4"}
-        version = "2.7.0"
+        version = "3.0.0"
         files = [
-            RecordedFile("mcp_audits-2.7.0.dist-info/RECORD"),
+            RecordedFile("mcp_audits-3.0.0.dist-info/RECORD"),
             RecordedFile("mcp_audit/__init__.py"),
             *(
                 RecordedFile(f"mcp_audit/{name.rsplit('.', maxsplit=1)[1]}.py")
@@ -1221,7 +1241,7 @@ def test_module_binding_rejects_symlinked_install_root(
 
     class Distribution:
         metadata = {"Name": "mcp-audits", "Metadata-Version": "2.4"}
-        version = "2.7.0"
+        version = "3.0.0"
         files = [
             RecordedFile("mcp_audit/__init__.py"),
             *(
@@ -1251,8 +1271,8 @@ def test_module_binding_rejects_symlinked_install_root(
 
 def test_locked_package_version_fails_closed_on_ambiguous_lock(tmp_path: Path) -> None:
     (tmp_path / "uv.lock").write_text(
-        '[[package]]\nname = "mcp-audits"\nversion = "2.7.0"\n'
-        '[[package]]\nname = "mcp_audits"\nversion = "2.7.0"\n',
+        '[[package]]\nname = "mcp-audits"\nversion = "3.0.0"\n'
+        '[[package]]\nname = "mcp_audits"\nversion = "3.0.0"\n',
         encoding="utf-8",
     )
 
@@ -1264,7 +1284,7 @@ def test_preflight_binds_images_by_content_id(
 ) -> None:
     image_id = "sha256:" + "a" * 64
     monkeypatch.setattr(grade_refresh.shutil, "which", lambda _: "/usr/local/bin/docker")
-    monkeypatch.setattr(grade_refresh, "_package_version", lambda _: "2.7.0")
+    monkeypatch.setattr(grade_refresh, "_package_version", lambda _: "3.0.0")
 
     def runner(args, **_kwargs):
         if args[1:3] == ["context", "inspect"]:
@@ -2536,7 +2556,8 @@ def test_state_card_and_resume_capsule_route_engine_materialization_first() -> N
     assert any(
         finding["code"] == "engine_materialization_not_ready" for finding in state["findings"]
     )
-    assert "mcp-audits==2.7.0" in state["next_action"]
+    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert capsule["capsule"]["capsule_id"] == "mcp-trust-grade-refresh-engine-materialization-gate"
     assert (
@@ -2571,7 +2592,8 @@ def test_state_card_derives_engine_gate_when_blocked_reason_omits_it() -> None:
 
     assert "engine_materialization_not_ready" in state["outstanding_gates"]
     assert "blocked_preflight_engine_contract_invalid" in state["outstanding_gates"]
-    assert "mcp-audits==2.7.0" in state["next_action"]
+    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert (
         capsule["capsule"]["waiting_condition"]["code"]
