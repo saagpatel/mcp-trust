@@ -27,6 +27,7 @@ from mcp_trust.engine.mcpaudit import (
     _severity_for,
     docker_launch_spec,
     docker_process_title,
+    failure_reason,
     gate_connector_teardown_for_runtime_attestation,
     require_known_listing_method,
 )
@@ -656,3 +657,55 @@ def test_integration_scan_reference_server() -> None:
     assert 0.0 <= result.risk.composite <= 10.0
     assert grade(result.risk) in set(TrustGrade)
     assert result.findings  # the everything server exposes many capabilities
+
+
+@pytest.mark.parametrize(
+    ("reported", "shown"),
+    [
+        ("MCPError: Connection closed", "the server closed the connection"),
+        ("MCPError: Connection closed stderr tail: KEY=q1w2e3", "the server closed the connection"),
+        ("[Errno 2] No such file or directory: '/home/someone/x'", "the command was not found"),
+        ("protocol_error: Transport rejected q1w2e3", "the server broke the MCP protocol"),
+        (
+            "TypeError: listing() got an argument 'q1w2e3'",
+            "the scanner reported a fault in its own",
+        ),
+        ("TimeoutError: runtime attestation release exceeded", "inspection took too long"),
+        ("MCPError: q1w2e3", "the server answered with an error"),
+        ("q1w2e3 MCPError: Connection closed", "for a reason that is not on the known list"),
+        ("", "for a reason that is not on the known list"),
+        (None, "for a reason that is not on the known list"),
+    ],
+)
+def test_only_reasons_from_a_fixed_list_are_shown(reported: object, shown: str) -> None:
+    text = failure_reason(reported)
+    assert shown in text
+    assert "q1w2e3" not in text and "/home" not in text
+
+
+@pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
+@pytest.mark.parametrize(
+    "target",
+    ["connector.ServerConnector.connect", "scorer.RiskScorer.score_server"],
+)
+@pytest.mark.parametrize("kind", [ValueError, TimeoutError])
+def test_the_text_of_an_exception_reaches_neither_the_error_nor_the_log(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    target: str,
+    kind: type[Exception],
+) -> None:
+    async def connected(self: object, cfg: object) -> object:
+        return SimpleNamespace(connection_status="connected", tools=[])
+
+    def broken(self: object, *_args: object, **_kwargs: object) -> object:
+        raise kind("KEY=q1w2e3")
+
+    monkeypatch.setattr("mcp_audit.connector.ServerConnector.connect", connected)
+    monkeypatch.setattr(f"mcp_audit.{target}", broken)
+    with pytest.raises(ScanError) as error:
+        MCPAuditEngine(sandbox=NoSandbox()).scan(
+            ServerSource(kind=SourceKind.NPM, reference="@a/b", trusted=True)
+        )
+    shown = "".join(traceback.format_exception(error.value)) + caplog.text
+    assert "KEY=q1w2e3" not in shown and kind.__name__ in caplog.text
