@@ -217,10 +217,23 @@ def _deep(levels: int) -> dict[str, object]:
     [
         (None, []),
         ({"$ref": "#"}, []),
-        ({"$defs": {"a/b~": {}}, "not": {"$ref": "#/$defs/a~1b~0"}}, []),
-        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/1"}}, []),
-        ({"anyOf": [{}], "items": {"$ref": "#/anyOf/1"}}, ["unresolved_reference"]),
-        ({"anyOf": [{}], "items": {"$ref": "#/anyOf/\u00b2"}}, ["unresolved_reference"]),
+        ({"$id": "x", "$defs": {"My-Name_1.a": {}}, "not": {"$ref": "#/$defs/My-Name_1.a"}}, []),
+        ({"$defs": {"a": {"$id": "x"}}}, []),
+        ({"$defs": {"a%20b": {}}, "not": {"$ref": "#/$defs/a%20b"}}, ["unresolved_reference"]),
+        ({"$defs": {"a~2b": {}}, "not": {"$ref": "#/$defs/a~2b"}}, ["unresolved_reference"]),
+        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/01"}}, ["unresolved_reference"]),
+        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/1"}}, ["unresolved_reference"]),
+        ({"": {}, "not": {"$ref": "#/"}}, ["unresolved_reference"]),
+        ({"$defs": {"a": {}}, "not": {"$ref": "#/$defs/a\n"}}, ["unresolved_reference"]),
+        # The target is only at the outer root, but the reference belongs to the inner one.
+        (
+            {"$defs": {"a": {}}, "not": {"$id": "x", "items": {"$ref": "#/$defs/a"}}},
+            ["reference_next_to_inner_base"],
+        ),
+        (
+            {"$defs": {"a": {"$anchor": "x"}}, "not": {"$ref": "#/$defs/a"}},
+            ["reference_next_to_inner_base"],
+        ),
         ({"propertyNames": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),
         ({"then": {"$ref": "https://example.test/x"}}, ["unresolved_reference"]),
         ({"$defs": {"x": "text"}, "not": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),

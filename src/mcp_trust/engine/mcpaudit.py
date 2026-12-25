@@ -312,40 +312,35 @@ def repository_outer_timeout_seconds(connector_timeout: float) -> float:
 
 _MAX_SCHEMA_VALUES = 10_000
 _MAX_SCHEMA_DEPTH = 64
-_MAX_POINTER_CHARS = 2_048
+_MAX_REFERENCE_CHARS = 2_048
+# "#" or "#/" with plain names. Escapes ("%", "~") are left out on purpose.
+_PLAIN_REFERENCE = re.compile(r"#(?:/[A-Za-z0-9_$.-]+)*")
 
 
 def _resolves_inside(schema: dict[str, object], reference: object) -> bool:
-    """Whether *reference* is a JSON Pointer ("#", "#/...") to an object in *schema*."""
-    if not isinstance(reference, str) or len(reference) > _MAX_POINTER_CHARS:
+    """Whether *reference* is a plain path through objects to an object in *schema*."""
+    if not isinstance(reference, str) or len(reference) > _MAX_REFERENCE_CHARS:
         return False
-    if reference != "#" and not reference.startswith("#/"):
+    if _PLAIN_REFERENCE.fullmatch(reference) is None:
         return False
     target: object = schema
-    for part in reference.split("/")[1:]:
-        key = part.replace("~1", "/").replace("~0", "~")
-        if isinstance(target, dict) and key in target:
-            target = target[key]
-        elif (
-            isinstance(target, list)
-            and key.isascii()
-            and key.isdecimal()
-            and int(key) < len(target)
-        ):
-            target = target[int(key)]
-        else:
+    for name in reference.split("/")[1:]:
+        if not isinstance(target, dict) or name not in target:
             return False
+        target = target[name]
     return isinstance(target, dict)
 
 
 def unread_schema_parts(schema: dict[str, object] | None) -> list[str]:
-    """Why *schema* can't be read to its end; empty when every reference resolves inside it.
+    """Why *schema* may not have been read to its end; empty when nothing speaks for that.
 
     mcp-audits names a missing reference only under some keywords, so this looks at every
-    value, whatever its keyword. Example data that contains "$ref" is refused too: that is
-    the safe side.
+    value, whatever its keyword. Only plain references count, and only in a schema with one
+    base. This can refuse schemas that are correct but unusual, and example data that
+    contains "$ref": the safe side.
     """
     unread: set[str] = set()
+    has_reference = has_inner_base = False
     left: list[tuple[object, int]] = [(schema, 0)]
     seen = 0
     while left:
@@ -357,12 +352,22 @@ def unread_schema_parts(schema: dict[str, object] | None) -> list[str]:
             unread.add("schema_walk_limit")
             break
         if isinstance(value, dict):
-            if "$ref" in value and not _resolves_inside(schema or {}, value["$ref"]):
-                unread.add("unresolved_reference")
+            if "$ref" in value:
+                has_reference = True
+                if not _resolves_inside(schema or {}, value["$ref"]):
+                    unread.add("unresolved_reference")
             if "$dynamicRef" in value or "$recursiveRef" in value:
                 unread.add("unsupported_dynamic_reference")
+            # "id" with a text is the old spelling of "$id"; a property named "id" is an object.
+            if depth and (
+                not value.keys().isdisjoint(("$id", "$anchor", "$dynamicAnchor"))
+                or isinstance(value.get("id"), str)
+            ):
+                has_inner_base = True
         children = value.values() if isinstance(value, dict) else value
         left.extend((child, depth + 1) for child in children)
+    if has_reference and has_inner_base:
+        unread.add("reference_next_to_inner_base")
     return sorted(unread)
 
 
@@ -689,14 +694,18 @@ class MCPAuditEngine:
             # The analyzer stops at fixed limits. It names a schema limit in
             # ``unread`` and a text limit in ``AgentText.incomplete``. It does not name
             # every missing reference, so the schemas are checked here as well.
+            # One tool at a time, up to the first unread one: the extracted text of all
+            # tools together can be much larger than the list itself.
             unread: list[str] = []
-            texts = [agent_visible_text(tool) for tool in audit.tools]
-            permissions = analyzer.analyze_server(
-                audit.tools, incomplete_reasons=unread, agent_texts=texts
-            )
-            unread += [reason for text in texts for reason in text.incomplete]
+            permissions = []
             for tool in audit.tools:
-                unread += unread_schema_parts(tool.input_schema)
+                text = agent_visible_text(tool)
+                permissions += analyzer.analyze_server(
+                    [tool], incomplete_reasons=unread, agent_texts=[text]
+                )
+                unread += [*text.incomplete, *unread_schema_parts(tool.input_schema)]
+                if unread:
+                    break
             risk_score = scorer.score_server(permissions)
 
             findings: list[Finding] = []

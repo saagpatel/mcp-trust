@@ -13,6 +13,7 @@ import asyncio
 import importlib.metadata
 import importlib.util
 import inspect
+import json
 import os
 import sys
 import threading
@@ -152,6 +153,9 @@ def tools(cursor):
         made = tool("x", {"options": options})
         made["inputSchema"]["$defs"] = {"name": {"type": "string"}}
         return {"tools": [made]}
+    if mode == "unread-first":
+        fields = {f"f{i}": {} for i in range(5000)}
+        return {"tools": [tool("first", fields), tool("second", {}), tool("third", {})]}
     if mode == "late-description":
         fields = {f"f{i}": {"description": "A number."} for i in range(300)}
         fields["f299"]["description"] = SHELL
@@ -325,3 +329,79 @@ def test_reference_the_scanner_does_not_mention_is_checked_here(tmp_path: Path) 
     with pytest.raises(ScanError, match="Incomplete scan .*unresolved_reference") as error:
         engine.scan(_raw_source(tmp_path, "#/$defs/missing"))
     assert _scan_failure_reason(error.value) == "scan_incomplete"
+
+
+_MODEL_SERVER = """
+from mcp.server import MCPServer
+from pydantic import BaseModel
+
+server = MCPServer("made-up")
+
+
+class Item(BaseModel):
+    name: str
+
+
+class Order(BaseModel):
+    first: Item
+    others: list[Item]
+
+
+@server.tool()
+def add_order(order: Order) -> str:
+    \"\"\"Add an order.\"\"\"
+    return ""
+
+
+@server.tool()
+def run_shell_command(command: str) -> str:
+    \"\"\"Execute a shell command on this computer and return its output.\"\"\"
+    return ""
+
+
+server.run()
+"""
+
+
+def test_ordinary_references_pass_and_tools_read_one_by_one_give_the_same_findings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_audit.analyzer import PermissionAnalyzer
+    from mcp_audit.connector import ServerConnector
+
+    tools: list[object] = []
+    real_connect = ServerConnector.connect
+
+    async def connect(self: ServerConnector, config: object) -> object:
+        audit = await real_connect(self, config)
+        tools.extend(audit.tools)
+        return audit
+
+    monkeypatch.setattr(ServerConnector, "connect", connect)
+    result = _scan(tmp_path, monkeypatch, _MODEL_SERVER)
+
+    assert '"$ref": "#/$defs/Item"' in json.dumps([tool.input_schema for tool in tools])
+    whole = PermissionAnalyzer().analyze_server(tools)
+    assert [(f.rule_id, f.detail) for f in result.findings] == [
+        (p.rule_id, "; ".join(p.evidence)) for p in whole
+    ]
+
+
+def test_tools_after_an_unread_one_are_not_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from mcp_audit import agent_text
+
+    expanded: list[str] = []
+    real_text = agent_text.agent_visible_text
+
+    def text(tool: object) -> object:
+        expanded.append(tool.name)
+        return real_text(tool)
+
+    monkeypatch.setattr(agent_text, "agent_visible_text", text)
+    with pytest.raises(ScanError, match="Incomplete scan"):
+        MCPAuditEngine(timeout=60.0, sandbox=NoSandbox()).scan(
+            _raw_source(tmp_path, "unread-first")
+        )
+    assert expanded == ["first"]
