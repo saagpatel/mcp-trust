@@ -5,6 +5,16 @@ versions. It leaves when every one of its versions has a deleted status; the tim
 is the latest status change. Edits to an entry can be lost, and a rename looks
 like one name leaving and another arriving. Both are limits of the data.
 
+One more limit: a name whose versions were all deleted and that later got a new version is
+counted as listed for the whole gap, because only the latest status of each version is kept.
+Those names are counted in the notes (``servers_listed_through_a_gap_with_every_version_deleted``).
+Names first published while the read was running are left out and counted separately
+(``servers_published_during_the_read``).
+
+In the history document, ``servers`` is how many distinct names were ever seen with a usable
+publish time (names that have since left included); ``listed_at_read`` is how many of them
+were still listed at the moment of the read, the same as the last count in ``total.c``.
+
 Frames are Sunday 00:00 UTC. A frame holds the count at that instant. The balance
 rule is exact for every pair of frames i < j::
 
@@ -12,18 +22,19 @@ rule is exact for every pair of frames i < j::
 
 where arrivals[k] are births in (frame[k-1], frame[k]] and departures[k] are
 departures in the same span. Frame 0 counts everything from the start of time.
-A last partial frame at the moment of the read keeps the history up to date.
+A last partial frame at the moment of the read keeps the history up to date. The rule is
+checked for the total, for each of the top 200 publishers, and for everyone else as one group.
 """
 
 from __future__ import annotations
 
-import json
 from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
+
+from mcp_trust.replay.snapshot import SCHEMA as SNAPSHOT_SCHEMA
 
 SCHEMA = 1
 HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
@@ -91,6 +102,31 @@ def _usable(moment: datetime | None, as_of: datetime) -> datetime | None:
     return moment
 
 
+def _has_gap(versions: list[dict[str, Any]], as_of: datetime) -> bool:
+    """True when a later version appeared after every earlier version had been deleted."""
+    dated = sorted(
+        (
+            (p, row)
+            for row in versions
+            if (p := _usable(parse_time(row.get("published")), as_of)) is not None
+        ),
+        key=lambda pair: pair[0],
+    )
+    for i, (stamp, _row) in enumerate(dated):
+        earlier = [row for p, row in dated[:i] if p < stamp]
+        if not earlier:
+            continue
+        gone = [
+            _usable(parse_time(r.get("status_changed")), as_of)
+            if r.get("status") == "deleted"
+            else None
+            for r in earlier
+        ]
+        if all(g is not None and g <= stamp for g in gone):
+            return True
+    return False
+
+
 def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
     """One life per server name; every row set aside is counted in ``notes``."""
     latest: dict[tuple[str, str], dict[str, Any]] = {}
@@ -115,14 +151,24 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
     lives: list[Life] = []
     for name, versions in by_name.items():
         births: list[datetime] = []
+        during = 0
         for row in versions:
-            moment = _usable(parse_time(row.get("published")), as_of)
-            if moment is None:
-                notes["version_dates_ignored"] += 1
-            else:
+            stamp = parse_time(row.get("published"))
+            moment = _usable(stamp, as_of)
+            if moment is not None:
                 births.append(moment)
+            elif stamp is not None and as_of < stamp <= as_of + READ_WINDOW:
+                during += 1
+                notes["version_dates_during_the_read_ignored"] += 1
+            else:
+                notes["version_dates_ignored"] += 1
         if not births:
-            notes["servers_without_usable_publish_time"] += 1
+            key = (
+                "servers_published_during_the_read"
+                if during
+                else "servers_without_usable_publish_time"
+            )
+            notes[key] += 1
             continue
         birth = min(births)
         deleted = [r for r in versions if r.get("status") == "deleted"]
@@ -159,9 +205,11 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
                     departure = birth
                 if estimated:
                     notes["departures_dated_by_update_time"] += 1
-        notes["versions_without_status_counted_as_listed"] += sum(
-            1 for r in versions if r.get("status") is None
-        )
+        unknown = sum(1 for r in versions if r.get("status") is None)
+        if unknown:
+            notes["versions_without_status_counted_as_listed"] += unknown
+        if departure is None and _has_gap(versions, as_of):
+            notes["servers_listed_through_a_gap_with_every_version_deleted"] += 1
         lives.append(Life(name, birth, departure, estimated, len(versions)))
     return Lives(lives, notes)
 
@@ -223,14 +271,23 @@ def check_balance(series: Series) -> None:
         raise HistoryError("balance fails at the first frame")
 
 
+def check_meta(meta: dict[str, Any]) -> None:
+    """A history is only built from a read that is complete, current and ended at the end."""
+    if meta.get("complete") is not True:
+        raise HistoryError("only a complete read makes a history")
+    if isinstance(meta.get("schema"), bool) or meta.get("schema") != SNAPSHOT_SCHEMA:
+        raise HistoryError("this read has an unknown format version")
+    if meta.get("stop_reason") != "end":
+        raise HistoryError("this read did not stop at the end of the registry")
+
+
 def _iso(moment: datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def build_history(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
     """The history document. ``meta`` is the finished read's meta, which must be complete."""
-    if meta.get("complete") is not True:
-        raise HistoryError("only a complete read makes a history")
+    check_meta(meta)
     as_of = read_started(meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
@@ -278,54 +335,5 @@ def build_history(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str,
         "other_publishers": len(ever) - len(top) if len(ever) > len(top) else 0,
         "notes": dict(sorted(built.notes.items())),
         "servers": len(lives),
+        "listed_at_read": total.counts[-1],
     }
-
-
-def row_files(lives: list[Life], frames: list[datetime], top: list[str]) -> dict[str, Any]:
-    """Small on-demand files: arrivals and departures per frame, and servers per publisher."""
-    files: dict[str, Any] = {}
-    a_rows: list[list[list[Any]]] = [[] for _ in frames]
-    d_rows: list[list[list[Any]]] = [[] for _ in frames]
-    by_pub: dict[str, list[list[Any]]] = {p: [] for p in top}
-    for life in sorted(lives, key=lambda x: (x.birth, x.name)):
-        k = bisect_left(frames, life.birth)
-        a_rows[k].append([life.name, life.birth.strftime("%Y-%m-%d"), life.versions])
-        dk = -1
-        if life.departure is not None:
-            dk = bisect_left(frames, life.departure)
-            d_rows[dk].append(
-                [
-                    life.name,
-                    life.departure.strftime("%Y-%m-%d"),
-                    "estimated" if life.departure_estimated else "recorded",
-                ]
-            )
-        pub = publisher_of(life.name)
-        if pub in by_pub:
-            by_pub[pub].append([life.name[len(pub) + 1 :] if "/" in life.name else "", k, dk])
-    for k in range(len(frames)):
-        files[f"rows/week-{k:03d}.json"] = {"arrivals": a_rows[k], "departures": d_rows[k]}
-    for i, pub in enumerate(top):
-        files[f"rows/pub-{i:03d}.json"] = {"publisher": pub, "servers": by_pub[pub]}
-    return files
-
-
-def write_history(
-    rows: list[dict[str, Any]], meta: dict[str, Any], out_dir: Path, *, with_rows: bool = True
-) -> dict[str, Any]:
-    history = build_history(rows, meta)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "history.json").write_text(
-        json.dumps(history, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
-    )
-    if with_rows:
-        as_of = read_started(meta)
-        assert as_of is not None
-        lives = build_lives(rows, as_of).lives
-        frames = [parse_time(f["t"]) for f in history["frames"]]
-        top = [g["id"] for g in history["groups"][:-1]]
-        for rel, payload in row_files(lives, [f for f in frames if f], top).items():
-            path = out_dir / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
-    return history

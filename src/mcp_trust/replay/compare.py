@@ -1,7 +1,11 @@
 """Compare our count on a given instant with another tracker's published number.
 
-Only numbers the other tracker states are used, each with its instant and source.
-A read that is not marked complete is refused before any number is computed.
+Only numbers the other tracker states are used, each with its instant, source, wording
+and unit. Our unit is stated with every result: distinct server names still listed at that
+moment. Nothing saved here states the other tracker's unit, so it is recorded as "unit not
+confirmed" and a close match is not read as the two counting the same thing.
+A read that is not complete, current and ended at the end is refused before any number is
+computed.
 """
 
 from __future__ import annotations
@@ -15,11 +19,16 @@ from mcp_trust.replay.history import (
     HistoryError,
     Life,
     build_lives,
+    check_meta,
     count_at,
     parse_time,
     read_started,
 )
 
+OUR_UNIT = (
+    "distinct server names still listed at that moment (gone only when every version is deleted)"
+)
+UNIT_NOT_CONFIRMED = "unit not confirmed"
 TOLERANCE = 0.03
 FALLBACK_LIMIT = 0.10
 
@@ -30,6 +39,8 @@ class Check:
     instant: datetime
     expected: int
     source: str
+    their_wording: str = "figure as stated on the tracker's growth page"
+    their_unit: str = UNIT_NOT_CONFIRMED
 
 
 @dataclass(frozen=True)
@@ -39,6 +50,8 @@ class Result:
     difference: float
     within: bool
     variants: dict[str, int]
+    our_unit: str = OUR_UNIT
+    notes: dict[str, int] | None = None
 
 
 def _variants(lives: list[Life], rows: list[dict[str, Any]], moment: datetime) -> dict[str, int]:
@@ -62,12 +75,12 @@ def _variants(lives: list[Life], rows: list[dict[str, Any]], moment: datetime) -
 
 
 def compare(rows: list[dict[str, Any]], meta: dict[str, Any], checks: list[Check]) -> list[Result]:
-    if meta.get("complete") is not True:
-        raise HistoryError("this read is not marked complete; it is never compared")
+    check_meta(meta)
     as_of = read_started(meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
-    lives = build_lives(rows, as_of).lives
+    built = build_lives(rows, as_of)
+    lives = built.lives
     if not lives:
         raise HistoryError("no server has a usable publish time")
     first = min(x.birth for x in lives)
@@ -86,6 +99,8 @@ def compare(rows: list[dict[str, Any]], meta: dict[str, Any], checks: list[Check
                 difference,
                 abs(difference) <= TOLERANCE,
                 _variants(lives, rows, check.instant),
+                OUR_UNIT,
+                dict(sorted(built.notes.items())),
             )
         )
     return results
