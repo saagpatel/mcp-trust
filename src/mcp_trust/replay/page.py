@@ -204,6 +204,9 @@ def write_page(
     leaves no half-built ``boom/``. An existing ``boom/`` is refused. ``comparison`` is shown when
     given; otherwise a ``comparison.json`` in the history folder is used if there is one.
     """
+    out_dir = Path(os.path.abspath(out_dir))
+    if out_dir.exists() and os.path.samefile(out_dir, os.getcwd()):
+        raise ValueError("the output folder is the current folder; give a new folder name")
     history = json.loads((data_dir / "history.json").read_text(encoding="utf-8"))
     check_history(history)
     comp_path = data_dir / "comparison.json"

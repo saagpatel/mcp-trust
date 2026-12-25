@@ -43,6 +43,23 @@ different content.
 
 A full read takes about 40 minutes. If it is stopped, run it again; it starts from page one.
 
+The job prints the two-date comparison (ours against the other tracker's, with the tolerance)
+but never fails on it. Exit code 4 belongs to the `compare` command only.
+
+There is no overall time limit for a run (every request has its own). A stuck run holds the
+folder lock until it is stopped, and the next run then says that another read is using the
+folder (exit 6). Stop the stuck process, then run again.
+
+If the newest earlier copy cannot be read, the job says so and tries the one before. A complete
+read that has no history (for example a converted one) is named, with the `build` command to
+make one.
+
+## How much space it uses
+
+Each weekly copy is about 17 MB of compressed rows plus its history folder (about 7 MB), so
+roughly 17 MB a week and 0.9 GB a year of rows. Nothing is removed: old copies and folders stay
+until you delete them by hand.
+
 ## Turn it on (changes this Mac)
 
 Use a stable checkout with dependencies installed (`make setup`).
@@ -65,14 +82,16 @@ It runs on Sundays at 04:30 local time (or at the next wake). Log:
 ## Build the page
 
     uv run --no-sync python scripts/registry_history.py page \
-      --data "$HOME/Library/Application Support/mcp-trust/census/<run folder>/history" \
-      --run "$HOME/Library/Application Support/mcp-trust/census/<run folder>" --out site
+      --data "$HOME/Library/Application Support/mcp-trust/census/<run folder>/history" --out site
 
-This writes `site/boom/` and refuses if that folder already exists. It is built in a working
-folder beside the site folder (never inside it, so a killed build cannot be deployed) and
-renamed, so a failure leaves nothing half-built; `page` names leftovers of a killed build. The history file is checked first;
-the page checks it again and shows an error instead of an empty table. `--run` adds the two-date
-comparison, with our unit and the other tracker's unit (not confirmed), to the page.
+This writes `site/boom/` and refuses if that folder already exists, or if the output folder is
+the current folder (give a new folder name). It is built in a working folder beside the site
+folder (never inside it, so a killed build cannot be deployed) and renamed, so a failure leaves
+nothing half-built; `page` names leftovers of a killed build. The history file is checked first;
+the page checks it again and shows an error instead of an empty table. The history folder
+already holds `comparison.json` (written with it by `weekly` or `build`), so the page shows the
+two-date comparison, with our unit and the other tracker's unit (not confirmed), for the read
+that made that history. A folder with no `history.json` is refused and `build` is named.
 
 The page loads its own script, and the site's default policy forbids all scripts. Without the
 change in `deploy/vercel.json` (the pull request that gives `/boom` a script policy of `'self'`
