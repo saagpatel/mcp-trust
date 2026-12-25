@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 from dataclasses import asdict, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ NOW = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
 # Real catalog entries: one names no version, one has it in the slug, one in the reference.
 TIME = {"slug": "mcp-reference-time", "registry": "pypi", "package": "mcp-server-time"}
 ADEU = {"slug": "ai-adeu-adeu-1-7-1", "registry": "npm", "package": "@adeu/mcp-server"}
+OLD = "ai-adeu-adeu-1-6-0"
 MAPS = {
     "slug": "mcp-archived-google-maps",
     "registry": "npm",
@@ -105,9 +107,13 @@ def test_a_withheld_server_shows_no_result(catalog: Any, tmp_path: Path) -> None
         (_entry(MAPS, version="0.6.2"), None),
         (_entry({**TIME, "package": "regex-lab-mcp"}), "the result is about"),
         (_entry({**TIME, "registry": "npm"}), "the result is about"),
-        (_entry(ADEU, version="0.0.1"), "another version"),
-        (_entry(MAPS, version="0.6.3"), "another version"),
         (_entry({**TIME, "slug": "nobody"}), "outside the catalog"),
+        (_entry({**ADEU, "slug": "nobody-1-7-1"}, version="1.7.1"), "outside the catalog"),
+        (_entry({**ADEU, "slug": "ai-adeu-adeu"}, version="1.7.1"), "outside the catalog"),
+        (_entry({**ADEU, "slug": OLD, "package": "x"}, version="1.6.0"), "the result is about"),
+        # The slug names another version than the result does.
+        (_entry({**ADEU, "slug": OLD}, version="1.7.1"), "outside the catalog"),
+        (_entry(date="2999-01-01"), "in the future"),
     ],
 )
 def test_a_result_must_belong_to_its_catalog_entry(
@@ -123,6 +129,40 @@ def test_a_result_must_belong_to_its_catalog_entry(
     else:
         with pytest.raises(core.RightAnswersError, match=problem):
             _site(catalog, tmp_path, right_answers=_results(entry))
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        _entry(ADEU, version="0.0.1"),
+        _entry(MAPS, version="0.6.3"),
+        _entry({**ADEU, "slug": OLD}, version="1.6.0"),
+    ],
+)
+def test_a_result_for_an_older_version_is_left_out_with_a_warning(
+    old: dict[str, Any], catalog: Any, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    site = _site(catalog, tmp_path / "a", right_answers=_results(old, _entry()))
+    assert "is left out" in caplog.text and "another version" in caplog.text
+    page = site["ui/right-answers/index.html"]
+    assert TIME["package"] in page and old["package"] not in page
+    # When nothing is left, the site is the one without results.
+    alone = _site(catalog, tmp_path / "b", right_answers=_results(old))
+    assert alone == _site(catalog, tmp_path / "c")
+    app = create_app(conn=catalog, masked_slugs=set(), right_answers=_results(old, _entry()))
+    with TestClient(app) as client:
+        assert "10 right" in client.get("/").text
+
+
+def test_a_result_from_the_day_of_the_build_is_shown(catalog: Any, tmp_path: Path) -> None:
+    # In UTC, which the dates use, this is already 4 in the morning of December 25.
+    now = datetime(2026, 12, 24, 20, 0, tzinfo=timezone(timedelta(hours=-8)))
+    for day, shown in (("2026-12-25", True), ("2026-12-26", False)):
+        results = _results(_entry(date=day))
+        with contextlib.nullcontext() if shown else pytest.raises(core.RightAnswersError):
+            generate_site(
+                catalog, tmp_path, base_url="https://x.example", now=now, right_answers=results
+            )
 
 
 def test_the_api_does_not_change(catalog: Any) -> None:
@@ -263,11 +303,22 @@ def test_an_older_result_never_replaces_a_newer_one() -> None:
             core.replace_entry(published, replace(old, **change))
 
 
-@pytest.mark.parametrize("text", ["", "{}", json.dumps([_entry(ADEU, version="0.0.1")])])
+@pytest.mark.parametrize(
+    "content",
+    [
+        *(b"", b"{}", b"\xff\xfe", b"[" * 200_000, b"[" + b"9" * 5000 + b"]", None),
+        *(
+            json.dumps([entry]).encode()
+            for entry in (_entry(package="x"), _entry(date="2999-01-01"))
+        ),
+    ],
+    ids=["empty", "object", "not text", "deep", "long number", "folder", "package", "future"],
+)
 def test_a_bad_results_file_stops_the_build_in_one_line(
-    text: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    content: bytes | None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (tmp_path / "bad.json").write_text(text, encoding="utf-8")
+    bad = tmp_path / "bad.json"
+    bad.mkdir() if content is None else bad.write_bytes(content)
     args = ["--db", str(tmp_path / "db"), "--out", str(tmp_path / "site")]
     assert build_site.main([*args, "--right-answers", str(tmp_path / "bad.json")]) == 1
     said = capsys.readouterr().err
