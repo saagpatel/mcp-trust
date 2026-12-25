@@ -4,7 +4,7 @@
 	"trailingSlash": false,
 	"headers": [
 		{
-			"source": "/((?!boom(?:/|$)).*)",
+			"source": "/((?!boom(?:/.*)?$).*)",
 			"headers": [
 				{
 					"key": "X-Content-Type-Options",
@@ -29,7 +29,7 @@
 			]
 		},
 		{
-			"source": "/boom/:path*",
+			"source": "/(boom(?:/.*)?)",
 			"headers": [
 				{
 					"key": "X-Content-Type-Options",
