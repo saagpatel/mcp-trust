@@ -69,7 +69,8 @@ It runs on Sundays at 04:30 local time (or at the next wake). Log:
       --run "$HOME/Library/Application Support/mcp-trust/census/<run folder>" --out site
 
 This writes `site/boom/` and refuses if that folder already exists. It is built in a working
-folder and renamed, so a failure leaves nothing half-built. The history file is checked first;
+folder beside the site folder (never inside it, so a killed build cannot be deployed) and
+renamed, so a failure leaves nothing half-built; `page` names leftovers of a killed build. The history file is checked first;
 the page checks it again and shows an error instead of an empty table. `--run` adds the two-date
 comparison, with our unit and the other tracker's unit (not confirmed), to the page.
 

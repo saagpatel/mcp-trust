@@ -108,6 +108,9 @@ def _main(argv: list[str] | None = None) -> int:
         except (FileExistsError, ValueError, CollectError, HistoryError) as exc:
             print(f"refused: {exc}", file=sys.stderr)
             return 5
+        finally:
+            for left in leftover_working_folders(args.out):
+                print(f"left over from an earlier killed build, can be deleted by hand: {left}")
         return 0
     if args.command in ("build", "compare"):
         try:
