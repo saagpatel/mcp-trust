@@ -17,9 +17,8 @@ from mcp_trust.replay.collector import (
     CollectError,
     Transient,
     collect,
-    read_run,
-    to_record,
 )
+from mcp_trust.replay.snapshot import read_run
 
 REG = "https://registry.example.test"
 FIXED = datetime(2026, 1, 5, 12, 0, 0, tzinfo=UTC)
@@ -307,58 +306,6 @@ def test_long_retry_after_stops_the_run_and_says_when_to_come_back(tmp_path: Pat
     waits: list[float] = []
     out = collect(tmp_path, fetch=fetch, registry_url=REG, pause=0, sleep=waits.append)
     assert not out.complete and "600 seconds" in out.reason and waits == []
-
-
-def test_read_run_refuses_bad_meta_and_bad_rows(tmp_path: Path) -> None:
-    out = run(tmp_path, Pages(pages(2)))
-    meta_path = out.run_dir / "meta.json"
-    meta = json.loads(meta_path.read_text())
-    meta["rows"] += 1
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="row count"):
-        read_run(out.run_dir)
-    meta["rows"] = True
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="rows"):
-        read_run(out.run_dir)
-    meta["rows"] = 6
-    meta["complete"] = 1
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="not marked complete"):
-        read_run(out.run_dir)
-    meta["complete"] = True
-    assert collector.SCHEMA == 3
-    for old in (1, 2, 4, True, None):
-        meta["schema"] = old
-        meta_path.write_text(json.dumps(meta))
-        with pytest.raises(CollectError, match="format version"):
-            read_run(out.run_dir)
-    meta["schema"] = collector.SCHEMA
-    meta["stop_reason"] = "page_cap"
-    meta_path.write_text(json.dumps(meta))
-    with pytest.raises(CollectError, match="did not stop"):
-        read_run(out.run_dir)
-    meta["stop_reason"] = "end"
-    meta_path.write_text(json.dumps(meta))
-    for bad in ("[1,2]", '{"name": 3, "version": "1"}', '{"name": "a/b"}', "not json"):
-        with gzip.open(out.run_dir / "rows.jsonl.gz", "wt") as handle:
-            handle.write(bad + "\n")
-        meta["rows"] = 1
-        meta_path.write_text(json.dumps(meta))
-        with pytest.raises(CollectError):
-            read_run(out.run_dir)
-    (out.run_dir / "rows.jsonl.gz").write_bytes(b"not gzip")
-    with pytest.raises(CollectError, match="not readable"):
-        read_run(out.run_dir)
-
-
-def test_to_record_keeps_text_as_data_and_odd_dates() -> None:
-    row = to_record(entry("io.<b>x</b>/n", "1", publishedAt=None, status="deleted"))
-    assert row is not None and row["name"] == "io.<b>x</b>/n" and row["published"] is None
-    assert row["kinds"] == ["npm", "remote"] and row["transports"] == ["stdio", "streamable-http"]
-    assert to_record({"server": {"name": "", "version": "1"}}) is None
-    assert to_record({"server": {"name": "a", "version": 3}}) is None
-    assert to_record({"server": {"name": "\ud800/b", "version": "1"}}) is None
 
 
 def test_cli_prints_a_message_and_its_own_exit_code_when_locked(
