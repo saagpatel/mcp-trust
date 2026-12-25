@@ -3,12 +3,63 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
 from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score, grade
 from mcp_trust.core.models import RiskSummary, Severity
 from mcp_trust.regrade import baseline as bl
+
+# The frozen file is pinned by hash. Changing it on purpose means changing this constant
+# in the same commit, where a reviewer will see it.
+FROZEN_SHA256 = "6a476cbe926e2a2f934dba7bfadcd4c1116739609fcff17480cc89188011e6de"
+
+
+def test_frozen_file_is_pinned() -> None:
+    assert bl._sha256(bl.BASELINE_PATH) == FROZEN_SHA256
+
+
+def test_write_refuses_to_overwrite_the_frozen_file(capsys: pytest.CaptureFixture[str]) -> None:
+    before = bl.BASELINE_PATH.read_bytes()
+    assert bl.main(["write"]) == 1
+    assert "already exists" in capsys.readouterr().out
+    assert bl.BASELINE_PATH.read_bytes() == before
+
+
+def test_write_refuses_another_scan_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    snapshot = bl.load_snapshot()
+    snapshot["generated_from_scan_at"] = "2026-12-20T00:00:00+00:00"
+    target = tmp_path / "baseline.json"
+    monkeypatch.setattr(bl, "BASELINE_PATH", target)
+    monkeypatch.setattr(bl, "load_snapshot", lambda *a, **k: snapshot)
+    assert bl.main(["write"]) == 1
+    assert not target.exists()
+    assert "not the 2026-07-04 scan" in capsys.readouterr().out
+
+
+def test_check_does_not_invite_an_overwrite_when_the_snapshot_moved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    moved = tmp_path / "snapshot.json"
+    moved.write_text(bl.SNAPSHOT_PATH.read_text(encoding="utf-8") + " ", encoding="utf-8")
+    monkeypatch.setattr(bl, "SNAPSHOT_PATH", moved)
+    assert bl.main(["check"]) == 0
+    out = capsys.readouterr().out
+    assert "moved on" in out and "write" not in out
+
+
+def test_check_fails_on_a_tampered_frozen_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = _baseline()
+    data["servers"][0]["grade"] = "A"
+    target = tmp_path / "baseline.json"
+    target.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(bl, "BASELINE_PATH", target)
+    assert bl.main(["check"]) == 1
 
 
 def _baseline() -> dict:
