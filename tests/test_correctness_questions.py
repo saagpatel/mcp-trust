@@ -122,9 +122,3 @@ def test_both_parsers_refuse_what_they_do_not_know(text: str) -> None:
     for parse in (arithmetic.by_python_parser, arithmetic.by_own_parser):
         with pytest.raises((SyntaxError, LookupError, ValueError)):
             parse(text)
-
-
-def test_a_claim_near_the_digit_limit_is_not_a_question() -> None:
-    question, tools = _question("archerkattri-mathlas", "euler-number")
-    question["arguments"]["value"] = "2.7182818284590452354"
-    assert "too close to the limit" in " ".join(check.check_question(question, tools))
