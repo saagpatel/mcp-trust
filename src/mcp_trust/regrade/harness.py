@@ -69,8 +69,10 @@ def load_raw(path: Path) -> dict[str, Any]:
         raise RawListError("a withheld entry never gets a new result")
     if raw.get("source") not in SOURCES:
         raise RawListError("source must be made-up or recorded")
-    if raw["source"] == "made-up" and server_id in withheld.catalog_slugs():
-        raise RawListError("a made-up list may not use the name of a real entry")
+    if raw["source"] == "made-up" and (
+        not server_id.startswith("made-up-") or server_id in withheld.catalog_slugs()
+    ):
+        raise RawListError("a made-up list must be named made-up-... and never use a real name")
     if raw["source"] == "recorded" and server_id not in withheld.rescannable_published():
         raise RawListError("a recorded list is only accepted for the rescannable published entries")
     if raw.get("scan_status") not in SCAN_STATUSES:
@@ -126,16 +128,16 @@ def untested_reason(raw: Mapping[str, Any]) -> str | None:
         return "the tool list is not marked complete (it may be cut off)"
     extra = sorted(set(raw) - _LIST_FIELDS)
     if extra:
-        return (
-            f"the list has fields the harness does not read ({', '.join(extra)}), "
-            "so it may be partial"
-        )
+        return f"the list has {len(extra)} field(s) the harness does not read, so it may be partial"
+    names = [t["name"] for t in raw["tools"]]
+    if len(names) != len(set(names)):
+        return "two tools share a name, so the list cannot be told apart"
     for t in raw["tools"]:
-        odd = sorted(set(t) - _TOOL_FIELDS)
-        ann = t.get("annotations") or {}
-        odd += sorted(set(ann) - set(_ANNOTATION_FIELDS))
+        odd = sorted(set(t) - _TOOL_FIELDS) + sorted(
+            set(t.get("annotations") or {}) - set(_ANNOTATION_FIELDS)
+        )
         if odd:
-            return f"a tool has fields the scanner does not know ({', '.join(odd)})"
+            return f"a tool has {len(odd)} field(s) the scanner does not know"
     if not raw["tools"]:
         return "the server connected but listed no tools"
     return None
