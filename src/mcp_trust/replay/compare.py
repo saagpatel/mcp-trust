@@ -22,6 +22,7 @@ from mcp_trust.replay.history import (
     check_meta,
     count_at,
     parse_time,
+    read_end,
     read_started,
 )
 
@@ -79,7 +80,7 @@ def compare(rows: list[dict[str, Any]], meta: dict[str, Any], checks: list[Check
     as_of = read_started(meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
-    built = build_lives(rows, as_of)
+    built = build_lives(rows, as_of, read_end(meta))
     lives = built.lives
     if not lives:
         raise HistoryError("no server has a usable publish time")
