@@ -270,7 +270,8 @@ def test_a_tool_with_fields_the_scanner_does_not_know_is_not_tested(tmp_path: Pa
     p = tmp_path / "x.json"
     p.write_text(json.dumps(raw), encoding="utf-8")
     run = h.side_by_side(p, {"x": (fake_runner(GOOD), None)})["runs"]["x"]
-    assert run["status"] == h.NOT_TESTED and "surprise" in run["reason"]
+    assert run["status"] == h.NOT_TESTED and "surprise" not in run["reason"]
+    assert "1 field(s)" in run["reason"]
 
 
 def test_the_list_hash_ignores_order_and_fields_the_scanner_never_reads() -> None:
@@ -312,7 +313,7 @@ def test_every_scanner_reads_one_private_copy_and_must_report_its_hash(tmp_path:
 
 
 def test_a_made_up_list_may_not_wear_a_real_entry_name(tmp_path: Path) -> None:
-    with pytest.raises(h.RawListError, match="real entry"):
+    with pytest.raises(h.RawListError, match="never use a real name"):
         h.load_raw(clock_variant(tmp_path, server_id="mcp-reference-time"))
 
 
@@ -336,3 +337,53 @@ def test_receipts_mark_three_point_scanners_uncalibrated_and_record_the_environm
         env["requirement_sha256"] and env["python"] and env["dependencies"]["mcp-audits"] == "4.0.0"
     )
     assert runs["v2_7"]["environment"]["requirement"] == "mcp-audits==2.7.0"
+
+
+def test_a_server_cannot_write_text_into_the_reason(tmp_path: Path) -> None:
+    raw = json.loads(CLOCK.read_text(encoding="utf-8"))
+    raw["| forged | F |"] = 1
+    raw["tools"][0]["<img src=x>"] = 1
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    run = h.side_by_side(p, {"x": (fake_runner(GOOD), None)})["runs"]["x"]
+    assert "forged" not in run["reason"] and "<" not in run["reason"]
+
+
+def test_made_up_lists_must_start_with_made_up(tmp_path: Path) -> None:
+    for slug in ("clock", "my-made-up-clock", "reference-time"):
+        with pytest.raises(h.RawListError, match="made-up"):
+            h.load_raw(clock_variant(tmp_path, server_id=slug))
+
+
+def test_two_tools_with_the_same_name_are_not_tested(tmp_path: Path) -> None:
+    raw = json.loads(CLOCK.read_text(encoding="utf-8"))
+    raw["tools"].append(dict(raw["tools"][0]))
+    p = tmp_path / "x.json"
+    p.write_text(json.dumps(raw), encoding="utf-8")
+    calls: list[Path] = []
+    run = h.side_by_side(p, {"x": (fake_runner(GOOD, calls), None)})["runs"]["x"]
+    assert run["status"] == h.NOT_TESTED and "share a name" in run["reason"] and calls == []
+
+
+def test_no_fixture_holds_an_absolute_path_of_this_machine() -> None:
+    def strings(value: Any) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, dict):
+            return [x for k, v in value.items() for x in strings(k) + strings(v)]
+        if isinstance(value, list):
+            return [x for v in value for x in strings(v)]
+        return []
+
+    for path in sorted(FIX.rglob("*.json")):
+        for text in strings(json.loads(path.read_text(encoding="utf-8"))):
+            assert not text.startswith("/") and "/Users/" not in text and "/private/" not in text, (
+                path.name
+            )
+    wheels = [
+        run["environment"]["requirement"]
+        for p in (FIX / "recorded").glob("*.json")
+        for run in json.loads(p.read_text(encoding="utf-8"))["runs"].values()
+        if run.get("environment", {}).get("requirement_sha256")
+    ]
+    assert wheels and set(wheels) == {"mcp_audits-4.0.0-py3-none-any.whl"}
