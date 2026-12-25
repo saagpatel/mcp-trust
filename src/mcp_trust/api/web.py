@@ -44,7 +44,7 @@ from mcp_trust.core.governance import (
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
 from mcp_trust.core.provenance import ScanProvenance, classify
-from mcp_trust.core.right_answers import ShownResult
+from mcp_trust.core.right_answers import REPOSITORY, RightAnswers, ShownResult
 from mcp_trust.rubric import is_uncalibrated_engine
 
 _log = logging.getLogger(__name__)
@@ -811,7 +811,12 @@ _RIGHT_ANSWERS_SCOPE = (
 )
 _RIGHT_ANSWERS_NOTE = f'<p class="page-subtitle">{_RIGHT_ANSWERS_SCOPE}</p>'
 _RIGHT_ANSWERS_HEAD = '<th scope="col"><a href="/ui/right-answers">Right answers</a></th>'
-_QUESTIONS_URL = "https://github.com/saagpatel/mcp-trust/blob/main/correctness/questions"
+
+
+def _questions_url(result: RightAnswers) -> str:
+    """The questions as they were used, even when the file changes later."""
+    path = f"{REPOSITORY}/blob/{result.questions_commit}/{result.questions_path}"
+    return escape(f"https://github.com/{path}")
 
 
 def _tested_version(shown: ShownResult) -> str:
@@ -826,7 +831,8 @@ def _right_answers_cell(row: dict, right_answers: Mapping[str, ShownResult] | No
     if row.get("operator_masked") or row.get("masked"):
         text = "not shown"
     elif shown is None:
-        text = "not tested"
+        # Not "not tested": a server can have been examined without a result to show.
+        text = "no result"
     else:
         result = shown.result
         text = (
@@ -854,7 +860,7 @@ def render_right_answers(right_answers: Mapping[str, ShownResult]) -> str:
     heads = ("Package", "Version", "Date", "Right", "Wrong", "No usable answer", "Thrown out")
     head = "".join(f'<th scope="col">{name}</th>' for name in heads)
     rows = "".join(
-        f'<tr><td><a href="{_QUESTIONS_URL}/{escape(item.result.questions)}.json" '
+        f'<tr><td><a href="{_questions_url(item.result)}" '
         f'rel="noopener noreferrer">{escape(item.result.package)}</a></td>'
         f"<td>{_tested_version(item)}</td><td>{escape(item.result.date)}</td>"
         f"<td>{item.result.right}</td><td>{len(item.result.wrong)}</td>"
@@ -891,8 +897,13 @@ def render_right_answers(right_answers: Mapping[str, ShownResult]) -> str:
         "A wrong answer is checked by hand before it is published here.",
         "No answer means that the server reported an error, took too long, or replied in a "
         "form that could not be read. It counts as asked.",
+        "The verdicts come from the exam runner in mcp-kit.",
+        "The first reply to a question counts. What a server writes after it, or a crash after "
+        "it, isn't judged.",
         "Where the server's documentation allows another fair answer, the question is thrown "
         "out and does not count.",
+        "No result in the catalog means only that none is published. The server may not have "
+        "been examined, it may not have started, or its two runs may have differed.",
         "The result never changes a danger grade.",
     )
     limits = (

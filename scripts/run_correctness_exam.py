@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -45,12 +46,13 @@ def restore_stops(before: dict[int, Any]) -> None:
         signal.signal(number, handler)
 
 
-def run_to_the_end(command: list[str], **options: Any) -> int:
+def run_to_the_end(command: list[str], image: str | None = None, **options: Any) -> int:
     """Run the exam runner. When this script is stopped, let the runner clean up first.
 
     The runner gets its own session, so Ctrl-C in a terminal reaches only this script. It
     is passed on once per signal: the runner removes its container on the first one, and
-    a second one makes it give up at once. A third one kills a runner that is frozen.
+    a second one makes it give up at once. A third one kills a runner that is frozen, which
+    may leave a container of ``image`` behind. The command that finds it is printed then.
     """
     stopped = 0
     process: subprocess.Popen[Any] | None = None
@@ -69,6 +71,10 @@ def run_to_the_end(command: list[str], **options: Any) -> int:
         code = runner.wait()
     finally:
         restore_stops(before)
+    if stopped > 2 and image is not None:
+        # Only the runner knew the full name. Another exam of this image is listed too.
+        look = f"docker ps -a --filter name=correctness-exam- --filter ancestor={image}"
+        print(f"a container of this image can be left; {look}", file=sys.stderr)
     if stopped:
         raise KeyboardInterrupt
     return code
@@ -126,7 +132,7 @@ def check_kit(exam: Path) -> str:
 
     The runner is asked to judge with a loose pattern, which it must refuse (exit 2), and
     with a tolerance of 0.05, which it must accept. The command it then starts is ``false``,
-    so it says that nothing was tested (exit 3).
+    so it says that nothing was tested (exit 3). Its result must record how the reply is read.
     """
     question = {"id": "a", "tool": "a", "arguments": {}, "rule": "a", "sources": ["a", "b"]}
     text = {"from": "text", "pattern": "^(.+)$"}
@@ -134,7 +140,7 @@ def check_kit(exam: Path) -> str:
     wide = {"kind": "absolute", "value": 0.05, "source": "a"}
     number = {"read": {"from": "text", "as": "number"}, "expected": 14, "tolerance": wide}
     head = {"schema": "correctness-questions/1", "server": "a", "registry": "a", "package": "a"}
-    codes = []
+    codes, recorded = [], None
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "questions.json"
         for change in (loose, number):
@@ -145,9 +151,13 @@ def check_kit(exam: Path) -> str:
             codes.append(
                 run_to_the_end(command, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             )
-    if codes != [2, 3]:
+        if (out := path.with_suffix(".out")).exists():
+            results = json.loads(out.read_text(encoding="utf-8"))["results"]
+            recorded = [result.get("read") for result in results]
+    if codes != [2, 3] or recorded != [number["read"]]:
         raise ExamError(
-            "this mcp-kit is too old for these questions; pull request 21 or later is needed"
+            "this mcp-kit is too old for these questions; it must record how a reply is read "
+            "(version 0.3.0 or later, not released yet)"
         )
     git = ["git", "-C", str(exam)]
     changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, check=False)
@@ -160,7 +170,8 @@ def check_kit(exam: Path) -> str:
 def _exam(exam: Path, questions: Path, out: Path, *how: str) -> tuple[int, dict[str, Any]]:
     out.unlink(missing_ok=True)
     command = ["node", str(exam / "run.mjs"), "--questions", str(questions), "--out", str(out)]
-    code = run_to_the_end([*command, *how])
+    image = how[1] if how[0] == "--image" else None
+    code = run_to_the_end([*command, *how], image)
     return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
 
 
@@ -169,8 +180,15 @@ def prove_no_way_out(exam: Path, out: Path) -> None:
     id_file, questions = out / "homemade.id", exam / "network-questions.json"
     build(["docker", "build", "--iidfile", str(id_file), str(exam)], "the homemade server")
     image = id_file.read_text(encoding="utf-8").strip()
-    wide_open = ["--", "docker", "run", "-i", "--rm", "--init", image]
-    _, control = _exam(exam, questions, out / "network-on.json", *wide_open)
+    # The runner does not manage this container. After a stop nobody knows whether it is gone.
+    name = f"correctness-exam-control-{uuid.uuid4()}"
+    wide_open = ["--", "docker", "run", "-i", "--rm", "--init", "--name", name, image]
+    try:
+        _, control = _exam(exam, questions, out / "network-on.json", *wide_open)
+    except KeyboardInterrupt:
+        look, remove = f"docker ps -a --filter name={name}", f"docker rm -f {name}"
+        print(f"the container {name} can be left; {look} and {remove}", file=sys.stderr)
+        raise
     if [result.get("answer") for result in control.get("results", [])] != [True]:
         raise ExamError("the control could not reach the outside, so the test proves nothing")
     _, closed = _exam(exam, questions, out / "network-off.json", "--image", image)
