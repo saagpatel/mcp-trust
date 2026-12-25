@@ -46,3 +46,12 @@ closed, and stops when it cannot. `images/` holds the pinned versions and hashes
 runs no code of the examined packages. `images/start.json` names the libraries that
 the answers depend on, such as mathjs or culori, with their pinned versions. The math
 server is installed with its `scientific` extra, which its matrix tools need.
+
+The script needs mcp-kit without local changes, in a version that refuses loose patterns,
+and writes its commit to `about.json`. It stops below 30 GB of free disk. Stopping it with
+Ctrl-C lets the runner remove its container first.
+
+The images and Docker's build cache stay after the exam, roughly 3 to 5 GB. That is an
+estimate; nobody has measured it yet. The image ids are in the `*.id` files of the results
+folder. Remove them with `docker image rm ID`. `docker builder prune` clears the build
+cache, also that of other projects.

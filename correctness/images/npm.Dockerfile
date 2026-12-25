@@ -3,7 +3,8 @@ FROM node:24-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d68
 WORKDIR /exam
 COPY package.json ./
 COPY npm-lock.json package-lock.json
-RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+RUN npm ci --ignore-scripts --omit=dev --no-audit --no-fund \
+    && npm cache clean --force
 ARG PACKAGE
 ARG START
 RUN test -n "$PACKAGE" && test -n "$START" \

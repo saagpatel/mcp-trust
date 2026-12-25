@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import signal
+import subprocess
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +87,7 @@ def test_builds_run_no_code_of_the_examined_packages() -> None:
     npm = (exam.IMAGES / "npm.Dockerfile").read_text(encoding="utf-8")
     pypi = (exam.IMAGES / "pypi.Dockerfile").read_text(encoding="utf-8")
     assert "npm ci --ignore-scripts" in npm
+    assert re.search(r"RUN npm ci [^\n]*\\\n    && npm cache clean --force\n", npm)
     assert "--only-binary :all: --require-hashes" in pypi
     for text in (npm, pypi):
         assert re.search(r"^FROM \S+@sha256:[0-9a-f]{64}$", text, re.M)
@@ -105,11 +111,122 @@ def test_the_exam_stops_unless_the_closed_network_is_shown(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     (tmp_path / "homemade.id").write_text("sha256:a", encoding="utf-8")
-    monkeypatch.setattr(exam.subprocess, "run", lambda *args, **options: None)
+    monkeypatch.setattr(exam, "build", lambda command, what: None)
     answers = iter([(0, {"results": [control]}), (0, {"results": [closed]})])
     monkeypatch.setattr(exam, "_exam", lambda *args: next(answers))
     if problem is None:
         exam.prove_no_way_out(tmp_path, tmp_path)
     else:
-        with pytest.raises(RuntimeError, match=problem):
+        with pytest.raises(exam.ExamError, match=problem):
             exam.prove_no_way_out(tmp_path, tmp_path)
+
+
+@pytest.fixture
+def stand_ins(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A docker, a runner and a clean checkout that only pretend. Results in tmp_path/out."""
+    python = f"#!{sys.executable}\nimport json, os, pathlib, signal, sys, time\n"
+    here = f"here = pathlib.Path({str(tmp_path)!r})\n"
+    docker = """
+with (here / "docker.log").open("a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
+if (here / "docker-off").exists() or sys.argv[1] == "build" and (here / "no-build").exists():
+    sys.exit("a long story")
+if sys.argv[1] == "build":
+    pathlib.Path(sys.argv[sys.argv.index("--iidfile") + 1]).write_text("sha256:a")
+"""
+    # Removing the container takes a second, much longer than subprocess.run would wait.
+    node = """
+args = sys.argv
+questions = json.loads(pathlib.Path(args[args.index("--questions") + 1]).read_text())
+if questions["server"] == "a":
+    loose = questions["questions"][0]["read"].get("pattern")
+    sys.exit(0 if (here / "old-kit").exists() else 2 if loose else 3)
+def stop(*_):
+    time.sleep(1)
+    (here / "removed").write_text("")
+    sys.exit(130)
+signal.signal(signal.SIGTERM, stop)
+if questions["server"] != "homemade" and (here / "hang").exists():
+    (here / "asked").write_text("")
+    time.sleep(60)
+results = [{"id": q["id"], "verdict": "right", "answer": "--image" not in args}
+           for q in questions["questions"]]
+pathlib.Path(args[args.index("--out") + 1]).write_text(json.dumps({"results": results}))
+"""
+    git = """
+print("" if "status" in sys.argv else "c0ffee")
+if "status" in sys.argv and (here / "changed").exists():
+    print(" M run.mjs")
+"""
+    for name, body in (("docker", docker), ("node", node), ("git", git)):
+        (tmp_path / name).write_text(python + here + body, encoding="utf-8")
+        (tmp_path / name).chmod(0o755)
+    folder = tmp_path / "kit" / "examples" / "correctness-exam"
+    folder.mkdir(parents=True)
+    (folder / "run.mjs").write_text("", encoding="utf-8")
+    network = {"server": "homemade", "questions": [{"id": "no-way-out"}]}
+    (folder / "network-questions.json").write_text(json.dumps(network), encoding="utf-8")
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(exam, "MIN_FREE_BYTES", 0)
+    return tmp_path
+
+
+def _main(folder: Path) -> int:
+    only = ["--only", "nanocalcs-calculators"]
+    return exam.main([str(folder / "kit"), str(folder / "out"), *only])
+
+
+def test_a_whole_exam_records_the_runner_and_the_libraries(stand_ins: Path) -> None:
+    assert _main(stand_ins) == 0
+    about = json.loads((stand_ins / "out" / "about.json").read_text(encoding="utf-8"))
+    assert about == {"mcp_kit_commit": "c0ffee", "answers_depend_on": {"nanocalcs-calculators": {}}}
+    assert (stand_ins / "out" / "nanocalcs-calculators.2.json").exists()
+    assert _main(stand_ins) == 1
+
+
+@pytest.mark.parametrize(
+    ("trouble", "line"),
+    [
+        ("docker-off", "Docker does not answer. Start it and try again."),
+        ("no-build", "the image of the homemade server did not build"),
+        ("old-kit", "this mcp-kit checkout does not have the strict patterns. Update it."),
+        ("changed", "the mcp-kit checkout must be a git checkout without changes"),
+    ],
+)
+def test_trouble_before_the_exam_is_one_line_and_does_not_block_a_retry(
+    trouble: str, line: str, stand_ins: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (stand_ins / trouble).write_text("", encoding="utf-8")
+    assert _main(stand_ins) == 1
+    assert capsys.readouterr().err == f"{line}\n"
+    (stand_ins / trouble).unlink()
+    assert _main(stand_ins) == 0
+
+
+def test_little_disk_stops_the_exam_before_docker(
+    stand_ins: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(exam, "MIN_FREE_BYTES", 10**18)
+    assert _main(stand_ins) == 1
+    assert "30 GB" in capsys.readouterr().err
+    assert not (stand_ins / "docker.log").exists()
+
+
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM])
+def test_stopping_waits_until_the_runner_has_removed_its_container(
+    number: signal.Signals, stand_ins: Path
+) -> None:
+    (stand_ins / "hang").write_text("", encoding="utf-8")
+    code = (
+        "import sys; from scripts import run_correctness_exam as exam; exam.MIN_FREE_BYTES = 0; "
+        "sys.exit(exam.main(sys.argv[1:]))"
+    )
+    args = [str(stand_ins / "kit"), str(stand_ins / "out"), "--only", "nanocalcs-calculators"]
+    process = subprocess.Popen([sys.executable, "-c", code, *args], cwd=exam.ROOT)
+    deadline = time.monotonic() + 30
+    while not (stand_ins / "asked").exists():
+        assert process.poll() is None and time.monotonic() < deadline
+        time.sleep(0.02)
+    process.send_signal(number)
+    assert process.wait(timeout=30) == 130
+    assert (stand_ins / "removed").exists()
