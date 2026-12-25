@@ -57,7 +57,9 @@ class Matcher:
     def _sequence(self) -> Node:
         parts: list[Node] = []
         while self.at < len(self.pattern) and self.pattern[self.at] not in "|)":
-            parts.append(self._repeat(self._atom()))
+            before = self.groups
+            item = self._atom()
+            parts.append(self._repeat(item, set(range(before + 1, self.groups + 1))))
 
         def run(index: int, text: str, state: State) -> Iterator[State]:
             if index == len(parts):
@@ -68,7 +70,7 @@ class Matcher:
 
         return lambda text, state: run(0, text, state)
 
-    def _repeat(self, item: Node) -> Node:
+    def _repeat(self, item: Node, inside: set[int]) -> Node:
         if self._accept("*"):
             low, high = 0, None
         elif self._accept("+"):
@@ -88,7 +90,11 @@ class Matcher:
         def run(done: int, text: str, state: State) -> Iterator[State]:
             def more() -> Iterator[State]:
                 if high is None or done < high:
-                    for after in item(text, state):
+                    # ECMAScript forgets the groups inside at the start of every round.
+                    kept = {
+                        group: found for group, found in state[1].items() if group not in inside
+                    }
+                    for after in item(text, (state[0], kept)):
                         # An empty round beyond the minimum would repeat for ever.
                         if after[0] != state[0] or done < low:
                             yield from run(done + 1, text, after)
@@ -246,6 +252,8 @@ def _replace_own(args: dict[str, Any]) -> str:
         new = args["replacement"]
         for number, value in groups.items():
             new = new.replace(f"${number}", value)
+        if re.search(r"\$\d", new):
+            raise ValueError("the replacement uses a group without a value")
         result, last = result + text[last:start] + new, end
         if "g" not in args.get("flags", "g"):
             break

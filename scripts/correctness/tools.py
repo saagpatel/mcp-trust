@@ -7,6 +7,7 @@ known form can be a wrong answer. Prose, half a date or a blank is no answer.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -45,8 +46,11 @@ def _found(*path: str | int, **how: Any) -> dict[str, Any]:
     return {"from": "structured", "path": ["data", "patterns", 0, *path], **how}
 
 
-def _match_lines(groups: str, all_groups: str) -> dict[str, Any]:
-    line = rf'Match(?: \d+)?: "[^"]*" at index \d+{all_groups}'
+def _match_lines(question: dict[str, Any]) -> dict[str, Any]:
+    count = re.compile(question["arguments"]["pattern"]).groups
+    values = rf"(?:[^,\n]*, ){{{count - 1}}}[^,\n]*"
+    groups, shown = (f" groups: ({values})", f" groups: {values}") if count else ("", "")
+    line = rf'Match(?: \d+)?: "[^"]*" at index \d+{shown}'
     return {
         "from": "text",
         "pattern": rf'"([^"]*)" at index (\d+){groups}',
@@ -56,13 +60,18 @@ def _match_lines(groups: str, all_groups: str) -> dict[str, Any]:
 
 
 def _replaced(question: dict[str, Any]) -> dict[str, Any]:
-    """Only characters that can be there, a letter or digit last, and not cut short."""
+    """Characters that can be there, a letter or digit last, as long as the input or the answer."""
     text = question["arguments"]["test_string"]
     letters = "".join(sorted({*text, *question["arguments"]["replacement"]} - {"-"}))
     if set(letters) & set("\\]^"):
         raise ValueError("choose a text without \\, ] and ^")
-    shortest = min(len(text), len(question["expected"]))
-    return {"from": "text", "pattern": f"^([{letters}-]{{{shortest - 1},}}\\w)$"}
+    lengths = sorted({len(text), len(question["expected"])})
+    forms = "|".join(f"[{letters}-]{{{length - 1}}}\\w" for length in lengths)
+    return {"from": "text", "pattern": f"^({forms})$"}
+
+
+def _pattern_text(question: dict[str, Any]) -> dict[str, Any]:
+    return _found("pattern", pattern=rf"^(\S{{{len(question['expected'])}}})$")
 
 
 _DATE_ADD = {"start", "op", "years", "months", "weeks", "days"}
@@ -203,12 +212,12 @@ FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
     ),
     ("test_regex", "matches"): (
         _REGEX,
-        _match_lines("", ""),
+        _match_lines,
         'one line per match, Match 1: "text" at index 0, or No matches found.',
     ),
     ("test_regex", "matches_groups"): (
         _REGEX,
-        _match_lines(" groups: (.*)", " groups: .*"),
+        _match_lines,
         'one line per match, Match 1: "text" at index 0 groups: a, b, or No matches found.',
     ),
     ("replace_regex", "replace"): (
@@ -223,7 +232,7 @@ FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
     ),
     ("extract_patterns", "first_pattern"): (
         _SOURCE,
-        _found("pattern", pattern=r"^(\S*[\[(]\S*[$)])$"),
+        _pattern_text,
         "field data.patterns[0].pattern, the pattern without quotes",
     ),
     ("extract_patterns", "first_line"): (
