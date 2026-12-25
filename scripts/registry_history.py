@@ -22,10 +22,10 @@ from mcp_trust.replay.collector import (
     CollectError,
     collect,
     describe,
-    read_run,
 )
 from mcp_trust.replay.compare import FALLBACK_LIMIT, TOLERANCE, Check, compare
 from mcp_trust.replay.history import HistoryError, write_history
+from mcp_trust.replay.snapshot import read_run
 
 # Two numbers stated by another public tracker (apitracker.io/mcp-growth, read Dec 24 2026).
 # Only these two figures are used; none of its series is copied.
