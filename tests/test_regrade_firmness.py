@@ -313,3 +313,17 @@ def test_build_refuses_non_numeric_published_values() -> None:
 def test_zero_weight_note_mentions_the_cap() -> None:
     html = page.render(page.build_data())
     assert "stay capped at D" in html
+
+
+def test_the_sentence_about_lowering_file_access_is_true() -> None:
+    data = page.build_data()
+    weights = {**data["weights"], "file_access": 0.4}
+    turned = [
+        e["name"]
+        for e in data["servers"]
+        if e["published_grade"] == "B" and fm.letter(e["dimensions"], e["critical"], weights) == "A"
+    ]
+    assert turned
+    html = page.render(data)
+    assert "lowering file access makes some B grades into A" in html
+    assert "small changes around the published weights" in html

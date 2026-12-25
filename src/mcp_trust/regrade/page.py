@@ -106,11 +106,14 @@ def _bar(entry: dict[str, Any], draws: int) -> str:
 def _row(entry: dict[str, Any]) -> str:
     g = entry["published_grade"]
     return (
-        f'<tr data-slug="{escape(entry["slug"])}"><td>{escape(entry["name"])}</td>'
-        f'<td><span class="pill g-{g}">{g}</span></td>'
-        f'<td><span class="pill now g-{g}">{g}</span></td>'
-        f'<td class="score num">{entry["published_danger"]:.2f}</td>'
-        '<td class="moved"></td></tr>'
+        f'<li class="srv" data-slug="{escape(entry["slug"])}">'
+        f'<span class="sname">{escape(entry["name"])}</span>'
+        f'<span class="cell"><span class="cap">Published</span>'
+        f'<span class="pill g-{g}">{g}</span></span>'
+        '<span class="cell"><span class="cap">With these weights</span>'
+        f'<span class="pill now g-{g}">{g}</span> <span class="moved"></span></span>'
+        '<span class="cell"><span class="cap">Danger score</span>'
+        f'<span class="score num">{entry["published_danger"]:.2f}</span></span></li>'
     )
 
 
@@ -129,33 +132,45 @@ _STYLE = """
 .pill.g-A,.seg.g-A{background:%(A)s}.pill.g-B,.seg.g-B{background:%(B)s}
 .pill.g-C,.seg.g-C{background:%(C)s}.pill.g-D,.seg.g-D{background:%(D)s}
 .pill.g-F,.seg.g-F{background:%(F)s}
-.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(15rem,1fr));gap:.75rem 1.5rem}
-.slider{display:grid;grid-template-columns:8.5rem 1fr 3rem;gap:.5rem;align-items:center}
+.card h2{margin-bottom:.75rem}.card p{margin:.9rem 0}
+.sliders{display:grid;grid-template-columns:repeat(auto-fit,minmax(24rem,1fr));
+gap:1.1rem 3rem;margin:1.5rem 0}
+.slider{display:grid;grid-template-columns:9rem 1fr 3.2rem;gap:.75rem;align-items:center}
 .slider input{width:100%%;min-height:2rem}
 .slider output{font-variant-numeric:tabular-nums;text-align:right}
-.num{font-variant-numeric:tabular-nums}.moved{font-weight:600}
-tr.is-moved td{background:#fff8c5}
-button{font:inherit;padding:.4rem .9rem;border:1px solid #d0d7de;
+.num{font-variant-numeric:tabular-nums}.moved{font-weight:600;white-space:nowrap}
+button{font:inherit;padding:.5rem 1rem;border:1px solid #d0d7de;margin:.5rem 0 1.25rem;
 border-radius:6px;background:#fff;color:inherit;cursor:pointer}
 button:focus-visible,input:focus-visible{outline:3px solid #0969da;outline-offset:2px}
-ul.bars{list-style:none;display:grid;gap:.5rem}
+#live-status{margin:0 0 1.25rem;font-weight:600}
+ul.srvlist{list-style:none;margin:0;padding:0}
+li.srv{display:grid;grid-template-columns:minmax(12rem,2fr) 1fr 2.6fr 1.3fr;
+gap:.4rem 1rem;align-items:center;padding:.7rem .5rem;border-top:1px solid #eaeef2}
+.sname{font-weight:600}.cap{color:#57606a;font-size:.8rem;margin-right:.4rem}
+li.is-moved{background:#fff8c5}
+ul.bars{list-style:none;display:grid;gap:.75rem;margin:0;padding:0}
 ul.bars li{display:grid;
 grid-template-columns:minmax(9rem,14rem) 1fr;gap:.25rem .75rem;align-items:center}
 .bar{display:flex;height:1.4rem;border-radius:4px;overflow:hidden;background:#d0d7de}
 .seg{color:#fff;font-size:.75rem;font-weight:700;text-align:center;line-height:1.4rem;overflow:hidden}
 .btext{grid-column:2;font-size:.75rem;color:#57606a}
-.tablewrap{overflow-x:auto}.claim{border-left:3px solid #d0d7de;padding-left:.75rem;margin:1rem 0}
+.claim{border-left:3px solid #d0d7de;padding-left:.75rem}
 @media (max-width:40rem){ul.bars li{grid-template-columns:1fr}
 .btext{grid-column:1}
-.slider{grid-template-columns:7rem 1fr 2.6rem}
+.slider{grid-template-columns:6.5rem 1fr 2.8rem;gap:.5rem}
+.sliders{grid-template-columns:1fr}
+li.srv{display:flex;flex-wrap:wrap;gap:.35rem 1.1rem}
+.sname{flex:0 0 100%%}
+.site-header{flex-wrap:wrap;padding:.6rem 1rem}
+.site-header .tagline{display:none}
+.card{padding:1rem}
 }
 @media (prefers-color-scheme:dark){body{background:#0d1117;color:#e6edf3}a{color:#58a6ff}
-.site-header,.card,table,button{background:#161b22;color:#e6edf3;border-color:#30363d}
+.site-header,.card,button{background:#161b22;color:#e6edf3;border-color:#30363d}
 .site-header .logo{color:#e6edf3}
-thead,tr:hover td{background:#1c2128}
-th,.page-subtitle,.btext,.site-header .tagline{color:#9da7b3}
-td{border-color:#30363d}
-tr.is-moved td{background:#3d2e00}
+li.srv{border-color:#30363d}
+.page-subtitle,.btext,.cap,.site-header .tagline{color:#9da7b3}
+li.is-moved{background:#3d2e00}
 .bar{background:#30363d}
 .claim{border-color:#30363d}
 }
@@ -191,10 +206,7 @@ def render(data: dict[str, Any]) -> str:
         '<p id="live-status" role="status" aria-live="polite"></p>'
         "<noscript><p>Turn on JavaScript to move the sliders. The published letters and the "
         "bars below still show.</p></noscript>"
-        '<div class="tablewrap"><table><thead><tr><th>Server</th><th>Published</th>'
-        "<th>With these weights</th><th>Danger score</th><th></th></tr></thead><tbody>"
-        + "".join(_row(e) for e in data["servers"])
-        + "</tbody></table></div></div>"
+        '<ul class="srvlist">' + "".join(_row(e) for e in data["servers"]) + "</ul></div>"
         '<div class="card"><h2>Which letters survive a nudge?</h2>'
         f"<p>Each weight was multiplied by its own random factor between 0.8 and 1.2, "
         f"{draws:,} times, with a fixed seed ({data['seed']}). Each bar shows the share of "
@@ -202,7 +214,10 @@ def render(data: dict[str, Any]) -> str:
         f'<p class="claim"><strong>A steady grade is not proof of a true one.</strong> It only '
         "means the letter survives small changes to the weights, not that the weights, the "
         "scanner or the rules are right.</p>"
-        f"<p>{len(never)} of {len(data['servers'])} grades did not move in any draw.</p>"
+        f"<p>{len(never)} of {len(data['servers'])} grades did not move in any draw. "
+        "That is about small changes around the published weights. The sliders above can "
+        "go much further, so a grade that is steady here can still change when you drag "
+        "one far: for example, lowering file access makes some B grades into A.</p>"
         '<ul class="bars">'
         + "".join(_bar(e, draws) for e in data["servers"])
         + "</ul></div></main>"

@@ -5,7 +5,7 @@
   var F = window.Firmness;
   var data = JSON.parse(document.getElementById("firmness-data").textContent);
   var rows = {};
-  Array.prototype.forEach.call(document.querySelectorAll("tr[data-slug]"), function (tr) { rows[tr.dataset.slug] = tr; });
+  Array.prototype.forEach.call(document.querySelectorAll("li.srv[data-slug]"), function (tr) { rows[tr.dataset.slug] = tr; });
   var inputs = {};
   F.DIMENSIONS.forEach(function (d) { inputs[d] = document.getElementById("w-" + d); });
   var note = document.getElementById("zero-note");
