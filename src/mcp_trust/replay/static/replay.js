@@ -151,7 +151,7 @@
 
   function updateTable() {
     const had = $('top').contains(document.activeElement);
-    const keep = lastCell;
+    const keep = (had && document.activeElement.dataset && document.activeElement.dataset.cell) || lastCell;
     const wording = { c: 'servers listed by', a: 'servers arrived for', d: 'servers left for' };
     const order = [];
     G.forEach((g, i) => {
