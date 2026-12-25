@@ -17,6 +17,7 @@ from mcp_trust.engine.base import EngineResult, ScanError
 from mcp_trust.engine.mcpaudit import MCPAuditEngine
 from mcp_trust.engine.sandbox import NoSandbox
 from mcp_trust.engine.schema_names import unread_names
+from mcp_trust.refresh import _scan_failure_reason
 
 needs_engine = pytest.mark.skipif(
     os.environ.get("MCP_TRUST_REQUIRE_ENGINE") != "1"
@@ -118,6 +119,36 @@ def test_names_elsewhere_score_like_names_of_properties(
 
 
 @needs_engine
+def test_names_chained_in_one_reference_score_like_names_of_properties(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    names = [f"shell_command_{number}" for number in range(6)]
+    fields = {"properties": {name: {"type": "string"} for name in names}}
+    expected = _scan(monkeypatch, {"properties": {"options": fields}})
+    chain: dict[str, object] = {}
+    for name in reversed(names):
+        chain = {"$defs": {name: chain}}
+    reference = "#" + "".join(f"/$defs/{name}" for name in names)
+    result = _scan(monkeypatch, {**chain, "properties": {"options": {"$ref": reference}}})
+    assert result.risk == expected.risk
+
+
+@needs_engine
+def test_engine_refuses_what_only_this_check_notices(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp_audit.analyzer import PermissionAnalyzer
+    from mcp_audit.models import ToolInfo
+
+    schema = {"properties": {"a": {"propertyNames": {"$ref": "#/$defs/missing"}}}}
+    reasons: list[str] = []
+    tool = ToolInfo(name="x", description="", input_schema=schema)
+    PermissionAnalyzer().analyze_server([tool], incomplete_reasons=reasons)
+    assert reasons == []  # mcp-audits says nothing about it
+    with pytest.raises(ScanError, match="unresolved_reference") as error:
+        _scan(monkeypatch, schema)
+    assert _scan_failure_reason(error.value) == "scan_incomplete"
+
+
+@needs_engine
 def test_ordinary_schemas_keep_their_findings_and_score(monkeypatch: pytest.MonkeyPatch) -> None:
     from mcp.server import MCPServer
     from mcp_audit.analyzer import PermissionAnalyzer
@@ -191,6 +222,6 @@ def test_names_already_read_and_harmless_keywords_are_not_given_twice() -> None:
     field = {"patternProperties": {"readOnly": {}, "writeOnly": {}}}
     assert unread_names(field)[0] == ["patternProperties", "readOnly", "writeOnly"]
     model = {"properties": {"a": {"$ref": "#/$defs/B"}}, "$defs": {"B": {"properties": {"c": {}}}}}
-    assert unread_names(model)[0] == ["$ref", "properties"]
+    assert unread_names(model)[0] == ["$defs", "$ref", "properties"]
     unused = {"$defs": {"B": {"properties": {"c": {}}}}}
     assert unread_names(unused)[0] == ["$defs", "B", "c", "properties"]

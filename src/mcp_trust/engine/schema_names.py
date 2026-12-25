@@ -76,7 +76,8 @@ def unread_names(schema: dict[str, object] | None) -> tuple[list[str], list[str]
     refused: set[str] = set()
     left: list[tuple[object, int]] = [(root, 0)]
     seen = 0
-    # A reference is a text, so the analyzer reads the names in it.
+    # A reference is a text, so the analyzer reads the name at its end. Names before that
+    # would share this one text, so they are given on their own.
     names_read: set[str] = set()
     while left:
         value, depth = left.pop()
@@ -91,7 +92,7 @@ def unread_names(schema: dict[str, object] | None) -> tuple[list[str], list[str]
             if isinstance(reference, str):
                 if _target(root, reference) is None:
                     refused.add("unresolved_reference")
-                names_read.update(reference.split("/"))
+                names_read.add(reference.rsplit("/", 1)[-1])
             if any(isinstance(value.get(k), str) for k in ("$dynamicRef", "$recursiveRef")):
                 refused.add("unsupported_dynamic_reference")
         children = value.values() if isinstance(value, dict) else value
