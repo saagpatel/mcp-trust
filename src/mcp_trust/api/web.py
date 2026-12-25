@@ -831,7 +831,8 @@ def _right_answers_cell(row: dict, right_answers: Mapping[str, ShownResult] | No
     if row.get("operator_masked") or row.get("masked"):
         text = "not shown"
     elif shown is None:
-        text = "not tested"
+        # Not "not tested": a server can have been examined without a result to show.
+        text = "no result"
     else:
         result = shown.result
         text = (
@@ -898,6 +899,8 @@ def render_right_answers(right_answers: Mapping[str, ShownResult]) -> str:
         "form that could not be read. It counts as asked.",
         "Where the server's documentation allows another fair answer, the question is thrown "
         "out and does not count.",
+        "No result in the catalog means only that none is published. The server may not have "
+        "been examined, it may not have started, or its two runs may have differed.",
         "The result never changes a danger grade.",
     )
     limits = (

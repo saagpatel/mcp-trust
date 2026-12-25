@@ -88,7 +88,7 @@ def test_results_add_a_column_and_a_page_and_change_nothing_else(
     # Without the new parts, the catalog is the same page: every grade is untouched.
     index, heads = re.subn(r'<th scope="col"><a href="/ui/right-answers">.*?</th>', "", index)
     index, notes = re.subn(r'<p class="page-subtitle">Right answers come from .*?</p>', "", index)
-    index, cells = re.subn(r'<td style="[^"]*">(?:not tested|10 right,.*?)</td>', "", index)
+    index, cells = re.subn(r'<td style="[^"]*">(?:no result|10 right,.*?)</td>', "", index)
     assert (heads, notes, cells) == (1, 1, len(ServerRepository(catalog).list()))
     assert index == plain["index.html"]
 
@@ -189,6 +189,8 @@ def test_the_page_names_every_question_that_went_wrong() -> None:
     assert "no verdict on its safety" in page and "What the exam cannot see" in page
     clean = render_right_answers(_shown(right=12, wrong=[], no_answer=[]))
     assert "No wrong answer was found.</p>" in clean
+    # The catalog says "no result" for these too, so the page has to explain it.
+    assert "it may not have started, or its two runs may have differed" in page
     assert "<b>" not in render_right_answers(_shown(package="<b>", wrong=["<b>"]))
 
 
