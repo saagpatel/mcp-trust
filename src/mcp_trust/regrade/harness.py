@@ -143,6 +143,11 @@ def untested_reason(raw: Mapping[str, Any]) -> str | None:
     return None
 
 
+def printable(text: object, limit: int = 200) -> str:
+    """Only printable characters: no control, line-break or text-direction characters."""
+    return "".join(ch for ch in str(text) if ch.isprintable())[:limit]
+
+
 def not_tested(reason: str, *, scanner: str | None = None) -> dict[str, Any]:
     return {"status": NOT_TESTED, "reason": reason, "scanner_version": scanner}
 
@@ -173,7 +178,7 @@ def _finding(f: Mapping[str, Any]) -> dict[str, Any]:
 
 def grade_worker_output(out: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[str, Any]:
     """Map one worker answer to a graded run. Any malformed field means not tested."""
-    version = str(out.get("scanner_version") or "")
+    version = printable(out.get("scanner_version") or "", 40)
     try:
         dims = {d: _finite(out["dimensions"][d], 0.0, 10.0) for d in DANGER_DIMENSIONS}
         coverage = _finite(out["annotation_coverage"], 0.0, 1.0)
