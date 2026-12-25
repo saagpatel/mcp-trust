@@ -203,14 +203,12 @@ def test_the_working_folder_is_beside_the_site_folder_never_inside_it(
     assert [p.name for p in out.iterdir()] == ["boom"]
 
 
-def test_every_route_gets_exactly_one_rule_with_all_five_headers_and_only_boom_runs_scripts() -> (
-    None
-):
+def test_every_route_gets_one_rule_with_five_headers_and_only_two_routes_run_scripts() -> None:
     import re
 
     config = json.loads((Path(__file__).parents[1] / "deploy" / "vercel.json").read_text())
     rules = config["headers"]
-    assert len(rules) == 2
+    assert len(rules) == 3
     five = {
         "X-Content-Type-Options",
         "X-Frame-Options",
@@ -225,6 +223,10 @@ def test_every_route_gets_exactly_one_rule_with_all_five_headers_and_only_boom_r
         "/boom/rows/week-001.json",
         "/boom//x",
         "/boom/a/b/c",
+        "/how-firm-are-these-grades",
+        "/how-firm-are-these-grades/",
+        "/how-firm-are-these-grades/firmness.js",
+        "/how-firm-are-these-grades//x",
     }
     other = {
         "/",
@@ -237,6 +239,9 @@ def test_every_route_gets_exactly_one_rule_with_all_five_headers_and_only_boom_r
         "/x//y",
         "//x",
         "/ui/boom",
+        "/how-firm-are-these-gradesx",
+        "/ui/how-firm-are-these-grades",
+        "//how-firm-are-these-grades",
     }
     for path in sorted(boom | other):
         matched = [r for r in rules if re.fullmatch(r["source"], path)]
