@@ -223,6 +223,28 @@ def test_versions_without_a_publish_time_count_when_every_name_has_one(
     assert weekly(tmp_path, [*versions[2:], entry("a/one")], T2) == 0
 
 
+def test_a_publish_time_is_judged_by_when_its_page_was_read(tmp_path: Path) -> None:
+    # A read takes half an hour, and servers appear meanwhile.
+    moments = iter(["2026-01-09T23:50:00+00:00"])
+    outcome = collect(
+        tmp_path,
+        fetch=fake(FIRST),
+        registry_url=REG,
+        pause=0,
+        sleep=lambda _s: None,
+        now=lambda: datetime.fromisoformat(next(moments, "2026-01-10T00:20:00+00:00")),
+    )
+    assert outcome.complete, outcome.reason
+
+
+def test_a_look_into_a_stopped_read_with_the_finder_changes_nothing(tmp_path: Path) -> None:
+    stopped = tmp_path / "registry-20260101T000000Z"
+    stopped.mkdir()
+    (stopped / ".DS_Store").write_bytes(b"")
+    assert unfinished_runs(tmp_path) == [stopped]
+    assert weekly(tmp_path, FIRST, T1) == 0
+
+
 def test_weekly_deletes_nothing_it_did_not_make(tmp_path: Path) -> None:
     foreign = tmp_path / "history-latest"
     foreign.mkdir()

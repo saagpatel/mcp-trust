@@ -53,10 +53,11 @@ SKIP_LIMIT = 0.01
 # Deleted servers stay in the list with a status, so names and versions normally stay.
 LOST_LIMIT = 0.01
 # A history leaves out names without a usable publish time, so they would look like names that
-# left. Chosen to match the limits above: how many a normal read has was not measured.
+# left. Chosen to match the limits above; a real read of 405,445 versions lacked none.
 UNDATED_LIMIT = 0.01
 # The rows while they are read. A stopped read leaves this file or nothing.
 PART_NAME = DATA_NAME + ".part"
+FINDER_NAME = ".DS_Store"  # macOS adds it to a folder that someone opened.
 # Older folders can have a number at the end. New ones have none.
 RUN_NAME = re.compile(r"registry-\d{8}T\d{6}Z(?:-\d+)?")
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
@@ -151,7 +152,7 @@ def unfinished_runs(out_dir: Path) -> list[Path]:
         try:
             if not stat.S_ISDIR(os.lstat(folder).st_mode):
                 continue
-            present = set(os.listdir(folder))
+            present = set(os.listdir(folder)) - {FINDER_NAME}
         except OSError:
             continue
         if present <= {PART_NAME}:
@@ -194,11 +195,13 @@ def _start_of_copy(folder: Path, source: str) -> datetime | None:
     """
     ours = RUN_NAME.fullmatch(folder.name)
     try:
-        present = set(os.listdir(folder))
+        present = set(os.listdir(folder)) - {FINDER_NAME}
     except OSError as exc:
         if isinstance(exc, NotADirectoryError) and not ours:
             return None
-        raise CollectError("it cannot be opened as a folder") from None
+        raise CollectError(
+            "it cannot be opened as a folder; fix its permissions, or move it away"
+        ) from None
     if present <= {PART_NAME} or not (ours or present & {META_NAME, DATA_NAME}):
         return None  # A stopped read, or a folder of something else.
     try:
