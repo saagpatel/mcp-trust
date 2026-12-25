@@ -51,6 +51,8 @@ const number = (element) => Number(element.textContent.replaceAll(",", ""));
 function visible(elements) {
   const seen = elements.filter((element) => !element.hidden);
   if (seen.length !== 1) throw new Error(`${seen.length} elements are visible where one number belongs`);
+  const spoken = seen[0].attributes["aria-label"] ?? seen[0].textContent;
+  if (spoken.split(" ")[0] !== seen[0].textContent) throw new Error(`${spoken} is read out for ${seen[0].textContent}`);
   return seen[0];
 }
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -86,7 +88,7 @@ async function main() {
     }
     const headline = [];
     if (openWeeks.has(k)) for (const id of ["arrived", "left"]) headline.push(await opened(byId[id].kids[0]));
-    weeks.push({ total, headline, rows });
+    weeks.push({ total, headline, rows, text: ["when", "span", "last-step"].map((id) => byId[id].textContent) });
   }
   process.stdout.write(JSON.stringify(weeks));
 }

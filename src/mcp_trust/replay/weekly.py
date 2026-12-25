@@ -18,11 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mcp_trust.replay.collector import (
-    RUN_NAME,
-    collect,
-    describe,
-)
+from mcp_trust.replay.collector import RUN_NAME, collect, describe
 from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
     HistoryError,

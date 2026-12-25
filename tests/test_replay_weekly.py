@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 
 from mcp_trust.replay import weekly as weekly_module
-from mcp_trust.replay.collector import choose_baseline, collect
+from mcp_trust.replay.collector import choose_baseline, collect, unfinished_runs
 from mcp_trust.replay.compare import Check
 from mcp_trust.replay.fetcher import CollectError, Transient
 from mcp_trust.replay.history import HistoryError
@@ -278,7 +278,8 @@ def test_a_copy_that_cannot_be_used_stops_the_run_when_it_is_the_only_one(
     name: str, tmp_path: Path
 ) -> None:
     _copy(tmp_path / "registry-20260110T000000Z", UNCLEAR[name])
-    _refused(tmp_path, "copy registry-20260110T000000Z could not be used")
+    advice = ".*check this Mac's clock before" if name == "start in the future" else ""
+    _refused(tmp_path, "copy registry-20260110T000000Z could not be used" + advice)
 
 
 @pytest.mark.parametrize("part", ["rows.jsonl.gz", "meta.json"])
@@ -286,6 +287,12 @@ def test_half_a_copy_counts_whatever_its_folder_is_called(part: str, tmp_path: P
     folder = _copy(tmp_path / "called differently", GOOD)
     (folder / part).unlink()
     _refused(tmp_path, "copy called differently could not be used")
+
+
+def test_a_run_folder_that_lost_both_files_is_no_stopped_read(tmp_path: Path) -> None:
+    (tmp_path / "registry-20260110T000000Z" / "history").mkdir(parents=True)
+    assert unfinished_runs(tmp_path) == []
+    _refused(tmp_path, "copy registry-20260110T000000Z could not be used")
 
 
 @pytest.mark.parametrize(
@@ -312,6 +319,7 @@ def test_odd_folders_are_named_and_the_newest_good_copy_is_used(
     damaged = _copy(tmp_path / "damaged", {**GOOD, "started_at": "2026-01-12T00:00:00Z"})
     (damaged / "rows.jsonl.gz").write_bytes(b"damaged")
     _copy(tmp_path / "from the future", {**GOOD, "started_at": "2099-01-01T00:00:00Z"})
+    (tmp_path / "gone").symlink_to(tmp_path / "nowhere")
     (tmp_path / "registry-20260101T000000Z").mkdir()
     (tmp_path / "registry-20260102T000000Z").write_text("a file")
     (tmp_path / "registry-20260103T000000Z").symlink_to(tmp_path / "nowhere")
@@ -322,7 +330,8 @@ def test_odd_folders_are_named_and_the_newest_good_copy_is_used(
     assert weekly(tmp_path, [entry("a/one", "1"), *FIRST], T1) == 0
     out = capsys.readouterr().out
     odd = [f"registry-2026010{day}T000000Z" for day in (2, 3, 4)]
-    assert re.findall(r"copy (.+) could not be used", out) == ["from the future", *odd, "damaged"]
+    named = re.findall(r"copy (.+) could not be used", out)
+    assert named == ["from the future", "gone", *odd, "damaged"]
     assert f"compared with {second.name}" in out and "notes" not in out
     # Only what can be used is worth a history.
     named = re.findall(r"complete read (.+) has no history", out)

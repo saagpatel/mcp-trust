@@ -51,6 +51,8 @@ BACKOFF_CAP = 60.0
 SKIP_LIMIT = 0.01
 # Deleted servers stay in the list with a status, so names and versions normally stay.
 LOST_LIMIT = 0.01
+# The rows while they are read. A stopped read leaves this file or nothing.
+PART_NAME = DATA_NAME + ".part"
 # Older folders can have a number at the end. New ones have none.
 RUN_NAME = re.compile(r"registry-\d{8}T\d{6}Z(?:-\d+)?")
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
@@ -135,8 +137,8 @@ def _write_meta(path: Path, payload: dict[str, Any]) -> None:
 def unfinished_runs(out_dir: Path) -> list[Path]:
     """Run folders (exact run-name pattern only) of stopped reads. Nothing here deletes them.
 
-    Such a folder has neither meta.json nor rows under their final name. A folder that
-    cannot be read is skipped: it is not ours to judge.
+    Such a folder is empty or holds only the unfinished rows. A folder that cannot be read
+    is skipped: it is not ours to judge.
     """
     found: list[Path] = []
     for folder in sorted(out_dir.glob("registry-*")):
@@ -148,7 +150,7 @@ def unfinished_runs(out_dir: Path) -> list[Path]:
             present = set(os.listdir(folder))
         except OSError:
             continue
-        if not present & {META_NAME, DATA_NAME}:
+        if present <= {PART_NAME}:
             found.append(folder)
     return found
 
@@ -182,16 +184,19 @@ def _new_run_dir(out_dir: Path, started: datetime) -> Path:
 
 
 def _start_of_copy(folder: Path, source: str) -> datetime | None:
-    """When this copy was read. None when it says itself that it is no copy to compare with.
+    """When this copy was read. None when it is clearly no copy to compare with.
 
-    Whatever it does not say clearly is an error, never a reason to pass it over.
+    Whatever is not clear is an error, never a reason to pass it over.
     """
+    ours = RUN_NAME.fullmatch(folder.name)
     try:
         present = set(os.listdir(folder))
-    except OSError:
+    except OSError as exc:
+        if isinstance(exc, NotADirectoryError) and not ours:
+            return None
         raise CollectError("it cannot be opened as a folder") from None
-    if not present & {META_NAME, DATA_NAME}:
-        return None  # A read that was stopped: the rows get their name at the end.
+    if present <= {PART_NAME} or not (ours or present & {META_NAME, DATA_NAME}):
+        return None  # A stopped read, or a folder of something else.
     try:
         meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
     except (OSError, RecursionError, ValueError):
@@ -223,10 +228,6 @@ def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
     copies: list[tuple[datetime, str, Path]] = []
     unusable: list[str] = []
     for folder in sorted(out_dir.iterdir()):
-        if not RUN_NAME.fullmatch(folder.name) and not any(
-            os.path.exists(folder / name) for name in (META_NAME, DATA_NAME)
-        ):
-            continue
         try:
             started = _start_of_copy(folder, source)
         except CollectError as exc:
@@ -239,7 +240,10 @@ def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
                 f"a run with this start time exists already: {folder.name}; nothing was fetched"
             )
         if started > now:
-            unusable.append(f"copy {folder.name} could not be used (its start is in the future)")
+            unusable.append(
+                f"copy {folder.name} could not be used (its start is in the future; check this "
+                "Mac's clock before you move it)"
+            )
         else:
             copies.append((started, folder.name, folder))
     ordered = tuple(folder for _, _, folder in sorted(copies, reverse=True))
@@ -325,7 +329,7 @@ def _collect(
         out_dir, started.astimezone(UTC).replace(microsecond=0), registry_url
     )
     run_dir = _new_run_dir(out_dir, started)
-    part = run_dir / (DATA_NAME + ".part")
+    part = run_dir / PART_NAME
     seen: set[str] = set()
     cursor: str | None = None
     pages = rows = skipped = duplicates = empty_streak = 0

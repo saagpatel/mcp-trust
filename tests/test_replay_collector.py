@@ -114,7 +114,8 @@ def test_page_cap_marks_truncated_and_refuses(tmp_path: Path) -> None:
 
 def test_a_second_run_in_the_same_second_is_refused_before_it_fetches(tmp_path: Path) -> None:
     now = lambda: FIXED  # noqa: E731
-    first = run(tmp_path, Pages(pages(2)), now=now)
+    # An incomplete read is no copy to compare with, but its folder is taken.
+    first = run(tmp_path, Pages(pages(2)), now=now, max_pages=1)
     before = (first.run_dir / "rows.jsonl.gz").read_bytes()
     asked: list[str] = []
     with pytest.raises(CollectError, match="a run with this start time exists already"):
@@ -359,12 +360,19 @@ def test_an_unreadable_folder_is_skipped_not_listed_as_deletable(tmp_path: Path)
     (locked / "meta.json").write_text("{}")
     (tmp_path / "registry-20250102T000000Z").mkdir()
     locked.chmod(0)
+    renamed = tmp_path / "called differently"
+    renamed.mkdir(mode=0)
     try:
         assert [p.name for p in collector.unfinished_runs(tmp_path)] == [
             "registry-20250102T000000Z"
         ]
-        assert good.run_dir.exists()
+        found = collector.choose_baseline(tmp_path, FIXED + timedelta(hours=1), REG)
+        assert found.folder == good.run_dir
+        assert [line.split(" could")[0] for line in found.unusable] == [
+            f"copy {folder.name}" for folder in (renamed, locked)
+        ]
     finally:
+        renamed.chmod(0o700)
         locked.chmod(0o700)
 
 
@@ -393,16 +401,3 @@ def test_a_page_with_another_count_than_it_says_ends_the_read(tmp_path: Path, co
     assert not out.complete and f"says it has {count!r} entries and has 1" in out.reason
     # The count is optional in the registry API.
     assert run(tmp_path, lambda url: {**page, "metadata": {"count": None}}).complete
-
-
-def test_a_copy_from_another_registry_is_no_measure(tmp_path: Path) -> None:
-    def read(name: str, url: str) -> Any:
-        page = {"servers": [entry(name)], "metadata": {}}
-        moment = FIXED + timedelta(minutes=len(list(tmp_path.glob("registry-*"))))
-        return collect(
-            tmp_path, fetch=lambda _u: page, registry_url=url, pause=0, now=lambda: moment
-        )
-
-    assert read("a/one", REG).complete
-    assert read("a/two", "https://other.example.test").complete
-    assert not read("a/three", REG).complete

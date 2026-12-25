@@ -41,8 +41,8 @@ def shown(site: Path) -> Any:
     return json.loads(done.stdout)
 
 
-def expected(site: Path) -> list[dict[str, Any]]:
-    """What every week must show, counted from the servers' own arrival and departure times."""
+def expected(site: Path) -> list[tuple[datetime, dict[str, Any]]]:
+    """Every week's end and what it must show, counted from when servers arrived and left."""
     history = json.loads((site / "boom" / "history.json").read_text(encoding="utf-8"))
     times = [datetime.fromisoformat(frame["t"]) for frame in history["frames"]]
     named = [group["id"] for group in history["groups"][:-1]]
@@ -64,8 +64,12 @@ def expected(site: Path) -> list[dict[str, Any]]:
                 arrived.append(life.name)
             if fresh(life.departure):
                 left.append(life.name)
-        weeks.append(groups)
+        weeks.append((now, groups))
     return weeks
+
+
+def day(moment: datetime) -> str:
+    return f"{moment:%b} {moment.day}, {moment.year}"
 
 
 def check(site: Path) -> None:
@@ -73,7 +77,9 @@ def check(site: Path) -> None:
     pages = shown(site)
     assert len(pages) == len(weeks) > max(OPENED)
     lists = 0
-    for k, (page, groups) in enumerate(zip(pages, weeks, strict=True)):
+    for k, (page, (now, groups)) in enumerate(zip(pages, weeks, strict=True)):
+        partial = f"{day(now)}, {now:%H:%M} (partial week, the time of the read)"
+        assert page["text"][0] == (partial if k == len(weeks) - 1 else f"Sunday {day(now)}, 00:00")
         lengths = {name: [len(part) for part in parts] for name, parts in groups.items()}
         assert page["total"] == [sum(column) for column in zip(*lengths.values(), strict=True)], k
         for kind, opened in enumerate(page["headline"], start=1):
@@ -110,9 +116,15 @@ def check(site: Path) -> None:
                 else:
                     assert sorted(opened["names"]) == sorted(groups[name][kind]), (k, name, kind)
     assert lists > 100
+    # The totals were compared with the rows above.
+    (first, *_), (last, *_) = pages[0]["total"], pages[-1]["total"]
+    start, before, end = weeks[0][0], weeks[-2][0], weeks[-1][0]
+    span = f"From {first:,} servers on {day(start)} to {last:,} on {day(end)}."
+    hours = f"{(end - before).days} days and {(end - before).seconds // 3600} hours."
+    assert page["text"][1] == span and page["text"][2].endswith(f" covers only {hours}")
 
 
-def test_every_number_on_the_page_matches_the_rows(site: Path) -> None:
+def test_the_page_matches_the_rows(site: Path) -> None:
     check(site)
 
 
@@ -127,6 +139,10 @@ def test_every_number_on_the_page_matches_the_rows(site: Path) -> None:
         ("H.other_publishers[k])}), together", "H.publishers[k])}), together"),
         ("openRows('arrived', null, b)", "openRows('left', null, b)"),
         ("C[y][k] - C[x][k]", "C[x][k] - C[y][k]"),
+        ("H.total.c[0])} servers on", "H.total.c[1])} servers on"),
+        ("Math.floor(hours / 24)", "Math.ceil(hours / 24)"),
+        ("Sunday ${day(f.t)}", "Sunday ${day(H.frames[0].t)}"),
+        ("${fmt(v)} ${wording", "${fmt(v + 1)} ${wording"),
     ],
 )
 def test_a_planted_mistake_is_noticed(right: str, wrong: str, site: Path, tmp_path: Path) -> None:
