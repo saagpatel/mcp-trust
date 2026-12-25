@@ -6,6 +6,7 @@ a transparency level, a badge or the JSON API.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Collection, Iterable, Mapping
@@ -14,7 +15,6 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from mcp_trust.core.models import Server
-from mcp_trust.core.recorded_replies import verdict_of
 
 _log = logging.getLogger(__name__)
 
@@ -124,6 +124,10 @@ def _same_name(registry: str, name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower() if registry == "pypi" else name
 
 
+def _in_slug(version: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "-", version.lower())
+
+
 def match_catalog(result: RightAnswers, server: Server) -> ShownResult:
     """Refuse a result that is not about this very catalog entry."""
     registry = str(server.source.kind)
@@ -140,8 +144,8 @@ def match_catalog(result: RightAnswers, server: Server) -> ShownResult:
             f"the result is about {result.registry}:{result.package}"
         )
     in_slug = _SLUG_VERSION.search(server.slug)
-    tested = re.sub(r"[^0-9a-z]+", "-", result.version.lower())
-    if (pinned and pinned != result.version) or (in_slug and in_slug[1] != tested):
+    other = in_slug and in_slug[1] != _in_slug(result.version)
+    if (pinned and pinned != result.version) or other:
         raise OtherVersionError(
             f"{server.slug}: the catalog entry is about another version than {result.version}"
         )
@@ -152,10 +156,10 @@ def _entry_for(slug: str, result: RightAnswers, catalog: Mapping[str, Server]) -
     """The catalog entry with this slug. Some slugs end in the version and change with it."""
     if slug in catalog:
         return catalog[slug]
-    base = _SLUG_VERSION.sub("", slug)
-    if base != slug:
+    ending = _SLUG_VERSION.search(slug)
+    if ending and ending[1] == _in_slug(result.version):
         for server in catalog.values():
-            if _SLUG_VERSION.sub("", server.slug) == base:
+            if _SLUG_VERSION.sub("", server.slug) == slug[: ending.start()]:
                 # The same server under its new slug. This refuses another package.
                 match_catalog(result, server)
     raise RightAnswersError(f"right answers name a server outside the catalog: {slug}")
@@ -185,6 +189,16 @@ def shown_results(
     return {slug: result for slug, result in shown.items() if slug not in withheld}
 
 
+def _number(text: str) -> int | float:
+    value = float(text)
+    return int(value) if value.is_integer() else value
+
+
+def _text(value: Any) -> str:
+    """JSON text to compare by, so that false is not 0. The runner writes 14.0 as 14."""
+    return json.dumps(json.loads(json.dumps(value), parse_float=_number), sort_keys=True)
+
+
 def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetime]:
     """One run's verdicts and its end, after comparing it with the questions file."""
     if not isinstance(run, dict) or run.get("schema") != RESULTS_SCHEMA:
@@ -200,17 +214,12 @@ def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetim
     for result, question in zip(run["results"], asked["questions"], strict=True):
         thrown_out = "thrown_out" in question
         empty = {"sources": []}
-        if any(result[key] != question.get(key, empty.get(key)) for key in _COPIED):
+        if any(_text(result[key]) != _text(question.get(key, empty.get(key))) for key in _COPIED):
             raise RightAnswersError(f"{question['id']}: the run asked something else than the file")
         if result["verdict"] not in ("right", "wrong", "no answer", "thrown out"):
             raise RightAnswersError(f"{question['id']}: was not asked")
         if (result["verdict"] == "thrown out") != thrown_out:
             raise RightAnswersError(f"{question['id']}: thrown out in only one of run and file")
-        found = "thrown out" if thrown_out else verdict_of(question, result["raw_reply"])
-        if found != result["verdict"]:
-            raise RightAnswersError(
-                f"{question['id']}: the run says {result['verdict']}, its recorded reply {found}"
-            )
         verdicts[question["id"]] = result["verdict"]
     counts = {
         name: list(verdicts.values()).count(name) for name in run["totals"] if name != "asked"

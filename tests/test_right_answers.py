@@ -9,6 +9,7 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta, timezone
 from email.message import Message
 from http.client import IncompleteRead
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -20,7 +21,6 @@ from mcp_trust.api.app import create_app
 from mcp_trust.api.web import render_right_answers
 from mcp_trust.catalog.seed import seed_into
 from mcp_trust.core import right_answers as core
-from mcp_trust.core.recorded_replies import verdict_of
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ServerRepository
@@ -116,7 +116,8 @@ def test_a_withheld_server_shows_no_result(catalog: Any, tmp_path: Path) -> None
         (_entry({**ADEU, "slug": "nobody-1-7-1"}, version="1.7.1"), "outside the catalog"),
         (_entry({**ADEU, "slug": "ai-adeu-adeu"}, version="1.7.1"), "outside the catalog"),
         (_entry({**ADEU, "slug": OLD, "package": "x"}, version="1.6.0"), "the result is about"),
-        # The slug names another version than the result does.
+        # The slug names another version than the result does, the current one or a third one.
+        (_entry({**ADEU, "slug": "ai-adeu-adeu-9-9-9"}, version="1.6.0"), "outside the catalog"),
         (_entry({**ADEU, "slug": OLD}, version="1.7.1"), "outside the catalog"),
         (_entry(date="2999-01-01"), "in the future"),
     ],
@@ -216,7 +217,7 @@ def test_malformed_results_are_an_error(loaded: Any) -> None:
 def _asked() -> dict[str, Any]:
     copied = {"tool": "t", "arguments": {"a": 1}, "rule": "r"}
     judged = {"expected": 1, "tolerance": {"kind": "exact"}, "sources": ["a", "b"]}
-    judged["read"] = {"from": "text", "as": "number"}
+    judged["read"] = {"from": "json", "path": [0], "as": "number"}
     questions = [{"id": f"q{i}", **copied, **judged} for i in range(12)]
     questions.append({"id": "out", **copied, "thrown_out": "unclear"})
     about = {"server": "s", "registry": "pypi", "package": "mcp-server-time", "version": "1.0.0"}
@@ -228,10 +229,7 @@ def _run(minute: int, **verdicts: str) -> dict[str, Any]:
     for question in asked.pop("questions"):
         verdict = "thrown out" if "thrown_out" in question else "right"
         empty = {"expected": None, "tolerance": None, "sources": [], "read": None}
-        verdict = verdicts.get(question["id"], verdict)
-        said = {"right": "1", "wrong": "2"}.get(verdict)
-        reply = said and {"content": [{"type": "text", "text": said}]}
-        results.append({**empty, **question, "verdict": verdict, "raw_reply": reply})
+        results.append({**empty, **question, "verdict": verdicts.get(question["id"], verdict)})
     found = [result["verdict"] for result in results]
     totals = {
         v: found.count(v) for v in ("right", "wrong", "thrown out", "no answer", "not tested")
@@ -322,6 +320,19 @@ def test_without_the_public_file_nothing_is_published(
     assert not (tmp_path / "out").exists()
 
 
+def test_a_public_file_that_is_too_big_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(publish_right_answers, "MAX_BYTES", 4)
+    served = b""
+    monkeypatch.setattr("urllib.request.urlopen", lambda url, timeout: BytesIO(served))
+    for served in (b"1234", b"1234\n"):
+        if len(served) == 4:
+            publish_right_answers.check_public(COMMIT, "made-up", b"1234")
+        else:
+            with pytest.raises(core.RightAnswersError, match="larger than 4 bytes"):
+                publish_right_answers.check_public(COMMIT, "made-up", b"1234")
+
+
 def test_the_commit_is_the_checkout_unless_one_is_given(
     tmp_path: Path, public: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -352,56 +363,14 @@ def test_only_a_server_of_the_catalog_gets_a_result(
     assert not (tmp_path / "out").exists()
 
 
-def _said(text: str) -> dict[str, Any]:
-    return {"content": [{"type": "text", "text": text}]}
-
-
-@pytest.mark.parametrize(
-    ("read", "expected", "reply", "verdict"),
-    [
-        ({"from": "text", "as": "number"}, 1, _said(" 1.0\n"), "right"),
-        ({"from": "text", "as": "number"}, 1, _said("1 km"), "no answer"),
-        ({"from": "text", "as": "number"}, 1, _said("1e999"), "no answer"),
-        ({"from": "text", "as": "number"}, 1, {**_said("1"), "isError": True}, "no answer"),
-        ({"from": "text", "as": "number"}, 1, None, "no answer"),
-        ({"from": "text", "pattern": "^is (a|b)$"}, "a", _said("is a"), "right"),
-        ({"from": "text", "pattern": "^is (a|b)$"}, "a", _said("is b"), "wrong"),
-        ({"from": "text", "pattern": "^is (a|b)$"}, "a", _said("is a, or b"), "no answer"),
-        ({"from": "json", "path": ["x", 0]}, 1.5, _said('{"x": [1.5]}'), "right"),
-        ({"from": "json", "path": ["x", 0]}, 1.5, _said('{"x": [true]}'), "no answer"),
-        ({"from": "json", "path": ["x", 0]}, 1.5, _said('{"x": []}'), "no answer"),
-        ({"from": "json", "path": ["x"]}, 1.5, _said('{"x": NaN}'), "no answer"),
-        ({"from": "structured", "path": ["x"]}, True, {"structuredContent": {"x": 1}}, "no answer"),
-        ({"from": "structured", "path": ["x"]}, True, {"structuredContent": {"x": False}}, "wrong"),
-        (
-            {"from": "structured", "path": ["x"], "declined": {"path": ["e"], "pattern": "\\S"}},
-            True,
-            {"structuredContent": {"x": False, "e": "sorry"}},
-            "no answer",
-        ),
-        (
-            {"from": "text", "all": True, "whole": "^(?:<\\d>)*$", "pattern": "<(\\d)>"},
-            [["1"], ["2"]],
-            _said("<1><2><3>"),
-            "wrong",
-        ),
-    ],
-)
-def test_a_recorded_reply_is_judged_like_in_the_exam(
-    read: dict[str, Any], expected: Any, reply: Any, verdict: str
+def test_the_runner_may_write_a_whole_number_without_its_decimals(
+    tmp_path: Path, public: dict[str, bytes]
 ) -> None:
-    question = {"read": read, "expected": expected, "tolerance": {"kind": "exact"}}
-    assert verdict_of(question, reply) == verdict
-
-
-@pytest.mark.parametrize(("kind", "value"), [("relative", 1e-6), ("absolute", 0.05)])
-def test_a_number_may_differ_by_its_tolerance(kind: str, value: float) -> None:
-    tolerance = {"kind": kind, "value": value}
-    question = {"read": {"from": "structured"}, "expected": 200.0, "tolerance": tolerance}
-    allowed = value * 200 if kind == "relative" else value
-    for part, verdict in ((0.9, "right"), (1.1, "wrong")):
-        reply = {"structuredContent": 200 - allowed * part}
-        assert verdict_of(question, reply) == verdict
+    # JavaScript writes 1.0 as 1.
+    asked = _asked()
+    asked["questions"][0]["expected"] = 1.0
+    public[_address()] = json.dumps(asked).encode()
+    assert _publish(tmp_path, _run(1), _run(2), asked=asked) == 0
 
 
 def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
@@ -428,10 +397,10 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
         (_changed(("results", 0, "expected"), 2), "q0: the run asked something else"),
         (_changed(("results", 0, "read"), {"from": "json"}), "q0: the run asked something else"),
         (_changed(("results", 0, "read"), None), "q0: the run asked something else"),
+        (_changed(("results", 0, "expected"), True), "q0: the run asked something else"),
+        (_changed(("results", 0, "read", "path"), [False]), "q0: the run asked something else"),
         (_changed(("totals", "right"), 13), "totals"),
         (_run(2, q1="not tested"), "q1: was not asked"),
-        (_changed(("results", 1, "raw_reply"), _said("2")), "q1: the run says right, its"),
-        (_changed(("results", 1, "raw_reply"), None), "its recorded reply no answer"),
         (_run(2, q1="thrown out"), "q1: thrown out in only one"),
         (_run(2, out="right"), "out: thrown out in only one"),
         *((broken, "refused") for broken in ("", "[]", "null", "{}", '{"schema": 1}')),

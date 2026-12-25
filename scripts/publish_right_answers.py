@@ -30,7 +30,10 @@ MAX_BYTES = 10 * 1024 * 1024
 
 def fetch(url: str) -> bytes:
     with urllib.request.urlopen(url, timeout=30) as response:
-        return response.read(MAX_BYTES)
+        content = response.read(MAX_BYTES + 1)
+    if len(content) > MAX_BYTES:
+        raise RightAnswersError(f"the public file is larger than {MAX_BYTES} bytes")
+    return content
 
 
 def check_public(commit: str, name: str, used: bytes) -> None:

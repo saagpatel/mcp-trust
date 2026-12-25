@@ -897,6 +897,7 @@ def render_right_answers(right_answers: Mapping[str, ShownResult]) -> str:
         "A wrong answer is checked by hand before it is published here.",
         "No answer means that the server reported an error, took too long, or replied in a "
         "form that could not be read. It counts as asked.",
+        "The verdicts come from the exam runner in mcp-kit.",
         "The first reply to a question counts. What a server writes after it, or a crash after "
         "it, isn't judged.",
         "Where the server's documentation allows another fair answer, the question is thrown "
