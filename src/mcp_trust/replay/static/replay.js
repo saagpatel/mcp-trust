@@ -27,6 +27,7 @@
   };
   const clip = (s, n = 80) => (s.length > n ? `${s.slice(0, n)}…` : s);
   let lastCell = null;
+  let lastOrder = [];
   const isInt = (v) => Number.isInteger(v);
   const intArray = (a, n) => Array.isArray(a) && a.length === n && a.every(isInt);
   function check(h) {
@@ -182,7 +183,9 @@
       }
     });
     order.sort((x, y) => C[y][k] - C[x][k] || x - y);
-    $('top').querySelector('tbody').append(...order.map((i) => table[i].tr));
+    const same = order.length === lastOrder.length && order.every((v, n) => v === lastOrder[n]);
+    if (!same) $('top').querySelector('tbody').append(...order.map((i) => table[i].tr));
+    lastOrder = order;
     const now = document.activeElement;
     // A hidden row or button gives up focus only at the next style pass, so check it by hand.
     if (had && (!$('top').contains(now) || now.hidden || now.closest('tr')?.hidden)) {
