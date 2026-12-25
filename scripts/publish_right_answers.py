@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 from dataclasses import asdict
@@ -13,15 +14,21 @@ from pathlib import Path
 
 from mcp_trust.catalog.seed import load_seed
 from mcp_trust.core.right_answers import (
+    REPOSITORY,
     RightAnswersError,
     match_catalog,
     parse_right_answers,
+    questions_path,
     replace_entry,
     summarize_runs,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = "origin/main"
+# The ways to write the address of one GitHub repository.
+_GITHUB = re.compile(
+    r"(?:https://(?:[^@/]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])(.+?)(?:\.git)?/?",
+    re.IGNORECASE,
+)
 
 
 def _git(root: Path, *args: str, content: bytes | None = None) -> str | None:
@@ -31,17 +38,30 @@ def _git(root: Path, *args: str, content: bytes | None = None) -> str | None:
     return None if done.returncode else done.stdout.decode().strip()
 
 
-def commit_of(name: str, content: bytes, root: Path) -> str:
-    """The newest commit on the main branch that holds this very questions file."""
-    path = f"correctness/questions/{name}"
+def public_main(root: Path) -> str:
+    """The main branch of the repository that the page links to, whatever its remote is called."""
+    for remote in (_git(root, "remote") or "").splitlines():
+        address = _GITHUB.fullmatch(_git(root, "remote", "get-url", remote) or "")
+        if address and address[1].lower() == REPOSITORY.lower():
+            return f"refs/remotes/{remote}/main"
+    raise RightAnswersError(f"no git remote of this checkout is github.com/{REPOSITORY}")
+
+
+def commit_of(path: str, content: bytes, root: Path) -> str:
+    """A commit on the public main branch that holds these very questions at ``path``.
+
+    It is the newest one that brought the file into this state. Later commits can hold the
+    same file; a link to any of them shows the same questions.
+    """
+    main = public_main(root)
     used = _git(root, "hash-object", "--stdin", content=content)
-    commits = _git(root, "log", "--format=%H", MAIN, "--", path) or ""
+    commits = _git(root, "log", "--format=%H", main, "--", path) or ""
     for commit in commits.split():
         if used and _git(root, "rev-parse", "--verify", "--quiet", f"{commit}:{path}") == used:
             return commit
     raise RightAnswersError(
-        f"{MAIN} never held {path} as it was used, so the page could not link to it "
-        "(git fetch origin brings it up to date)"
+        f"{main} never held {path} as it was used, so the page could not link to it "
+        "(git fetch brings it up to date)"
     )
 
 
@@ -51,7 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "questions",
         type=Path,
-        help=f"The questions file that was used. {MAIN} must hold it, now or in its history.",
+        help="The questions file that was used. The public main branch must hold it, now or "
+        "in its history, as correctness/questions/NAME.json.",
     )
     parser.add_argument("first", type=Path)
     parser.add_argument("second", type=Path)
@@ -69,9 +90,11 @@ def main(argv: list[str] | None = None) -> int:
             json.loads(content)
             for content in (used, args.first.read_bytes(), args.second.read_bytes())
         )
+        # One path for the check and for the link, whatever the given file is called.
+        name = args.questions.stem
         entry = summarize_runs(
             args.slug,
-            (args.questions.stem, commit_of(args.questions.name, used, ROOT), asked),
+            (name, commit_of(questions_path(name), used, ROOT), asked),
             (first, second),
             rechecked=args.rechecked,
             now=datetime.now(tz=UTC),

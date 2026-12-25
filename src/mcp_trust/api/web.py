@@ -44,7 +44,7 @@ from mcp_trust.core.governance import (
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
 from mcp_trust.core.provenance import ScanProvenance, classify
-from mcp_trust.core.right_answers import RightAnswers, ShownResult
+from mcp_trust.core.right_answers import REPOSITORY, RightAnswers, ShownResult
 from mcp_trust.rubric import is_uncalibrated_engine
 
 _log = logging.getLogger(__name__)
@@ -811,13 +811,12 @@ _RIGHT_ANSWERS_SCOPE = (
 )
 _RIGHT_ANSWERS_NOTE = f'<p class="page-subtitle">{_RIGHT_ANSWERS_SCOPE}</p>'
 _RIGHT_ANSWERS_HEAD = '<th scope="col"><a href="/ui/right-answers">Right answers</a></th>'
-_REPOSITORY_URL = "https://github.com/saagpatel/mcp-trust"
 
 
 def _questions_url(result: RightAnswers) -> str:
     """The questions as they were used, even when the file changes later."""
-    path = f"{result.questions_commit}/correctness/questions/{result.questions}.json"
-    return escape(f"{_REPOSITORY_URL}/blob/{path}")
+    path = f"{REPOSITORY}/blob/{result.questions_commit}/{result.questions_path}"
+    return escape(f"https://github.com/{path}")
 
 
 def _tested_version(shown: ShownResult) -> str:

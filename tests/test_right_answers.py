@@ -204,14 +204,14 @@ def _git(folder: Path, *args: str) -> str:
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def _commit(root: Path, asked: Any) -> str:
+def _commit(root: Path, asked: Any, remote: str = "origin") -> str:
     """Put a questions file on the main branch of a made-up repository."""
     path = root / "correctness" / "questions" / "made-up.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(asked), encoding="utf-8")
     _git(root, "add", ".")
     _git(root, "commit", "-m", "questions")
-    _git(root, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(root, "update-ref", f"refs/remotes/{remote}/main", "HEAD")
     return _git(root, "rev-parse", "HEAD")
 
 
@@ -220,6 +220,7 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "repository"
     root.mkdir()
     _git(root, "init", "--quiet")
+    _git(root, "remote", "add", "origin", f"https://github.com/{core.REPOSITORY}.git")
     monkeypatch.setattr(publish_right_answers, "ROOT", root)
     return root
 
@@ -262,6 +263,49 @@ def test_the_link_goes_to_the_questions_as_they_were_used(
     _git(repository, "commit", "--allow-empty", "-m", "elsewhere")
     asked = {**_asked(), "note": "only here"}
     assert _publish(tmp_path, *runs, asked=asked) == 1
+
+
+def test_the_checked_file_is_the_linked_file(
+    tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Two files with one stem: the page links to sample.json, so only that one counts.
+    folder = repository / "correctness" / "questions"
+    folder.mkdir(parents=True)
+    (folder / "sample.backup").write_text(json.dumps(_asked()), encoding="utf-8")
+    (folder / "sample.json").write_text("{}", encoding="utf-8")
+    _commit(repository, _asked())
+    for number in (1, 2):
+        (tmp_path / str(number)).write_text(json.dumps(_run(number)), encoding="utf-8")
+    runs = [str(tmp_path / "1"), str(tmp_path / "2"), "--out", str(tmp_path / "out")]
+    args = [TIME["slug"], str(folder / "sample.backup"), *runs]
+    assert publish_right_answers.main(args) == 1
+    assert "never held correctness/questions/sample.json" in capsys.readouterr().err
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://github.com/someone/mcp-trust.git",
+        "https://git.example.com/saagpatel/mcp-trust.git",
+        "https://github.com.example.com/saagpatel/mcp-trust",
+        "../mirror",
+    ],
+)
+def test_the_commit_must_be_in_the_repository_that_the_page_links_to(
+    address: str, tmp_path: Path, repository: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    runs = _run(1), _run(2)
+    _git(repository, "remote", "set-url", "origin", address)
+    _commit(repository, _asked())
+    assert _publish(tmp_path, *runs) == 1
+    assert "no git remote of this checkout is github.com/saagpatel/" in capsys.readouterr().err
+    # The right repository is there under another name, first without and then with the file.
+    _git(repository, "remote", "add", "public", "git@github.com:saagpatel/mcp-trust.git")
+    assert _publish(tmp_path, *runs) == 1
+    assert "refs/remotes/public/main never held" in capsys.readouterr().err
+    _commit(repository, {**_asked(), "note": "later"}, "public")
+    assert _publish(tmp_path, *runs) == 0
 
 
 @pytest.mark.parametrize(

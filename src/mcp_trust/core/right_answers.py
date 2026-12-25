@@ -14,6 +14,8 @@ from typing import Any
 
 from mcp_trust.core.models import Server
 
+# The public repository that holds the questions. The page links there.
+REPOSITORY = "saagpatel/mcp-trust"
 RESULTS_SCHEMA = "correctness-results/1"
 MIN_ASKED = 10
 # What a run must have taken over unchanged from the questions file.
@@ -23,6 +25,10 @@ _SLUG_VERSION = re.compile(r"-(\d+(?:-\d+)+(?:-(?:alpha|beta|rc)-\d+)?)$")
 
 class RightAnswersError(ValueError):
     """A result that must not be published, said in one line."""
+
+
+def questions_path(name: str) -> str:
+    return f"correctness/questions/{name}.json"
 
 
 @dataclass(frozen=True)
@@ -72,6 +78,11 @@ class RightAnswers:
             raise RightAnswersError(f"{self.slug}: question ids are missing or repeated")
         if self.asked < MIN_ASKED:
             raise RightAnswersError(f"{self.slug}: fewer than {MIN_ASKED} questions were asked")
+
+    @property
+    def questions_path(self) -> str:
+        """Where the questions file is in the repository."""
+        return questions_path(self.questions)
 
     @property
     def asked(self) -> int:
