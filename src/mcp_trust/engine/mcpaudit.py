@@ -323,6 +323,9 @@ def _refuse_unread(source: ServerSource, reasons: list[str]) -> None:
 # How the error text of mcp-audits begins, and what is shown for it. The text itself is
 # never shown: it can hold what the server wrote, paths and secrets.
 _FAILURE_REASONS = (
+    # MCP Python SDK 2 raises ConnectionClosedError, a subclass of MCPError; an error reply
+    # with the same code from the server itself arrives as a plain MCPError.
+    ("ConnectionClosedError: Connection closed", "the server closed the connection"),
     ("MCPError: Connection closed", "the server closed the connection"),
     ("MCPError: ", "the server answered with an error"),
     ("protocol_error: ", "the server broke the MCP protocol"),

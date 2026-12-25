@@ -664,6 +664,11 @@ def test_integration_scan_reference_server() -> None:
     [
         ("MCPError: Connection closed", "the server closed the connection"),
         ("MCPError: Connection closed stderr tail: KEY=q1w2e3", "the server closed the connection"),
+        ("ConnectionClosedError: Connection closed", "the server closed the connection"),
+        (
+            "ConnectionClosedError: Connection closed stderr tail: KEY=q1w2e3",
+            "the server closed the connection",
+        ),
         ("[Errno 2] No such file or directory: '/home/someone/x'", "the command was not found"),
         ("protocol_error: Transport rejected q1w2e3", "the server broke the MCP protocol"),
         (
