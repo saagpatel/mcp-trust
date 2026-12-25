@@ -271,6 +271,31 @@ def test_a_server_that_came_back_after_a_gap_is_counted_in_the_notes() -> None:
     assert h["servers"] == 2 and h["listed_at_read"] == 2 == h["total"]["c"][-1]
 
 
+def test_a_name_that_left_twice_is_still_counted_once_for_its_gap() -> None:
+    rows = [
+        row("a/twice", "2026-01-01T00:00:00Z", "1", "deleted", "2026-01-10T00:00:00Z"),
+        row("a/twice", "2026-02-01T00:00:00Z", "2", "deleted", "2026-02-10T00:00:00Z"),
+        row("a/twice", "2026-03-01T00:00:00Z", "3", "deleted", "2026-03-02T00:00:00Z"),
+        row("a/once", "2026-01-01T00:00:00Z", "1", "deleted", "2026-01-10T00:00:00Z"),
+        row("a/once", "2026-02-01T00:00:00Z", "2", "deleted", "2026-02-10T00:00:00Z"),
+        row("a/none", "2026-01-01T00:00:00Z", "1", "deleted", "2026-01-10T00:00:00Z"),
+    ]
+    h = build_history(rows, META)
+    assert h["notes"]["servers_listed_through_a_gap_with_every_version_deleted"] == 2
+    assert h["listed_at_read"] == 0
+
+
+def test_published_during_the_read_is_limited_by_the_end_of_the_read() -> None:
+    rows = [
+        row("a/ok", "2026-01-01T00:00:00Z"),
+        row("a/soon", "2026-03-04T12:10:00Z"),
+        row("a/late", "2026-03-04T14:00:00Z"),
+    ]
+    notes = build_history(rows, META)["notes"]  # read ended 12:20
+    assert notes["servers_published_during_the_read"] == 1
+    assert notes["servers_without_usable_publish_time"] == 1
+
+
 def test_servers_and_listed_at_read_differ_when_names_have_left() -> None:
     rows = [
         row("a/x", "2026-01-01T00:00:00Z"),
