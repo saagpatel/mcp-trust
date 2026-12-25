@@ -73,7 +73,8 @@ Think OSV.dev / Socket.dev / haveibeenpwned, scoped to MCP servers.
 
 ## Prerequisites
 
-- Python 3.12 or newer; `.python-version` pins 3.15.0 for local setup. The lock
+- Python 3.12 or newer; `.python-version` pins exactly 3.15.0,
+  because grade receipts record the interpreter. The lock
   uses a `pydantic-core` release that ships CPython 3.15 wheels, so that
   extension is not built from source. CI covers 3.12 through 3.15.
 - A full git clone, not `--depth 1`: tests resolve source commits from history
@@ -81,8 +82,8 @@ Think OSV.dev / Socket.dev / haveibeenpwned, scoped to MCP servers.
   fails on a shallow clone.
 - [`uv`](https://docs.astral.sh/uv/) (used for dependency management and running the project)
 
-The project requires uv 0.13.9 or any later 0.13.x (for example the current
-Homebrew uv); `required-version` in `pyproject.toml` is `>=0.13.9,<0.14`.
+Use uv 0.13.9 or newer (for example the current Homebrew uv);
+`pyproject.toml` accepts 0.13.0 (`required-version = ">=0.13.0"`).
 Check with `uv --version`.
 
 Run the commands below from the repository root; `uv sync` creates the project
