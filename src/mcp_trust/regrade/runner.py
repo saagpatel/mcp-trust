@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from mcp_trust.core.models import _validate_slug_value
 from mcp_trust.regrade.harness import (
     NOT_TESTED,
     RawListError,
@@ -115,14 +116,18 @@ def _reason(exc: Exception) -> str:
 
 def _record_failure(out: Path, path: Path, exc: Exception) -> None:
     """Leave a note that this list was scanned and failed, so a table can tell it from
-    a list nobody scanned. Not a receipt: it holds only the reason."""
+    a list nobody scanned. Not a receipt: it holds only the reason. A malformed list is
+    noted under its server's name, or under its file name if it holds no usable name."""
     if isinstance(exc, FileExistsError):
         return  # the receipt already exists; the list did not fail
     try:
-        slug = load_raw(path)["server_id"]
-        (out / f"{slug}{FAILED_SUFFIX}").write_text(f"{_reason(exc)}\n", encoding="utf-8")
-    except (RawListError, OSError, ValueError, KeyError):
-        pass
+        name = _validate_slug_value(json.loads(path.read_text(encoding="utf-8"))["server_id"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        name = path.name  # with its ending, so it is never the name of a server
+    try:
+        (out / f"{name}{FAILED_SUFFIX}").write_text(f"{_reason(exc)}\n", encoding="utf-8")
+    except OSError as error:
+        print(f"no failure note for {printable(path.name)}: {type(error).__name__}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -154,7 +159,8 @@ def main(argv: list[str] | None = None) -> int:
             _record_failure(args.out, path, exc)
             failed += 1
             continue
-        (args.out / f"{result['server_id']}{FAILED_SUFFIX}").unlink(missing_ok=True)
+        for name in (result["server_id"], path.name):
+            (args.out / f"{name}{FAILED_SUFFIX}").unlink(missing_ok=True)
         print(target)
     return 1 if failed else 0
 

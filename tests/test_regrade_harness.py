@@ -43,6 +43,7 @@ GOOD = {
     "dimensions": dict.fromkeys(DANGER_DIMENSIONS, 1.0),
     "annotation_coverage": 0.5,
     "findings": [],
+    "incomplete_reasons": [],
     "input_sha256": h.input_sha256(h.load_raw(CLOCK)),
     "python": "3.15.0",
     "dependencies": {"mcp-audits": "3.0.0"},
@@ -112,6 +113,11 @@ def test_scanner_failures_become_not_tested_never_clean() -> None:
         lambda o: o.update(annotation_coverage=None),
         lambda o: o.update(scanner_version=""),
         lambda o: o.pop("dimensions"),
+        lambda o: o.pop("incomplete_reasons"),
+        lambda o: o.update(incomplete_reasons=None),
+        lambda o: o.update(incomplete_reasons="none"),
+        lambda o: o.update(incomplete_reasons=[None]),
+        lambda o: o.update(scanner_version="27.0", incomplete_reasons=None),
     ],
 )
 def test_malformed_scanner_answers_are_not_tested(mutate: Any) -> None:
@@ -120,6 +126,19 @@ def test_malformed_scanner_answers_are_not_tested(mutate: Any) -> None:
     path = FIX / "raw-made-up-clock.json"
     run = h.run_one(fake_runner(out), path, h.load_raw(path), expect_version=None)
     assert run["status"] == h.NOT_TESTED
+
+
+def test_a_list_the_scanner_did_not_read_to_the_end_is_not_graded() -> None:
+    out = {**GOOD, "incomplete_reasons": ["property_budget_exceeded"]}
+    run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version=None)
+    assert run["status"] == h.NOT_TESTED and "grade" not in run
+    assert "property_budget_exceeded" in run["reason"]
+
+
+def test_scanner_two_cannot_say_what_it_skipped_and_is_graded_as_before() -> None:
+    out = {**GOOD, "scanner_version": "2.7.0", "incomplete_reasons": None}
+    run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version="2.7.0")
+    assert run["status"] == "graded"
 
 
 def test_the_wrong_scanner_version_is_not_graded() -> None:

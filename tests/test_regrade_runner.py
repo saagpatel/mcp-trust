@@ -26,6 +26,7 @@ GOOD = {
     "dimensions": dict.fromkeys(DANGER_DIMENSIONS, 1.0),
     "annotation_coverage": 0.5,
     "findings": [],
+    "incomplete_reasons": [],
     "input_sha256": h.input_sha256(h.load_raw(CLOCK)),
     "python": "3.15.0",
     "dependencies": {"mcp-audits": "3.0.0"},
@@ -218,3 +219,27 @@ def test_a_version_that_cleaning_would_change_is_not_a_version(version: Any) -> 
     run = h.run_one(fake_runner(out), CLOCK, h.load_raw(CLOCK), expect_version=None)
     assert run["status"] == h.NOT_TESTED and "malformed" in run["reason"]
     assert "calibrated" not in run
+
+
+@pytest.mark.parametrize(
+    ("change", "note"),
+    [
+        ({"tools": "none"}, "made-up-clock.failed"),
+        ({"server_id": "../Bad Name"}, "saved.json.failed"),
+        (None, "saved.json.failed"),
+    ],
+)
+def test_a_malformed_list_leaves_a_note_until_a_good_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any] | None, note: str
+) -> None:
+    monkeypatch.setattr(runner, "uv_runner", lambda req, **k: fake_runner(GOOD))
+    good = CLOCK.read_text(encoding="utf-8")
+    saved, out = tmp_path / "saved.json", tmp_path / "out"
+    bad = "{" if change is None else json.dumps({**json.loads(good), **change})
+    saved.write_text(bad, encoding="utf-8")
+    assert runner.main([str(saved), "--out", str(out), *PINS]) == 1
+    assert [p.name for p in out.iterdir()] == [note]
+    assert (out / note).read_text(encoding="utf-8").strip()
+    saved.write_text(good, encoding="utf-8")
+    assert runner.main([str(saved), "--out", str(out), *PINS]) == 0
+    assert [p.name for p in out.iterdir()] == ["made-up-clock.json"]

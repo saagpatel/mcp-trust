@@ -196,11 +196,21 @@ def grade_worker_output(out: Mapping[str, Any], raw: Mapping[str, Any]) -> dict[
             isinstance(k, str) and isinstance(v, str) for k, v in deps.items()
         ):
             raise ValueError("bad dependency list")
+        unread = out["incomplete_reasons"]
+        if unread is None and version.startswith("2."):
+            unread = []  # scanner 2.x cannot say what it did not read
+        if not isinstance(unread, list) or not all(isinstance(r, str) for r in unread):
+            raise ValueError("bad list of incomplete reasons")
     except (KeyError, TypeError, ValueError, OverflowError):
         return not_tested("the scanner answer was malformed", scanner=version or None)
     if out.get("input_sha256") != input_sha256(raw):
         return not_tested(
             "the scanner read a different tool list than the one sent", scanner=version
+        )
+    if unread:
+        return not_tested(
+            f"the scanner did not read every tool to its end ({printable(', '.join(unread))})",
+            scanner=version,
         )
     by_severity: dict[Severity, int] = {}
     for f in findings:

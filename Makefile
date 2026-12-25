@@ -24,7 +24,7 @@ check:
 check-engine:
 	$(UV_CHECK)
 	uv sync --frozen --extra dev --extra engine
-	MCP_TRUST_REQUIRE_ENGINE=1 uv run --no-sync pytest -q tests/test_real_engine.py tests/test_mcpaudit_adapter.py
+	MCP_TRUST_REQUIRE_ENGINE=1 uv run --no-sync pytest -q tests/test_real_engine.py tests/test_real_worker.py tests/test_mcpaudit_adapter.py
 
 # Build the committed source twice in fresh clones and compare SHA-256 of every artifact.
 repro-check:
