@@ -128,7 +128,7 @@
       const last = i === G.length - 1;
       const th = make('th', null);
       th.setAttribute('scope', 'row');
-      const label = last ? make('span', 'name', '') : nameEl(g.id);
+      const label = last ? make('span', 'name full', '') : nameEl(g.id);
       th.append(label);
       const cells = ['c', 'a', 'd'].map((kind) => {
         const button = make('button', 'num', '0');
@@ -356,7 +356,7 @@
     $('span').textContent = `From ${fmt(H.total.c[0])} servers on ${day(a.t)} to ${fmt(H.total.c[n - 1])} on ${day(z.t)}.`;
     if (z.partial && n > 1) {
       const hours = Math.round((Date.parse(z.t) - Date.parse(H.frames[n - 2].t)) / 3600000);
-      $('last-step').textContent = `The last step is a partial week. It covers only ${Math.floor(hours / 24)} days and ${hours % 24} hours.`;
+      $('last-step').textContent = `The last step ends at the moment of the read and covers only ${Math.floor(hours / 24)} days and ${hours % 24} hours.`;
     }
     $('ready').hidden = false;
     fit();
