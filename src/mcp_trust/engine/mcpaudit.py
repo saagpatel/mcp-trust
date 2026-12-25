@@ -310,6 +310,62 @@ def repository_outer_timeout_seconds(connector_timeout: float) -> float:
     return connector_timeout + max(1.0, min(5.0, connector_timeout * 0.1))
 
 
+_MAX_SCHEMA_VALUES = 10_000
+_MAX_SCHEMA_DEPTH = 64
+_MAX_POINTER_CHARS = 2_048
+
+
+def _resolves_inside(schema: dict[str, object], reference: object) -> bool:
+    """Whether *reference* is a JSON Pointer ("#", "#/...") to an object in *schema*."""
+    if not isinstance(reference, str) or len(reference) > _MAX_POINTER_CHARS:
+        return False
+    if reference != "#" and not reference.startswith("#/"):
+        return False
+    target: object = schema
+    for part in reference.split("/")[1:]:
+        key = part.replace("~1", "/").replace("~0", "~")
+        if isinstance(target, dict) and key in target:
+            target = target[key]
+        elif (
+            isinstance(target, list)
+            and key.isascii()
+            and key.isdecimal()
+            and int(key) < len(target)
+        ):
+            target = target[int(key)]
+        else:
+            return False
+    return isinstance(target, dict)
+
+
+def unread_schema_parts(schema: dict[str, object] | None) -> list[str]:
+    """Why *schema* can't be read to its end; empty when every reference resolves inside it.
+
+    mcp-audits names a missing reference only under some keywords, so this looks at every
+    value, whatever its keyword. Example data that contains "$ref" is refused too: that is
+    the safe side.
+    """
+    unread: set[str] = set()
+    left: list[tuple[object, int]] = [(schema, 0)]
+    seen = 0
+    while left:
+        value, depth = left.pop()
+        if not isinstance(value, dict | list):
+            continue
+        seen += len(value)
+        if depth > _MAX_SCHEMA_DEPTH or seen > _MAX_SCHEMA_VALUES:
+            unread.add("schema_walk_limit")
+            break
+        if isinstance(value, dict):
+            if "$ref" in value and not _resolves_inside(schema or {}, value["$ref"]):
+                unread.add("unresolved_reference")
+            if "$dynamicRef" in value or "$recursiveRef" in value:
+                unread.add("unsupported_dynamic_reference")
+        children = value.values() if isinstance(value, dict) else value
+        left.extend((child, depth + 1) for child in children)
+    return sorted(unread)
+
+
 # The parameters of ``ServerConnector._list_capabilities`` in mcp-audits 3.x and 4.0.
 _LISTING_PARAMETERS = ("session", "server_name", "probe", "previous", "after_call", "capture")
 
@@ -631,13 +687,16 @@ class MCPAuditEngine:
         # ScanError — the registry's one engine-failure contract.
         try:
             # The analyzer stops at fixed limits. It names a schema limit in
-            # ``unread`` and a text limit in ``AgentText.incomplete``.
+            # ``unread`` and a text limit in ``AgentText.incomplete``. It does not name
+            # every missing reference, so the schemas are checked here as well.
             unread: list[str] = []
             texts = [agent_visible_text(tool) for tool in audit.tools]
             permissions = analyzer.analyze_server(
                 audit.tools, incomplete_reasons=unread, agent_texts=texts
             )
             unread += [reason for text in texts for reason in text.incomplete]
+            for tool in audit.tools:
+                unread += unread_schema_parts(tool.input_schema)
             risk_score = scorer.score_server(permissions)
 
             findings: list[Finding] = []

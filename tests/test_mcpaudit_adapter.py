@@ -29,6 +29,7 @@ from mcp_trust.engine.mcpaudit import (
     docker_process_title,
     gate_connector_teardown_for_runtime_attestation,
     require_known_listing_method,
+    unread_schema_parts,
 )
 from mcp_trust.engine.sandbox import (
     DockerSandbox,
@@ -202,6 +203,40 @@ def test_fast_connector_stays_live_until_runtime_attestation_finishes() -> None:
     assert audit is not None
     assert readback == {"state": "VERIFIED"}
     assert connector.live is False
+
+
+def _deep(levels: int) -> dict[str, object]:
+    schema: dict[str, object] = {}
+    for _ in range(levels):
+        schema = {"not": schema}
+    return schema
+
+
+@pytest.mark.parametrize(
+    ("schema", "unread"),
+    [
+        (None, []),
+        ({"$ref": "#"}, []),
+        ({"$defs": {"a/b~": {}}, "not": {"$ref": "#/$defs/a~1b~0"}}, []),
+        ({"anyOf": [{}, {}], "items": {"$ref": "#/anyOf/1"}}, []),
+        ({"anyOf": [{}], "items": {"$ref": "#/anyOf/1"}}, ["unresolved_reference"]),
+        ({"anyOf": [{}], "items": {"$ref": "#/anyOf/\u00b2"}}, ["unresolved_reference"]),
+        ({"propertyNames": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),
+        ({"then": {"$ref": "https://example.test/x"}}, ["unresolved_reference"]),
+        ({"$defs": {"x": "text"}, "not": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),
+        ({"not": {"$ref": "#anchor"}}, ["unresolved_reference"]),
+        ({"not": {"$ref": None}}, ["unresolved_reference"]),
+        ({"examples": [{"$ref": "data"}]}, ["unresolved_reference"]),
+        ({"not": {"$dynamicRef": "#"}}, ["unsupported_dynamic_reference"]),
+        (_deep(60), []),
+        (_deep(70), ["schema_walk_limit"]),
+        ({"enum": list(range(20_000))}, ["schema_walk_limit"]),
+    ],
+)
+def test_every_reference_in_a_schema_must_resolve_inside_it(
+    schema: dict[str, object] | None, unread: list[str]
+) -> None:
+    assert unread_schema_parts(schema) == unread
 
 
 _KNOWN = "session, server_name, probe=None, previous=None, after_call=0, *, capture=None"

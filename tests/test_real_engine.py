@@ -28,7 +28,7 @@ from mcp_trust.engine.mcpaudit import (
     MCPAuditEngine,
     gate_connector_teardown_for_runtime_attestation,
 )
-from mcp_trust.engine.sandbox import DockerSandbox
+from mcp_trust.engine.sandbox import DockerSandbox, NoSandbox
 from mcp_trust.refresh import _scan_failure_reason
 from mcp_trust.regrade.runner import WORKER
 from mcp_trust.rubric import is_uncalibrated_engine
@@ -147,6 +147,11 @@ def tools(cursor):
         fields = {f"f{i}": {} for i in range(int(mode[6:]))}
         fields["shell_command_execute"] = {"type": "string"}
         return {"tools": [tool("x", {"options": {"type": "object", "properties": fields}})]}
+    if mode.startswith("#"):
+        options = {"type": "object", "propertyNames": {"$ref": mode}}
+        made = tool("x", {"options": options})
+        made["inputSchema"]["$defs"] = {"name": {"type": "string"}}
+        return {"tools": [made]}
     if mode == "late-description":
         fields = {f"f{i}": {"description": "A number."} for i in range(300)}
         fields["f299"]["description"] = SHELL
@@ -278,7 +283,7 @@ def test_the_listing_method_is_the_only_private_part_of_mcp_audits_in_use() -> N
 
 def test_endless_tool_list_gets_no_result(tmp_path: Path) -> None:
     with pytest.raises(ScanError, match="Incomplete scan .*'partial'") as error:
-        MCPAuditEngine(timeout=60.0).scan(_raw_source(tmp_path, "endless"))
+        MCPAuditEngine(timeout=60.0, sandbox=NoSandbox()).scan(_raw_source(tmp_path, "endless"))
     assert _scan_failure_reason(error.value) == "scan_incomplete"
 
 
@@ -300,11 +305,11 @@ def test_only_a_connected_status_gets_a_result(
 
     monkeypatch.setattr(ServerConnector, "connect", connect)
     with pytest.raises(ScanError, match="Incomplete scan"):
-        MCPAuditEngine(timeout=60.0).scan(_raw_source(tmp_path, "one"))
+        MCPAuditEngine(timeout=60.0, sandbox=NoSandbox()).scan(_raw_source(tmp_path, "one"))
 
 
 def test_dangerous_field_in_a_wide_tool_is_found_or_the_scan_is_refused(tmp_path: Path) -> None:
-    engine = MCPAuditEngine(timeout=60.0)
+    engine = MCPAuditEngine(timeout=60.0, sandbox=NoSandbox())
     found = engine.scan(_raw_source(tmp_path, "nested5"))
     assert "shell_execution" in {finding.category for finding in found.findings}
     with pytest.raises(ScanError, match="Incomplete scan .*property_budget_exceeded"):
@@ -312,3 +317,11 @@ def test_dangerous_field_in_a_wide_tool_is_found_or_the_scan_is_refused(tmp_path
     # The names are all read here, but the text of the last field is not.
     with pytest.raises(ScanError, match="Incomplete scan .*field count budget exceeded"):
         engine.scan(_raw_source(tmp_path, "late-description"))
+
+
+def test_reference_the_scanner_does_not_mention_is_checked_here(tmp_path: Path) -> None:
+    engine = MCPAuditEngine(timeout=60.0, sandbox=NoSandbox())
+    assert engine.scan(_raw_source(tmp_path, "#/$defs/name")).evidence is not None
+    with pytest.raises(ScanError, match="Incomplete scan .*unresolved_reference") as error:
+        engine.scan(_raw_source(tmp_path, "#/$defs/missing"))
+    assert _scan_failure_reason(error.value) == "scan_incomplete"
