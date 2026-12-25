@@ -25,6 +25,22 @@ def _with_unit(question: dict[str, Any]) -> dict[str, Any]:
     return _field("result", pattern=f"^({number}) {unit}$", **{"as": "number"})
 
 
+def _audit(*path: str | int, **how: Any) -> tuple[set[str], dict[str, Any]]:
+    return {"colors", "background"}, {"from": "json", "path": list(path), **how}
+
+
+def _all_three(question: dict[str, Any]) -> dict[str, Any]:
+    kinds = ("protan", "deutan", "tritan")
+    shown = ", ".join(f"{kind}: #[0-9a-f]{{6}}" for kind in kinds)
+    data = ",".join(f'"{kind}":"#[0-9a-f]{{6}}"' for kind in kinds)
+    return {
+        "from": "text",
+        "pattern": '"(protan|deutan|tritan)":"(#[0-9a-f]{6})"',
+        "all": True,
+        "whole": rf"^#[0-9a-f]{{6}} -> {shown}\n\n\{{{data}\}}$",
+    }
+
+
 _DATE_ADD = {"start", "op", "years", "months", "weeks", "days"}
 _CONVERT = {"category", "value", "from", "to"}
 _PAIR = {"a", "b"}
@@ -126,6 +142,34 @@ FITS: dict[tuple[str, str], tuple[set[str], Read, str]] = {
         {"value", "closed_form"},
         _field("reeval", **{"as": "number"}, **_DECLINED),
         "field reeval, a number as text, and field error when it could not check",
+    ),
+    ("simulateColor", "simulated"): (
+        {"color", "type", "severity"},
+        {
+            **_TEXT,
+            "pattern": r"^#[0-9a-f]{6} -> (#[0-9a-f]{6}) \(as seen with (?:prot|deut|trit)an\)$",
+        },
+        "the text is #rrggbb -> #rrggbb (as seen with the type)",
+    ),
+    ("compareVision", "all_three"): (
+        {"color"},
+        _all_three,
+        "a line of text, a blank line and an object with #rrggbb per type",
+    ),
+    ("audit_palette", "first_contrast"): (
+        *_audit("contrast", 0, "ratio"),
+        "the text is JSON with contrast[0].ratio, a number that is not rounded",
+    ),
+    **{
+        ("audit_palette", f"closest_{vision}"): (
+            *_audit("perVision", index, "minDeltaE"),
+            f"the text is JSON with perVision[{index}].minDeltaE, a number that is not rounded",
+        )
+        for index, vision in enumerate(("normal", "deutan", "protan", "tritan"))
+    },
+    ("audit_palette", "palette_verdict"): (
+        *_audit("verdict", pattern="^(pass|fail)$"),
+        "the text is JSON with verdict, pass or fail",
     ),
 }
 
