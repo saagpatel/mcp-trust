@@ -602,8 +602,8 @@ def _provenance_card(
     if unknown_scan and newer_engine_scan:
         items.append(
             f"<li><strong>Scan target:</strong> the configured {escape(str(kind))} "
-            f"target <code>{ref}</code>. The newest stored scan was made with a newer "
-            "engine whose grading scale is not settled yet, so no grade or scan "
+            f"target <code>{ref}</code>. The newest stored scan was made with an "
+            "engine version this grading scale does not cover, so no grade or scan "
             "provenance is served and older evidence is not used as a fallback.</li>"
         )
     elif unknown_scan:
@@ -1145,7 +1145,7 @@ def render_detail(
         if scanned_at_raw
         else "Verified; details withheld"
         if masked_scan_succeeded
-        else "Withheld — scanned with a newer engine"
+        else "Withheld — made with an engine version this grading scale does not cover"
         if unknown_scan and newer_engine_scan
         else "Unreadable — status UNKNOWN"
         if unknown_scan
@@ -1160,7 +1160,7 @@ def render_detail(
 
     if unknown_scan:
         status_chip = f'<span class="chip" style="background:{_GRADE_CSS["unscanned"]}">' + (
-            "UNKNOWN — scanned with a newer engine, grading scale not settled</span>"
+            "UNKNOWN — made with an engine version this grading scale does not cover</span>"
             if newer_engine_scan
             else "UNKNOWN — stored evidence unreadable</span>"
         )
@@ -1250,8 +1250,8 @@ def render_detail(
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
             'border-left:3px solid #8b949e;padding-left:0.75rem">'
             + (
-                "<strong>UNKNOWN:</strong> the newest stored scan was made with a newer "
-                "engine whose grading scale is not settled yet. No grade, findings, or "
+                "<strong>UNKNOWN:</strong> the newest stored scan was made with an "
+                "engine version this grading scale does not cover. No grade, findings, or "
                 "provenance are served, and an older grade is not substituted."
                 if newer_engine_scan
                 else "<strong>UNKNOWN:</strong> the newest stored scan record could not be "
@@ -1382,7 +1382,8 @@ def render_detail(
         findings_table = (
             '<p style="color:#57606a;font-size:0.9rem">UNKNOWN — '
             + (
-                "the newest scan used a newer engine whose grading scale is not settled; "
+                "the newest scan was made with an engine version this grading scale "
+                "does not cover; "
                 if newer_engine_scan
                 else "stored finding evidence is unreadable; "
             )

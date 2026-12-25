@@ -16,6 +16,8 @@ import re
 from collections.abc import Iterable
 from typing import Protocol
 
+from mcp_trust.core.provenance import is_real_engine
+
 MAX_CALIBRATED_ENGINE_MAJOR = 2
 UNCALIBRATED_REASON = (
     "engine version is 3 or later, or not a clean release number; its grades are "
@@ -26,16 +28,15 @@ UNCALIBRATED_REASON = (
 _CLEAN_RELEASE = re.compile(r"(\d+)(?:\.\d+){0,2}")
 
 
-GRADED_ENGINE_NAME = "mcpaudit"
-
-
 def is_uncalibrated_engine(engine_name: object, version: object) -> bool:
     """True for an mcp-audits (``mcpaudit``) scan whose version is not a calibrated release.
 
     Other engines (the imported trust cards, the stub) have their own rubric and
     are not judged by this one.
     """
-    if engine_name != GRADED_ENGINE_NAME:
+    if not isinstance(engine_name, str):
+        return True
+    if not is_real_engine(engine_name):
         return False
     if not isinstance(version, str):
         return True
