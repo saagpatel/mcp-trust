@@ -1,13 +1,13 @@
 {
-  "aimsise-color-engine-mcp": "color-engine-mcp",
-  "archerkattri-mathlas": "mathlas-mcp",
-  "clouatre-labs-math-mcp-learning-server": "math-mcp-learning-server",
-  "cyanheads-calculator-mcp-server": "calculator-mcp-server",
-  "daedalus-mcp-hashlib": "mcp-hashlib",
-  "nanocalcs-calculators": "nanocalcs-mcp",
-  "nolindnaidoo-regex-le": "regex-le-mcp",
-  "ryudi84-regex-lab": "regex-lab-mcp",
-  "samueldharshi-proofmark-hash": "proofmark-hash",
-  "socraticstatic-chart-color-audit": "chart-color-audit mcp",
-  "vince-gonzalez-colorblind": "colorblind-mcp"
+  "aimsise-color-engine-mcp": {"start": "color-engine-mcp", "answers_depend_on": {"culori": "4.0.2"}},
+  "archerkattri-mathlas": {"start": "mathlas-mcp", "answers_depend_on": {"mpmath": "1.3.0", "sympy": "1.14.0"}},
+  "clouatre-labs-math-mcp-learning-server": {"start": "math-mcp-learning-server", "answers_depend_on": {"numpy": "2.5.5"}},
+  "cyanheads-calculator-mcp-server": {"start": "calculator-mcp-server", "answers_depend_on": {"mathjs": "15.3.0"}},
+  "daedalus-mcp-hashlib": {"start": "mcp-hashlib", "answers_depend_on": {}},
+  "nanocalcs-calculators": {"start": "nanocalcs-mcp", "answers_depend_on": {}},
+  "nolindnaidoo-regex-le": {"start": "regex-le-mcp", "answers_depend_on": {}},
+  "ryudi84-regex-lab": {"start": "regex-lab-mcp", "answers_depend_on": {}},
+  "samueldharshi-proofmark-hash": {"start": "proofmark-hash", "answers_depend_on": {}},
+  "socraticstatic-chart-color-audit": {"start": "chart-color-audit mcp", "answers_depend_on": {"culori": "4.0.2"}},
+  "vince-gonzalez-colorblind": {"start": "colorblind-mcp", "answers_depend_on": {"opticquiz-cvd": "1.1.0"}}
 }

@@ -20,13 +20,17 @@ IMAGES = ROOT / "correctness" / "images"
 QUESTIONS = ROOT / "correctness" / "questions"
 
 
+def servers() -> dict[str, dict[str, Any]]:
+    """How each server starts, and the pinned libraries that its answers depend on."""
+    return json.loads((IMAGES / "start.json").read_text(encoding="utf-8"))
+
+
 def package_label(questions: dict[str, Any]) -> str:
     return "{registry}:{package}@{version}".format(**questions)
 
 
 def build_command(slug: str, questions: dict[str, Any], id_file: Path) -> list[str]:
     """The ``docker build`` command for one server. Only the build has a network."""
-    start = json.loads((IMAGES / "start.json").read_text(encoding="utf-8"))[slug]
     return [
         "docker",
         "build",
@@ -35,7 +39,7 @@ def build_command(slug: str, questions: dict[str, Any], id_file: Path) -> list[s
         "--build-arg",
         f"PACKAGE={package_label(questions)}",
         "--build-arg",
-        f"START={start}",
+        f"START={servers()[slug]['start']}",
         "--iidfile",
         str(id_file),
         str(IMAGES / slug),
@@ -76,6 +80,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"no questions for {sorted(unknown)}")
     out.mkdir(parents=True)
     prove_no_way_out(exam, out)
+    libraries = {slug: servers()[slug]["answers_depend_on"] for slug in slugs}
+    (out / "libraries.json").write_text(json.dumps(libraries, indent=2) + "\n", encoding="utf-8")
     unfinished = []
     for slug in slugs:
         path, id_file = QUESTIONS / f"{slug}.json", out / f"{slug}.id"

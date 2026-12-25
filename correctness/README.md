@@ -41,4 +41,6 @@ in [mcp-kit](https://github.com/saagpatel/mcp-kit).
 server and runs every questions file twice, always in containers without a network. It
 needs a running Docker. It first shows with a homemade server that the container is
 closed, and stops when it cannot. `images/` holds the pinned versions and hashes. Building
-runs no code of the examined packages.
+runs no code of the examined packages. `images/start.json` names the libraries that
+the answers depend on, such as mathjs or culori, with their pinned versions. The math
+server is installed with its `scientific` extra, which its matrix tools need.

@@ -20,8 +20,7 @@ def _questions(slug: str) -> dict[str, Any]:
 
 def test_every_questions_file_has_an_image() -> None:
     folders = {path.name for path in exam.IMAGES.iterdir() if path.is_dir()}
-    start = json.loads((exam.IMAGES / "start.json").read_text(encoding="utf-8"))
-    assert set(FILES) == folders == set(start)
+    assert set(FILES) == folders == set(exam.servers())
 
 
 @pytest.mark.parametrize("slug", FILES)
@@ -44,6 +43,29 @@ def test_the_image_holds_exactly_the_examined_version(slug: str) -> None:
         pinned = re.findall(r"^[a-z0-9].*$", text, re.M)
         assert all("==" in line and line.endswith("\\") for line in pinned)
         assert text.count("--hash=sha256:") >= len(pinned)
+
+
+@pytest.mark.parametrize("slug", FILES)
+def test_the_libraries_behind_the_answers_are_pinned(slug: str) -> None:
+    libraries = exam.servers()[slug]["answers_depend_on"]
+    folder = exam.IMAGES / slug
+    if _questions(slug)["registry"] == "npm":
+        lock = json.loads((folder / "npm-lock.json").read_text(encoding="utf-8"))["packages"]
+        found = {
+            (name, entry["version"])
+            for name in ("mathjs", "culori", "opticquiz-cvd")
+            for place, entry in lock.items()
+            if place.endswith(f"node_modules/{name}")
+        }
+    else:
+        text = (folder / "requirements.txt").read_text(encoding="utf-8")
+        found = set(re.findall(r"^(numpy|mpmath|sympy)==(\S+) ", text, re.M))
+        found = {item for item in found if item[0] in libraries}
+    assert found == set(libraries.items())
+
+
+def test_the_math_server_has_what_its_matrix_tools_need() -> None:
+    assert "numpy" in exam.servers()["clouatre-labs-math-mcp-learning-server"]["answers_depend_on"]
 
 
 @pytest.mark.parametrize("slug", FILES)
