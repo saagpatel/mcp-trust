@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,7 +80,11 @@ def test_results_add_a_column_and_a_page_and_change_nothing_else(
     index = shown["index.html"]
     assert "11 of 12<br><small>version 1.0.0, 2026-12-24</small>" in index
     assert index.count(">not tested<") == len(ServerRepository(catalog).list()) - 1
-    assert index.count("</th>") == plain["index.html"].count("</th>") + 1
+    # Without the new cells, the catalog is the same page: every grade is untouched.
+    index, heads = re.subn(r'<th><a href="/ui/right-answers">Right answers</a></th>', "", index)
+    index, cells = re.subn(r'<td style="[^"]*">(?:not tested|11 of 12<br>.*?)</td>', "", index)
+    assert (heads, cells) == (1, len(ServerRepository(catalog).list()))
+    assert index == plain["index.html"]
 
 
 def test_a_masked_server_shows_no_result(catalog: Any, tmp_path: Path) -> None:
@@ -113,6 +118,7 @@ def test_the_live_app_matches_the_static_site(catalog: Any) -> None:
 def test_the_page_says_so_when_nothing_was_wrong() -> None:
     clean = render_right_answers(parse_right_answers([_entry(right=12, wrong=0)]))
     assert "No wrong answer was found.</p>" in clean
+    assert "What the exam cannot see" in clean
     silent = render_right_answers(parse_right_answers([_entry(right=10, wrong=0, no_answer=2)]))
     assert "No wrong answer was found. 2 got no usable answer." in silent
     assert "<b>" not in render_right_answers(parse_right_answers([_entry(package="<b>")]))

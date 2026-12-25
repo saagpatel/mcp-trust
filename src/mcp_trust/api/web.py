@@ -839,19 +839,34 @@ def render_right_answers(right_answers: Mapping[str, RightAnswers]) -> str:
         "form that could not be read. It counts as asked.",
         "Where the server's documentation allows another fair answer, the question is thrown "
         "out and does not count.",
-        "The result holds for these questions, this version and this date. It does not show "
-        "that other answers are right, and it never changes a danger grade.",
+        "The result never changes a danger grade.",
     )
+    limits = (
+        "Other answers. The result holds for these questions, this version and this date.",
+        "Tools without a provable answer. A server can have many tools that were not asked.",
+        "Small differences. A number counts as right within the precision that the server's "
+        "documentation gives.",
+        "A mistake that both sources of an expected answer share.",
+        "Whether a server is safe, or how it behaves with a network, an account or a full disk.",
+    )
+
+    def card(title: str, lines: tuple[str, ...]) -> str:
+        items = "".join(f"<li>{escape(line)}</li>" for line in lines)
+        return (
+            '<div class="card"><h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
+            f"{title}</h2>"
+            '<ul style="font-size:0.875rem;padding-left:1.1rem;display:grid;gap:0.4rem">'
+            f"{items}</ul></div>"
+        )
+
     body = (
         "<main>"
         '<p><a href="/">← Back to catalog</a></p>'
         '<h1 class="page-title" style="margin-top:1rem">Right answers</h1>'
         f'<p class="page-subtitle">{escape(finding)}</p>'
         f"{table}"
-        '<div class="card"><h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
-        "How it works</h2>"
-        '<ul style="font-size:0.875rem;padding-left:1.1rem;display:grid;gap:0.4rem">'
-        f"{''.join(f'<li>{escape(rule)}</li>' for rule in rules)}</ul></div>"
+        f"{card('What the exam cannot see', limits)}"
+        f"{card('How it works', rules)}"
         "</main>"
     )
     return _page("MCP Trust — Right Answers", body)
