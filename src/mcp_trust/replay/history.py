@@ -195,8 +195,8 @@ def build_lives(
             kept_listed = unusable = False
             for row in deleted:
                 stamp = parse_time(row.get("status_changed"))
-                if stamp is not None and as_of < stamp <= limit:
-                    kept_listed = True  # deleted while the read was running: listed at its start
+                if stamp is not None and stamp > as_of:
+                    kept_listed = True  # deleted after the read began: listed at its start
                     break
                 recorded = _usable(stamp, as_of)
                 fallback = _usable(parse_time(row.get("updated")), as_of)
