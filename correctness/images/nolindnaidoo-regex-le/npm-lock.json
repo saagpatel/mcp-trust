@@ -1,0 +1,24 @@
+{
+  "name": "nolindnaidoo-regex-le",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "regex-le-mcp": "2.6.0"
+      }
+    },
+    "node_modules/regex-le-mcp": {
+      "version": "2.6.0",
+      "resolved": "https://registry.npmjs.org/regex-le-mcp/-/regex-le-mcp-2.6.0.tgz",
+      "integrity": "sha512-N1QYPBYeFOY4LCmxtRLGzM63Kzr5UVUKLBbB9ONSjw7KsABqoHT2/JbdIvodsy1Gem3y8v4GG4c6R3czIGEMkg==",
+      "license": "MIT",
+      "bin": {
+        "regex-le-mcp": "server.js"
+      },
+      "engines": {
+        "node": ">=20"
+      }
+    }
+  }
+}
