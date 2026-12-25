@@ -1668,6 +1668,14 @@ def render_methodology(*, history_totals: HistoryTotals | None = None) -> str:
         "network mode. Scans never use real credentials; where a server requires "
         "environment variables, at most inert placeholder values are used."
         "</p>"
+        '<p style="font-size:0.875rem;color:#24292f;line-height:1.7">'
+        "The grade uses tool names, descriptions, input schemas and annotations. "
+        "Output schemas, a tool's separate title, prompts and resources are not scored. "
+        "From engine 3 on, MCP Trust also gives the engine the names in a tool's input "
+        "schema that the engine does not read itself, so a score can be higher than the "
+        "engine's own. A dangerous name in an unused definition or in example data "
+        "counts, too."
+        "</p>"
         "</div>"
         '<div class="card">'
         '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.5rem">'
