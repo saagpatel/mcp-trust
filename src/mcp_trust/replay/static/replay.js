@@ -160,7 +160,10 @@
       const label = t.last ? `Other publishers (${fmt(H.other_publishers[k])}), together` : t.name;
       if (t.shown !== label) {
         t.shown = label;
-        if (t.last) t.label.textContent = label;
+        if (t.last) {
+          t.label.textContent = label;
+          t.label.title = label;
+        }
       }
       t.tr.className = i === selected ? 'sel' : '';
       for (const cell of t.cells) {
