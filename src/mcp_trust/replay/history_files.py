@@ -15,6 +15,7 @@ nothing deletes them.
 
 from __future__ import annotations
 
+import errno
 import glob
 import json
 import os
@@ -98,8 +99,8 @@ _WORKING = re.compile(r".+\.building-(\d+)-\d+")
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
+    except (ProcessLookupError, OverflowError, ValueError):
+        return False  # no such process (a number too large for a pid is no process either)
     except OSError:
         return True  # exists but is not ours to signal
     return True
@@ -162,12 +163,18 @@ def write_history(
             os.chmod(sibling, mode & 0o7777)
         try:
             os.rename(sibling, out_dir)  # refuses a folder that is not empty
-        except OSError:
+        except OSError as exc:
+            if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+                raise  # any other failure is reported as it is
             raise HistoryError(
                 "the output folder was filled meanwhile; nothing was replaced"
             ) from None
         _fsync_dir(out_dir.parent)
     except BaseException:
+        try:
+            os.chmod(sibling, 0o700)  # it may carry the output's mode; make it removable
+        except OSError:
+            pass
         shutil.rmtree(sibling, ignore_errors=True)
         raise
     return history
