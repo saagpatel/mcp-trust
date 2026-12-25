@@ -153,6 +153,29 @@ def test_next_weekly_run_starts_over_and_leaves_an_unfinished_folder_alone(
     assert len(done) == 1 and len(read_run(done[0]).rows) == len(SECOND)
 
 
+def test_a_short_read_is_not_compared_and_the_old_copy_stays_the_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    servers = [entry(f"a/s{i:03}") for i in range(300)]
+
+    def cut(url: str) -> Any:
+        page = fake(servers)(url)
+        return {"servers": [], "metadata": {"count": 0}} if "cursor=c40" in url else page
+
+    assert weekly(tmp_path, servers, T1) == 0
+    (first,) = tmp_path.glob("registry-*")
+    stop = {"registry_url": REG, "pause": 0, "sleep": lambda _s: None}
+    assert run_weekly(tmp_path, [CHECK], fetch=cut, now=at(T2), **stop) == 3
+    out = capsys.readouterr().out
+    assert f"220 of the 300 names in {first.name} are gone" in out and "nothing was compared" in out
+    assert not list(tmp_path.glob("changes-*"))
+    assert previous_complete(tmp_path, "registry-9999") == first
+    # Three of 300 names is still one percent.
+    assert weekly(tmp_path, servers[3:], "2026-02-12T00:00:00+00:00") == 0
+    (note,) = tmp_path.glob("changes-*")
+    assert "2026-01-15T00:00:00Z" in note.read_text(encoding="utf-8")
+
+
 def test_weekly_deletes_nothing_it_did_not_make(tmp_path: Path) -> None:
     foreign = tmp_path / "history-latest"
     foreign.mkdir()

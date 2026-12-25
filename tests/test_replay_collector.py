@@ -56,7 +56,10 @@ class Pages:
         self.urls.append(url)
         query = parse_qs(urlsplit(url).query)
         index = int(query["cursor"][0].removeprefix("c")) if "cursor" in query else 0
-        body: dict[str, Any] = {"servers": self.pages[index], "metadata": {"count": 1}}
+        body: dict[str, Any] = {
+            "servers": self.pages[index],
+            "metadata": {"count": len(self.pages[index])},
+        }
         if index + 1 < len(self.pages):
             body["metadata"]["nextCursor"] = f"c{index + 1}"
         return body
@@ -374,3 +377,22 @@ def test_cli_reports_file_system_errors_briefly(
     assert cli.main(["collect", "--dir", str(afile)]) == 5
     err = capsys.readouterr().err
     assert "Traceback" not in err and "cannot use" in err
+
+
+@pytest.mark.parametrize("count", [0, 2, 100, True, "1", 1.0])
+def test_a_page_with_another_count_than_it_says_ends_the_read(tmp_path: Path, count: Any) -> None:
+    page = {"servers": [entry("a/b")], "metadata": {"count": count}}
+    out = run(tmp_path, lambda url: page)
+    assert not out.complete and f"says it has {count!r} entries and has 1" in out.reason
+    # The count is optional in the registry API.
+    assert run(tmp_path, lambda url: {**page, "metadata": {"count": None}}).complete
+
+
+def test_a_copy_from_another_registry_is_no_measure(tmp_path: Path) -> None:
+    def read(name: str, url: str) -> Any:
+        page = {"servers": [entry(name)], "metadata": {}}
+        return collect(tmp_path, fetch=lambda _u: page, registry_url=url, pause=0)
+
+    assert read("a/one", REG).complete
+    assert read("a/two", "https://other.example.test").complete
+    assert not read("a/three", REG).complete
