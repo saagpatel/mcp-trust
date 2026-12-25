@@ -165,3 +165,28 @@ def test_previous_complete_ignores_reads_in_an_older_format(tmp_path: Path) -> N
     meta["schema"] = 2
     meta_path.write_text(json.dumps(meta))
     assert previous_complete(tmp_path, "registry-9999") is None
+
+
+def test_the_page_command_builds_the_comparison_from_the_read_and_refuses_bad_input(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "registry_history_cli3", Path(__file__).parents[1] / "scripts" / "registry_history.py"
+    )
+    assert spec and spec.loader
+    cli = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cli)
+    cli.CHECKS = (CHECK,)
+    assert weekly(tmp_path, SECOND, T2) == 0
+    run_dir = sorted(tmp_path.glob("registry-*"))[-1]
+    site = tmp_path / "site"
+    code = cli.main(
+        ["page", "--data", str(run_dir / "history"), "--run", str(run_dir), "--out", str(site)]
+    )
+    assert code == 0
+    html = (site / "boom" / "index.html").read_text()
+    assert "unit not confirmed" in html and "distinct server names" in html
+    assert cli.main(["page", "--data", str(run_dir / "history"), "--out", str(site)]) == 5
+    assert "already exists" in capsys.readouterr().err

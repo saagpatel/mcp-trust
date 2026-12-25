@@ -145,16 +145,22 @@ def comparison_payload(results: list[Result]) -> list[dict[str, Any]]:
     ]
 
 
-def publish_outputs(
-    run: Run, out_dir: Path, checks: list[Check], *, with_rows: bool = True
-) -> dict[str, Any]:
-    """History, row files and the check results for one complete read, written in one step."""
+def compare_each(run: Run, checks: list[Check]) -> list[Result]:
+    """Every check that falls inside the read; one that does not is left out, not fatal."""
     results: list[Result] = []
     for check in checks:
         try:
             results.extend(compare(run.rows, run.meta, [check]))
         except HistoryError:
             continue
+    return results
+
+
+def publish_outputs(
+    run: Run, out_dir: Path, checks: list[Check], *, with_rows: bool = True
+) -> dict[str, Any]:
+    """History, row files and the check results for one complete read, written in one step."""
+    results = compare_each(run, checks)
     return write_history(
         run.rows,
         run.meta,
