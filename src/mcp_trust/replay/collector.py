@@ -11,7 +11,8 @@ Each run has its own folder under the lock and never writes over an older one. T
 data file is finished and renamed first; the metadata that says "complete" is
 written last. A folder without that metadata is not a snapshot. A read counts as
 complete only when the registry returns a last page with no next cursor, every page has
-as many entries as it says, and nearly all names and versions of the last usable copy are there.
+as many entries as it says, nearly all names and versions have a usable publish time, and nearly
+all names and versions of the last usable copy are there.
 
 Publisher and server names are text from strangers. They are stored as data.
 """
@@ -40,7 +41,7 @@ from mcp_trust.replay.fetcher import (
     Transient,
     http_fetcher,
 )
-from mcp_trust.replay.history import read_started
+from mcp_trust.replay.history import has_publish_time, read_started
 from mcp_trust.replay.snapshot import DATA_NAME, META_NAME, SCHEMA, Run, read_run, to_record
 
 PAGE_LIMIT = 100
@@ -51,8 +52,12 @@ BACKOFF_CAP = 60.0
 SKIP_LIMIT = 0.01
 # Deleted servers stay in the list with a status, so names and versions normally stay.
 LOST_LIMIT = 0.01
+# A history leaves out names without a usable publish time, so they would look like names that
+# left. Chosen to match the limits above; a real read of 405,445 versions lacked none.
+UNDATED_LIMIT = 0.01
 # The rows while they are read. A stopped read leaves this file or nothing.
 PART_NAME = DATA_NAME + ".part"
+FINDER_NAME = ".DS_Store"  # macOS adds it to a folder that someone opened.
 # Older folders can have a number at the end. New ones have none.
 RUN_NAME = re.compile(r"registry-\d{8}T\d{6}Z(?:-\d+)?")
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
@@ -147,7 +152,7 @@ def unfinished_runs(out_dir: Path) -> list[Path]:
         try:
             if not stat.S_ISDIR(os.lstat(folder).st_mode):
                 continue
-            present = set(os.listdir(folder))
+            present = set(os.listdir(folder)) - {FINDER_NAME}
         except OSError:
             continue
         if present <= {PART_NAME}:
@@ -190,11 +195,13 @@ def _start_of_copy(folder: Path, source: str) -> datetime | None:
     """
     ours = RUN_NAME.fullmatch(folder.name)
     try:
-        present = set(os.listdir(folder))
+        present = set(os.listdir(folder)) - {FINDER_NAME}
     except OSError as exc:
         if isinstance(exc, NotADirectoryError) and not ours:
             return None
-        raise CollectError("it cannot be opened as a folder") from None
+        raise CollectError(
+            "it cannot be opened as a folder; fix its permissions, or move it away"
+        ) from None
     if present <= {PART_NAME} or not (ours or present & {META_NAME, DATA_NAME}):
         return None  # A stopped read, or a folder of something else.
     try:
@@ -261,6 +268,25 @@ def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
             f"fetched: {'; '.join(unusable)}. Move these to another folder and run again"
         )
     return Baseline()
+
+
+def too_undated(
+    versions: Collection[tuple[str, str]], dated: Collection[tuple[str, str]]
+) -> str | None:
+    """Why this read cannot count as complete, judged by its publish times, or None."""
+    for what, every, good in (
+        ("names", {name for name, _ in versions}, {name for name, _ in dated}),
+        ("versions", set(versions), set(dated)),
+    ):
+        missing = len(every - good)
+        if missing > UNDATED_LIMIT * len(every):
+            return (
+                f"{missing} of the {len(every)} {what} have no usable publish time (missing, "
+                "unreadable, before 2025 or in the future), and the history would leave them out; "
+                "check this Mac's clock and run again. If it stays, the registry may give dates "
+                "in another way now, and this check has to be changed before a read can count"
+            )
+    return None
 
 
 def too_short(baseline: Baseline, versions: Collection[tuple[str, str]]) -> str | None:
@@ -334,6 +360,7 @@ def _collect(
     cursor: str | None = None
     pages = rows = skipped = duplicates = empty_streak = 0
     fingerprints: dict[tuple[str, str], bytes] = {}
+    dated: set[tuple[str, str]] = set()
     reason = "page_cap"
     with gzip.open(part, "wt", encoding="utf-8", compresslevel=6) as data:
         while pages < max_pages:
@@ -370,6 +397,7 @@ def _collect(
                 if following in seen:
                     reason = "error: repeated cursor"
                     break
+            fetched_at = now()
             records = [r for e in servers if (r := to_record(e)) is not None]
             clash = False
             page_lines: list[str] = []
@@ -382,6 +410,8 @@ def _collect(
                 known = fingerprints.get(key, page_prints.get(key))
                 if known is None:
                     page_prints[key] = digest
+                    if has_publish_time(record, fetched_at):
+                        dated.add(key)
                     page_lines.append(line + "\n")
                 elif known == digest:
                     repeats += 1
@@ -413,7 +443,8 @@ def _collect(
     if reason == "end" and skipped > SKIP_LIMIT * (rows + skipped):
         reason = f"error: {skipped} of {rows + skipped} entries were unusable"
     if reason == "end":
-        if problem := too_short(baseline, fingerprints.keys()):
+        versions = fingerprints.keys()
+        if problem := too_undated(versions, dated) or too_short(baseline, versions):
             reason = f"error: {problem}"
     complete = reason == "end"
     with part.open("rb") as handle:

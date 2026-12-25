@@ -44,6 +44,14 @@ or when more than 1% of the names, or of the versions, in the newest earlier cop
 are gone. The registry keeps deleted servers in its list, so both normally stay. The earlier copy
 then remains the one to compare with.
 
+A read is also incomplete when more than 1% of its names, or of its versions, have no usable publish
+time: missing, unreadable, before 2025 or later than the moment the page was read. The history
+leaves such servers out, so the note would call them "names that left". The 1% is chosen to match
+the other limits. It leaves a normal read a lot of room: on December 25, 2026, none of 405,445
+versions and none of 108,435 names lacked a time. The `build` command prints how many times it could
+not use in a saved copy as `version_dates_ignored`. If the job stops on this, check this Mac's clock
+and run again.
+
 The earlier copy is chosen once, before anything is fetched. A copy is passed over only when its own
 `meta.json` says why: another registry, an older format or an incomplete read. Anything else that
 looks like a copy and cannot be used is named, and so is an entry that cannot be opened to look. If a

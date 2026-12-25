@@ -181,6 +181,70 @@ def test_a_short_read_is_not_compared_and_the_old_copy_stays_the_baseline(
     assert "2026-01-15T00:00:00Z" in note.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    "stamp", [None, "soon", "2026-01-10T00:00:00", "2024-12-31T00:00:00Z", "2099-01-01T00:00:00Z"]
+)
+def test_a_read_that_lost_its_publish_times_never_becomes_the_baseline(
+    stamp: str | None, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    servers = [entry(f"a/s{i:03}") for i in range(300)]
+    assert weekly(tmp_path, servers, T1) == 0
+    (first,) = tmp_path.glob("registry-*")
+
+    def undated(count: int) -> list[Any]:
+        changed = [entry(f"a/s{i:03}") for i in range(count)]
+        for server in changed:
+            if stamp is None:
+                del server["_meta"]
+            else:
+                (official,) = server["_meta"].values()
+                official["publishedAt"] = stamp
+        return changed + servers[count:]
+
+    for day, count in enumerate((4, 150, 300), start=5):
+        assert weekly(tmp_path, undated(count), f"2026-02-{day:02}T00:00:00+00:00") == 3
+        out = capsys.readouterr().out
+        assert f"{count} of the 300 names have no usable publish time" in out
+        assert "nothing was compared" in out
+        assert choose_baseline(tmp_path, LATER, REG).folder == first
+    assert len(list(tmp_path.glob("changes-*"))) == 1
+    # Three of 300 is still one percent.
+    assert weekly(tmp_path, undated(3), "2026-02-12T00:00:00+00:00") == 0
+
+
+def test_versions_without_a_publish_time_count_when_every_name_has_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    versions = [entry("a/one", f"1.0.{number:03}") for number in range(200)]
+    for version in versions[:3]:
+        del version["_meta"]
+    assert weekly(tmp_path, versions, T1) == 3
+    assert "3 of the 200 versions have no usable publish time" in capsys.readouterr().out
+    assert weekly(tmp_path, [*versions[2:], entry("a/one")], T2) == 0
+
+
+def test_a_publish_time_is_judged_by_when_its_page_was_read(tmp_path: Path) -> None:
+    # A read takes half an hour, and servers appear meanwhile.
+    moments = iter(["2026-01-09T23:50:00+00:00"])
+    outcome = collect(
+        tmp_path,
+        fetch=fake(FIRST),
+        registry_url=REG,
+        pause=0,
+        sleep=lambda _s: None,
+        now=lambda: datetime.fromisoformat(next(moments, "2026-01-10T00:20:00+00:00")),
+    )
+    assert outcome.complete, outcome.reason
+
+
+def test_a_look_into_a_stopped_read_with_the_finder_changes_nothing(tmp_path: Path) -> None:
+    stopped = tmp_path / "registry-20260101T000000Z"
+    stopped.mkdir()
+    (stopped / ".DS_Store").write_bytes(b"")
+    assert unfinished_runs(tmp_path) == [stopped]
+    assert weekly(tmp_path, FIRST, T1) == 0
+
+
 def test_weekly_deletes_nothing_it_did_not_make(tmp_path: Path) -> None:
     foreign = tmp_path / "history-latest"
     foreign.mkdir()
@@ -200,7 +264,7 @@ def test_a_copy_in_the_older_format_is_never_a_baseline(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     # A full copy and a short one that the old rules called complete.
-    _marked(read(tmp_path, SECOND, T1), schema=3)
+    _marked(read(tmp_path, FIRST, T1), schema=3)
     short = _marked(read(tmp_path, FIRST[:1], "2026-01-22T00:00:00+00:00"), schema=3)
     assert len(read_run(short).rows) == 1
     assert weekly(tmp_path, FIRST[:2], T2) == 0
@@ -395,7 +459,7 @@ def test_the_chosen_copy_must_stay_as_it_was(
 def test_a_damaged_only_copy_stops_the_job_until_it_is_moved_away(
     part: str, tmp_path: Path
 ) -> None:
-    only = read(tmp_path, SECOND, "2026-01-08T00:00:00+00:00")
+    only = read(tmp_path, FIRST, "2026-01-12T00:00:00+00:00")
     (only / part).write_bytes((only / part).read_bytes()[:-20])
     _refused(tmp_path, f"copy {only.name} could not be used")
     (tmp_path / "aside").mkdir()
@@ -496,7 +560,7 @@ def test_an_unreadable_newest_copy_falls_back_to_the_one_before(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert weekly(tmp_path, FIRST, T1) == 0
-    middle = read(tmp_path, SECOND, "2026-01-29T00:00:00+00:00")
+    middle = read(tmp_path, SECOND, "2026-02-04T00:00:00+00:00")
     (middle / "rows.jsonl.gz").write_bytes(b"damaged")
     assert weekly(tmp_path, SECOND, "2026-02-12T00:00:00+00:00") == 0
     out = capsys.readouterr().out
