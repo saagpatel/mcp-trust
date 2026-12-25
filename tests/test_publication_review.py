@@ -69,7 +69,7 @@ def _inputs() -> tuple[
             "mutation_performed": False,
         },
         "tool_versions": {
-            "mcp_audits": "2.7.0",
+            "mcp_audits": "3.0.0",
             "python": "3.11.15",
             "python_executable": "/fixture/python3.11",
         },
@@ -111,7 +111,7 @@ def _inputs() -> tuple[
             "proof_outcome": "scan_succeeded",
             "evidence_present": True,
             "engine_name": "mcpaudit",
-            "engine_version": "2.7.0",
+            "engine_version": "3.0.0",
             "sandbox": {
                 "MCP_TRUST_SANDBOX": "docker",
                 "MCP_TRUST_SANDBOX_IMAGE": image_id,
