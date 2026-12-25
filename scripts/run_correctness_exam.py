@@ -126,7 +126,7 @@ def check_kit(exam: Path) -> str:
 
     The runner is asked to judge with a loose pattern, which it must refuse (exit 2), and
     with a tolerance of 0.05, which it must accept. The command it then starts is ``false``,
-    so it says that nothing was tested (exit 3).
+    so it says that nothing was tested (exit 3). Its result must record how the reply is read.
     """
     question = {"id": "a", "tool": "a", "arguments": {}, "rule": "a", "sources": ["a", "b"]}
     text = {"from": "text", "pattern": "^(.+)$"}
@@ -134,7 +134,7 @@ def check_kit(exam: Path) -> str:
     wide = {"kind": "absolute", "value": 0.05, "source": "a"}
     number = {"read": {"from": "text", "as": "number"}, "expected": 14, "tolerance": wide}
     head = {"schema": "correctness-questions/1", "server": "a", "registry": "a", "package": "a"}
-    codes = []
+    codes, recorded = [], None
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "questions.json"
         for change in (loose, number):
@@ -145,9 +145,13 @@ def check_kit(exam: Path) -> str:
             codes.append(
                 run_to_the_end(command, stderr=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
             )
-    if codes != [2, 3]:
+        if (out := path.with_suffix(".out")).exists():
+            results = json.loads(out.read_text(encoding="utf-8"))["results"]
+            recorded = [result.get("read") for result in results]
+    if codes != [2, 3] or recorded != [number["read"]]:
         raise ExamError(
-            "this mcp-kit is too old for these questions; pull request 21 or later is needed"
+            "this mcp-kit is too old for these questions; it must record how a reply is read "
+            "(version 0.3.0 or later)"
         )
     git = ["git", "-C", str(exam)]
     changed = subprocess.run([*git, "status", "--porcelain"], capture_output=True, check=False)

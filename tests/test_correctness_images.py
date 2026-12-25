@@ -143,6 +143,11 @@ args = sys.argv
 questions = json.loads(pathlib.Path(args[args.index("--questions") + 1]).read_text())
 if questions["server"] == "a":
     loose = questions["questions"][0]["read"].get("pattern")
+    if not loose:
+        kept = {"read": questions["questions"][0]["read"]}
+        if (here / "forgets-read").exists():
+            kept = {}
+        pathlib.Path(args[args.index("--out") + 1]).write_text(json.dumps({"results": [kept]}))
     sys.exit(0 if (here / "old-kit").exists() else 2 if loose else 3)
 seen = []
 def stop(*_):
@@ -192,15 +197,19 @@ def test_a_whole_exam_records_the_runner_and_the_libraries(stand_ins: Path) -> N
     assert _main(stand_ins) == 1
 
 
+TOO_OLD = (
+    "this mcp-kit is too old for these questions; it must record how a reply is read "
+    "(version 0.3.0 or later)"
+)
+
+
 @pytest.mark.parametrize(
     ("trouble", "line"),
     [
         ("docker-off", "Docker does not answer. Start it and try again."),
         ("no-build", "the image of the homemade server did not build"),
-        (
-            "old-kit",
-            "this mcp-kit is too old for these questions; pull request 21 or later is needed",
-        ),
+        ("old-kit", TOO_OLD),
+        ("forgets-read", TOO_OLD),
         ("changed", "the mcp-kit checkout must be a git checkout without changes"),
     ],
 )

@@ -165,6 +165,7 @@ def test_malformed_results_are_an_error(loaded: Any) -> None:
 def _asked() -> dict[str, Any]:
     copied = {"tool": "t", "arguments": {"a": 1}, "rule": "r"}
     judged = {"expected": 1, "tolerance": {"kind": "exact"}, "sources": ["a", "b"]}
+    judged["read"] = {"from": "text", "as": "number"}
     questions = [{"id": f"q{i}", **copied, **judged} for i in range(12)]
     questions.append({"id": "out", **copied, "thrown_out": "unclear"})
     about = {"server": "s", "registry": "pypi", "package": "mcp-server-time", "version": "1.0.0"}
@@ -175,7 +176,7 @@ def _run(minute: int, **verdicts: str) -> dict[str, Any]:
     asked, results = _asked(), []
     for question in asked.pop("questions"):
         verdict = "thrown out" if "thrown_out" in question else "right"
-        empty = {"expected": None, "tolerance": None, "sources": []}
+        empty = {"expected": None, "tolerance": None, "sources": [], "read": None}
         results.append({**empty, **question, "verdict": verdicts.get(question["id"], verdict)})
     found = [result["verdict"] for result in results]
     totals = {
@@ -232,6 +233,8 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
         (_changed(("results",), []), "exactly the questions"),
         (_changed(("results", 0, "arguments"), {"a": 2}), "q0: the run asked something else"),
         (_changed(("results", 0, "expected"), 2), "q0: the run asked something else"),
+        (_changed(("results", 0, "read"), {"from": "json"}), "q0: the run asked something else"),
+        (_changed(("results", 0, "read"), None), "q0: the run asked something else"),
         (_changed(("totals", "right"), 13), "totals"),
         (_run(2, q1="not tested"), "q1: was not asked"),
         (_run(2, q1="thrown out"), "q1: thrown out in only one"),
