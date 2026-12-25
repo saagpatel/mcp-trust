@@ -29,8 +29,9 @@ META = {
     "pages": 3,
     "rows": 1,
 }
-AS_OF = parse_time(META["started_at"])
-assert AS_OF is not None
+_started = parse_time(META["started_at"])
+assert _started is not None
+AS_OF: datetime = _started
 
 
 def row(
