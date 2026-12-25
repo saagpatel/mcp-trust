@@ -152,9 +152,15 @@ def test_odd_dates_are_set_aside_and_counted() -> None:
     assert history(rows)["notes"]["departure_before_birth_set_to_birth"] == 1
 
 
-def test_future_deletion_time_falls_back_then_is_set_aside() -> None:
-    rows = [row("a/x", "2026-01-01T00:00:00Z", status="deleted", changed="2030-01-01T00:00:00Z")]
-    assert build_lives(rows, AS_OF).lives == []
+def test_any_deletion_stamped_after_the_read_began_keeps_the_server_listed() -> None:
+    rows = [
+        row("a/far", "2026-01-01T00:00:00Z", status="deleted", changed="2030-01-01T00:00:00Z"),
+        row("a/just", "2026-01-01T00:00:00Z", status="deleted", changed="2026-03-04T12:20:00.4Z"),
+        row("a/ok", "2026-01-01T00:00:00Z"),
+    ]
+    h = build_history(rows, META)  # the read ended 12:20:00
+    assert h["listed_at_read"] == 3 and h["servers"] == 3
+    assert h["notes"]["deletions_after_read_start_kept_listed"] == 2
 
 
 def test_missing_status_counts_as_listed_with_a_note() -> None:

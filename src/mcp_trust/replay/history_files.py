@@ -1,12 +1,16 @@
 """Row files and the atomic write of a history folder.
 
-A history is written into a new sibling folder, ``<out>.building-<pid>-<n>``, and renamed into
-place at the end, so a failure partway leaves no half-written output. Every file and both
-folders are flushed before the rename. An output folder that exists and is not empty is
-refused: nothing already there is ever replaced. An empty one is filled in place (history.json
-last), so it keeps its permission bits. The only thing removed on a failure
-this run survives is the sibling folder it created. A run that is killed leaves its sibling
-folder behind; ``leftover_working_folders`` names such folders and nothing deletes them.
+What is renamed: the whole working folder ``<out>.building-<pid>-<n>``, made next to the output
+and written completely first (every file and folder flushed), is renamed onto the output in
+one step. If the output exists it must be an empty folder (not a link, not the current folder):
+the rename then replaces it, and the working folder first gets that folder's permission bits.
+The rename refuses a folder that is not empty, so a file that appears there meanwhile is never
+replaced or lost, and two runs cannot mix their histories.
+
+What is ever removed: only the working folder this run created, and only when this run fails.
+Nothing already in the output is touched. A run that is killed leaves its working folder behind;
+``leftover_working_folders`` names such folders (exact name, owner process not running) and
+nothing deletes them.
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import shutil
 from bisect import bisect_left
 from datetime import datetime
@@ -87,38 +92,35 @@ def _new_sibling(out_dir: Path) -> Path:
     raise HistoryError("could not allocate a working folder")
 
 
-def leftover_working_folders(out_dir: Path) -> list[Path]:
-    """Working folders a killed run left next to ``out_dir``. Named for the user, never deleted."""
-    out_dir = Path(os.path.abspath(out_dir))
+_WORKING = re.compile(r".+\.building-(\d+)-\d+")
+
+
+def _alive(pid: int) -> bool:
     try:
-        return sorted(
-            p
-            for p in out_dir.parent.glob(glob.escape(out_dir.name) + ".building-*")
-            if p.is_dir() and not p.is_symlink()
-        )
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True  # exists but is not ours to signal
+    return True
+
+
+def leftover_working_folders(out_dir: Path) -> list[Path]:
+    """Working folders a killed run left next to ``out_dir``. Named for the user, never deleted.
+
+    Only the exact pattern ``<out name>.building-<digits>-<digits>`` counts, and a folder whose
+    process is still running is not a leftover.
+    """
+    out_dir = Path(os.path.abspath(out_dir))
+    found: list[Path] = []
+    try:
+        for p in sorted(out_dir.parent.glob(glob.escape(out_dir.name) + ".building-*")):
+            m = _WORKING.fullmatch(p.name)
+            if m and p.is_dir() and not p.is_symlink() and not _alive(int(m.group(1))):
+                found.append(p)
     except OSError:
         return []
-
-
-def _fill_empty(sibling: Path, out_dir: Path) -> None:
-    """Move the finished files into an existing empty folder, history.json last.
-
-    The folder itself stays, so its permission bits survive and a relative ``.`` keeps working.
-    If a move fails, the files already moved (ours) are removed again.
-    """
-    if any(out_dir.iterdir()):
-        raise HistoryError("the output folder was filled by someone else meanwhile")
-    moved: list[Path] = []
-    try:
-        for child in sorted(sibling.iterdir(), key=lambda p: (p.name == "history.json", p.name)):
-            os.rename(child, out_dir / child.name)
-            moved.append(out_dir / child.name)
-    except BaseException:
-        for done in moved:
-            shutil.rmtree(done) if done.is_dir() else done.unlink()
-        raise
-    _fsync_dir(out_dir)
-    sibling.rmdir()
+    return found
 
 
 def write_history(
@@ -130,8 +132,13 @@ def write_history(
     comparison: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     out_dir = Path(os.path.abspath(out_dir))
-    if out_dir.exists() and (not out_dir.is_dir() or any(out_dir.iterdir())):
-        raise HistoryError("the output folder exists and is not empty; nothing was written")
+    if out_dir.is_symlink():
+        raise HistoryError("the output folder is a link; give a real folder")
+    if out_dir.exists():
+        if not out_dir.is_dir() or any(out_dir.iterdir()):
+            raise HistoryError("the output folder exists and is not empty; nothing was written")
+        if os.path.samefile(out_dir, os.getcwd()):
+            raise HistoryError("the output folder is the current folder; give a new folder name")
     history = build_history(rows, meta)
     mode = out_dir.stat().st_mode if out_dir.exists() else None  # None: out_dir is new
     sibling = _new_sibling(out_dir)
@@ -157,10 +164,14 @@ def write_history(
                 _write_synced(sibling / rel, text)
             _fsync_dir(sibling / "rows")
         _fsync_dir(sibling)
-        if mode is None:
-            os.rename(sibling, out_dir)
-        else:
-            _fill_empty(sibling, out_dir)
+        if mode is not None:
+            os.chmod(sibling, mode & 0o7777)
+        try:
+            os.rename(sibling, out_dir)  # refuses a folder that is not empty
+        except OSError:
+            raise HistoryError(
+                "the output folder was filled meanwhile; nothing was replaced"
+            ) from None
         _fsync_dir(out_dir.parent)
     except BaseException:
         shutil.rmtree(sibling, ignore_errors=True)

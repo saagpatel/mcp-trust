@@ -30,7 +30,7 @@ NOTE_LABELS = {
     "servers_published_during_the_read": "servers first published while the read was running, left out",
     "version_dates_during_the_read_ignored": "version dates from while the read was running, left out",
     "servers_listed_through_a_gap_with_every_version_deleted": "servers that came back after every version was deleted, counted as listed through the gap",
-    "deletions_after_read_start_kept_listed": "servers deleted while the read was running, kept as listed",
+    "deletions_after_read_start_kept_listed": "servers with a deletion time after the read began, kept as listed",
     "registry_entries_skipped_by_the_reader": "registry entries the reader could not use",
 }
 

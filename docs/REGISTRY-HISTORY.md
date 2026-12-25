@@ -23,9 +23,15 @@ and never compared. The next run starts from page one in a new folder.
 Exit codes: 0 done, 2 wrong command line, 3 incomplete read, 4 a compared date is outside the 3 percent tolerance
 (`compare`), 5 refused input or an unusable folder, 6 another read is running.
 
-A history is written into a new working folder and renamed into place at the end. An output
-folder that exists and is not empty is refused, so an older history is never replaced.
-Nothing here deletes anything the run did not create. The output says how many unfinished reads (folders with no
+A history is written completely into a working folder next to the output
+(`<out>.building-<pid>-<n>`), and that whole folder is renamed onto the output in one step. The
+output must not exist or must be an empty folder (not a link, not the current folder). The rename
+refuses a folder that is not empty, so a file that appears there meanwhile is never replaced and two
+runs cannot mix their histories. The only thing a run ever removes is its own working folder, and
+only when that run fails. A run that is killed leaves its working folder: `build` names such
+folders (exact name, owner process no longer running) so they can be deleted by hand.
+Nothing here deletes anything the run did not create.
+The output says how many unfinished reads (folders with no
 `meta.json`) can be deleted by hand. If the registry asks for a wait longer than a minute,
 the run stops as incomplete and says how long to wait. A run is marked incomplete when more
 than 1% of entries are unusable, or when the same server version shows up twice with
