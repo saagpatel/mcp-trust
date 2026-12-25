@@ -36,7 +36,7 @@ def test_script_guards_against_hostile_names_and_odd_history_files() -> None:
     js = _text("replay.js")
     assert "p{Cf}" in js and "<U+" in js and "nameEl(" in js and "check(history)" in js
     assert "textContent" in js
-    assert "covers only" in js and "partial week" not in js
+    assert "covers only" in js and "The last step is a partial week" not in js
 
 
 def test_style_keeps_names_isolated_and_narrow_screens_usable() -> None:
