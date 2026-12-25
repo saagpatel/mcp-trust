@@ -46,8 +46,10 @@ def build_data(snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     for s in snapshot["servers"]:
         if s["slug"] in withheld:
             raise PageDataError("a withheld entry is in the snapshot")
-        if s["evidence"]["tool_count"] < 1:
+        tools = s["evidence"]["tool_count"]
+        if isinstance(tools, bool) or not isinstance(tools, int) or tools < 1:
             raise PageDataError(f"{s['slug']} has no tools, so it was never tested")
+        published = fm._number(s["danger_score"], "published danger score", low=0.0, high=10.0)
         risk = bl.risk_from_server(s)
         entry = {
             "slug": s["slug"],
@@ -56,7 +58,7 @@ def build_data(snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
             "critical": risk.count(bl.Severity.CRITICAL) > 0,
             "tools": s["evidence"]["tool_count"],
             "published_grade": s["grade"],
-            "published_danger": s["danger_score"],
+            "published_danger": published,
         }
         if fm.letter(entry["dimensions"], entry["critical"], fm.default_weights()) != s["grade"]:
             raise PageDataError(f"{s['slug']} does not grade to its published letter")
@@ -165,7 +167,12 @@ def render(data: dict[str, Any]) -> str:
     scanner = ", ".join(f"MCPAudit {v}" for v in data["scanner"])
     style = _STYLE % {k: v for k, v in _GRADE_CSS.items() if k in "ABCDF"}
     never = [e for e in data["servers"] if e["steady"] == 1.0]
-    payload = json.dumps(data, sort_keys=True).replace("</", "<\\/")
+    payload = (
+        json.dumps(data, sort_keys=True)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+    )
     body = (
         f"<style>{style}</style><main>"
         '<h1 class="page-title">How firm are these grades?</h1>'
@@ -179,7 +186,8 @@ def render(data: dict[str, Any]) -> str:
         f'<div class="sliders">{_sliders(data["weights"])}</div>'
         '<p><button id="reset" type="button">Reset to published weights</button></p>'
         '<p id="zero-note" hidden>All weights are 0, so every score is 0 and every letter is A '
-        "by arithmetic. That says nothing about the servers.</p>"
+        "by arithmetic, except entries with a critical finding, which stay capped at D. "
+        "That says nothing about the servers.</p>"
         '<p id="live-status" role="status" aria-live="polite"></p>'
         "<noscript><p>Turn on JavaScript to move the sliders. The published letters and the "
         "bars below still show.</p></noscript>"
