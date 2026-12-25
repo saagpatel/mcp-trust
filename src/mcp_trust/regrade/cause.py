@@ -13,13 +13,16 @@ Rules the generator enforces:
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
 from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade.harness import NOT_TESTED
 
-_EPS = 0.005
+# July scores are stored with two decimals, harness scores with four.
+_EPS = 0.0051
+_LETTERS = frozenset({"A", "B", "C", "D", "F"})
 _DIM_NAMES = {
     "file_access": "file access",
     "network_access": "network access",
@@ -41,6 +44,9 @@ def entry_from_run(
 
 def entry_from_baseline(server: Mapping[str, Any]) -> dict[str, Any]:
     """An earlier-scan entry from the frozen July file. No findings list, no saved tools."""
+    tools = server.get("tool_count")
+    if isinstance(tools, bool) or not isinstance(tools, int) or tools < 1:
+        raise CauseError(f"{server['slug']}: an entry with no tools was never tested")
     return {
         "slug": server["slug"],
         "status": "graded",
@@ -70,7 +76,15 @@ def policy_reasons() -> dict[str, str]:
 
 
 def _graded(e: Mapping[str, Any] | None) -> bool:
-    return e is not None and e.get("status") == "graded"
+    if e is None or e.get("status") != "graded":
+        return False
+    score = e.get("danger_score")
+    return (
+        e.get("grade") in _LETTERS
+        and isinstance(score, int | float)
+        and not isinstance(score, bool)
+        and math.isfinite(score)
+    )
 
 
 def _dim_text(old: Mapping[str, Any], new: Mapping[str, Any]) -> str:
@@ -138,7 +152,19 @@ def explain(
         and new["input_sha256"] is not None
         and old["input_sha256"] != new["input_sha256"]
     )
-    if bridge is not None and _graded(bridge) and bridge["scanner_version"] == old_v:
+    if bridge is not None:
+        usable = (
+            _graded(bridge)
+            and bridge["scanner_version"] == old_v
+            and engine_changed
+            and new["input_sha256"] is not None
+            and bridge["input_sha256"] == new["input_sha256"]
+        )
+        if not usable:
+            raise CauseError(
+                f"{new['slug']}: the bridge must be the earlier scanner ({old_v}) graded on the "
+                "new tool list, and the scanner must have changed"
+            )
         parts = []
         if _differs(old, bridge):
             parts.append(_step(old, bridge, "The tool list changed"))
@@ -177,6 +203,10 @@ def row(
     bridge: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One table row. ``old`` is the earlier result, ``new`` the fresh one (or None)."""
+    if slug in bl.withheld_slugs():
+        raise CauseError("a withheld entry never appears in the table")
+    if _graded(new) and not isinstance(new.get("input_sha256"), str):
+        raise CauseError(f"{slug}: a fresh result must carry the hash of its saved tool list")
     base: dict[str, Any] = {
         "slug": slug,
         "old_letter": old["grade"] if _graded(old) else NOT_TESTED,
@@ -224,6 +254,10 @@ def build_table(
 
 
 def render_markdown(rows: list[dict[str, Any]]) -> str:
+    def cell(text: Any) -> str:
+        out = " ".join(str(text).split())
+        return out.replace("|", "\\|").replace("<", "&lt;").replace(">", "&gt;")
+
     def num(v: float | None) -> str:
         return "-" if v is None else f"{v:.2f}"
 
@@ -233,7 +267,7 @@ def render_markdown(rows: list[dict[str, Any]]) -> str:
     ]
     for r in rows:
         lines.append(
-            f"| {r['slug']} | {r['old_letter']} | {r['new_letter']} | {num(r['old_danger'])} "
-            f"| {num(r['new_danger'])} | {r['cause']} |"
+            f"| {cell(r['slug'])} | {cell(r['old_letter'])} | {cell(r['new_letter'])} "
+            f"| {num(r['old_danger'])} | {num(r['new_danger'])} | {cell(r['cause'])} |"
         )
     return "\n".join(lines) + "\n"

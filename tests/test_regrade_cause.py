@@ -19,7 +19,7 @@ NEVER_GRADED = {"made-up-never-ran", "made-up-no-tools"}
 
 
 def receipt(server: str) -> dict[str, Any]:
-    return json.loads((FIX / "receipts" / f"{server}.json").read_text(encoding="utf-8"))
+    return json.loads((FIX / "recorded" / f"{server}.json").read_text(encoding="utf-8"))
 
 
 def entry(server: str, label: str) -> dict[str, Any]:
@@ -75,6 +75,10 @@ def july_entries() -> dict[str, dict[str, Any]]:
     return {s["slug"]: cz.entry_from_baseline(s) for s in data["servers"]}
 
 
+def fresh(olds: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    return {k: {**copy.deepcopy(v), "input_sha256": "f" * 64} for k, v in olds.items()}
+
+
 def test_without_a_fresh_result_the_july_letter_is_never_shown_as_new() -> None:
     olds = july_entries()
     rows = cz.build_table(olds, {}, reasons=cz.policy_reasons())
@@ -94,9 +98,9 @@ def test_without_a_fresh_result_the_july_letter_is_never_shown_as_new() -> None:
 
 def test_unchanged_july_results_show_no_change_and_changed_ones_need_a_cause() -> None:
     olds = july_entries()
-    same = cz.build_table(olds, copy.deepcopy(olds))
+    same = cz.build_table(olds, fresh(olds))
     assert {r["cause"] for r in same} == {"No change."}
-    moved = copy.deepcopy(olds)
+    moved = fresh(olds)
     victim = "mcp-reference-time"
     moved[victim]["dimensions"]["file_access"] = 6.0
     moved[victim]["danger_score"] = 7.4
@@ -111,3 +115,59 @@ def test_unchanged_july_results_show_no_change_and_changed_ones_need_a_cause() -
 def test_policy_reasons_cover_the_nine_excluded_entries() -> None:
     reasons = cz.policy_reasons()
     assert len(reasons) == 9 and all(reasons.values())
+
+
+def test_withheld_entries_never_get_a_row() -> None:
+    old = entry("made-up-clock", "v2_7")
+    with pytest.raises(cz.CauseError, match="withheld"):
+        cz.row(old, old, slug=sorted(bl.withheld_slugs())[0])
+
+
+def test_a_bridge_that_does_not_match_is_an_error_not_ignored() -> None:
+    old = entry("made-up-clock", "v2_7")
+    new = entry("made-up-clock", "v3_0")
+    same_engine = {**old, "grade": "C", "danger_score": 4.5}
+    with pytest.raises(cz.CauseError, match="bridge"):
+        cz.explain(old, same_engine, old)
+    wrong_version = {**old, "scanner_version": "2.4.0"}
+    with pytest.raises(cz.CauseError, match="bridge"):
+        cz.explain(old, new, wrong_version)
+    other_list = {**old, "input_sha256": "0" * 64}
+    with pytest.raises(cz.CauseError, match="bridge"):
+        cz.explain(old, new, other_list)
+
+
+def test_a_rounded_score_is_not_a_change() -> None:
+    old = {**entry("made-up-reader", "v2_7"), "danger_score": 1.2, "scanner_version": "2.4.0"}
+    new = {**entry("made-up-reader", "v2_7"), "danger_score": 1.2004, "scanner_version": "2.4.0"}
+    assert cz.explain(old, new) == "No change."
+    old5 = {**old, "danger_score": 5.15}
+    new5 = {**new, "danger_score": 5.145}
+    assert cz.explain(old5, new5) == "No change."
+
+
+def test_unusable_results_are_not_tested_rows() -> None:
+    old = entry("made-up-clock", "v2_7")
+    for bad in (float("nan"), None, "3", True):
+        new = {**entry("made-up-clock", "v3_0"), "danger_score": bad}
+        r = cz.row(old, new, slug="made-up-clock")
+        assert r["new_letter"] == h.NOT_TESTED and r["changed"] is None
+    no_hash = {**entry("made-up-clock", "v3_0"), "input_sha256": None}
+    with pytest.raises(cz.CauseError, match="hash"):
+        cz.row(old, no_hash, slug="made-up-clock")
+    with pytest.raises(cz.CauseError, match="no tools"):
+        cz.entry_from_baseline({"slug": "x", "tool_count": 0})
+
+
+def test_markdown_cells_cannot_forge_rows_or_html() -> None:
+    row = {
+        "slug": "a|b",
+        "old_letter": "B",
+        "new_letter": "A",
+        "old_danger": 2.1,
+        "new_danger": 0.0,
+        "cause": "x |\n| forged | F | A | 9.00 | 0.00 | <img src=x onerror=alert(1)>",
+    }
+    text = cz.render_markdown([row])
+    assert len(text.strip().split("\n")) == 3
+    assert "<img" not in text and "a\\|b" in text

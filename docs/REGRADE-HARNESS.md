@@ -54,7 +54,7 @@ The earlier letter is never shown as the new one.
    `scan_status`). No capture script exists yet; writing it is the first step.
 2. Run the harness on those files with `--old mcp-audits==2.7.0 --new
    mcp-audits==3.0.0` for the comparison, then build the table with the July
-   baseline as the earlier side and the 2.7.0 run on the new lists as the bridge.
+   baseline as the earlier side and the 2.4.0 run on the new lists as the bridge (the July scanner version).
 3. The five archived entries get a "not tested" row with the policy reason.
 
 Needs: the five pinned images from `docker/refresh` (a few GB each, about 20 to
