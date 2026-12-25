@@ -1,0 +1,90 @@
+"""Compare our count on a given instant with another tracker's published number.
+
+Only numbers the other tracker states are used, each with its instant and source.
+A read that is not marked complete is refused before any number is computed.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from mcp_trust.replay.history import (
+    HISTORY_FLOOR,
+    HistoryError,
+    Life,
+    build_lives,
+    count_at,
+    parse_time,
+)
+
+TOLERANCE = 0.03
+FALLBACK_LIMIT = 0.10
+
+
+@dataclass(frozen=True)
+class Check:
+    label: str
+    instant: datetime
+    expected: int
+    source: str
+
+
+@dataclass(frozen=True)
+class Result:
+    check: Check
+    ours: int
+    difference: float
+    within: bool
+    variants: dict[str, int]
+
+
+def _variants(lives: list[Life], rows: list[dict[str, Any]], moment: datetime) -> dict[str, int]:
+    """Other ways to count, shown beside the main one so a miss can be explained."""
+    out: dict[str, int] = {}
+    out["names, departures by recorded time only"] = count_at(
+        [
+            Life(x.name, x.birth, None if x.departure_estimated else x.departure, False, x.versions)
+            for x in lives
+        ],
+        moment,
+    )
+    out["names born, never removed"] = sum(1 for x in lives if x.birth <= moment)
+    published = 0
+    for row in rows:
+        when = parse_time(row.get("published"))
+        if when is not None and HISTORY_FLOOR <= when <= moment:
+            published += 1
+    out["versions published"] = published
+    return out
+
+
+def compare(rows: list[dict[str, Any]], meta: dict[str, Any], checks: list[Check]) -> list[Result]:
+    if meta.get("complete") is not True:
+        raise HistoryError("this read is not marked complete; it is never compared")
+    as_of = parse_time(meta.get("started_at"))
+    if as_of is None:
+        raise HistoryError("the read has no valid start time")
+    lives = build_lives(rows, as_of).lives
+    if not lives:
+        raise HistoryError("no server has a usable publish time")
+    first = min(x.birth for x in lives)
+    results: list[Result] = []
+    for check in checks:
+        if check.expected <= 0:
+            raise HistoryError("the number to compare with must be positive")
+        if not first <= check.instant <= as_of:
+            raise HistoryError(f"{check.label} falls outside the read")
+        ours = count_at(lives, check.instant)
+        difference = (ours - check.expected) / check.expected
+        results.append(
+            Result(
+                check,
+                ours,
+                difference,
+                abs(difference) <= TOLERANCE,
+                _variants(lives, rows, check.instant),
+            )
+        )
+    return results

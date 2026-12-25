@@ -1,0 +1,298 @@
+"""Weekly history of the public MCP server list, rebuilt from one complete read.
+
+Unit: one server name. A name is born at the earliest publish time of any of its
+versions. It leaves when every one of its versions has a deleted status; the time
+is the latest status change. Edits to an entry can be lost, and a rename looks
+like one name leaving and another arriving. Both are limits of the data.
+
+Frames are Sunday 00:00 UTC. A frame holds the count at that instant. The balance
+rule is exact for every pair of frames i < j::
+
+    count[j] == count[i] + sum(arrivals[i+1..j]) - sum(departures[i+1..j])
+
+where arrivals[k] are births in (frame[k-1], frame[k]] and departures[k] are
+departures in the same span. Frame 0 counts everything from the start of time.
+A last partial frame at the moment of the read keeps the history up to date.
+"""
+
+from __future__ import annotations
+
+import json
+from bisect import bisect_left
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+SCHEMA = 1
+HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
+TOP_PUBLISHERS = 200
+OTHERS = "(everyone else)"
+
+
+class HistoryError(ValueError):
+    """The rows cannot make a history."""
+
+
+def parse_time(value: object) -> datetime | None:
+    """A timezone-aware UTC time, or None for anything missing, naive or unreadable."""
+    if not isinstance(value, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(value.strip())
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    try:
+        return moment.astimezone(UTC)
+    except (OverflowError, ValueError):
+        return None
+
+
+def publisher_of(name: str) -> str:
+    return name.split("/", 1)[0]
+
+
+@dataclass(frozen=True)
+class Life:
+    name: str
+    birth: datetime
+    departure: datetime | None
+    departure_estimated: bool
+    versions: int
+
+
+@dataclass
+class Lives:
+    lives: list[Life]
+    notes: Counter[str] = field(default_factory=Counter)
+
+
+def _usable(moment: datetime | None, as_of: datetime) -> datetime | None:
+    if moment is None or moment < HISTORY_FLOOR or moment > as_of:
+        return None
+    return moment
+
+
+def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
+    """One life per server name; every row set aside is counted in ``notes``."""
+    latest: dict[tuple[str, str], dict[str, Any]] = {}
+    notes: Counter[str] = Counter()
+    for row in rows:
+        name, version = row.get("name"), row.get("version")
+        if not isinstance(name, str) or not name or not isinstance(version, str):
+            notes["rows_without_name_or_version"] += 1
+            continue
+        key = (name, version)
+        if key in latest:
+            notes["duplicate_versions"] += 1
+        latest[key] = row
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for (name, _version), row in sorted(latest.items()):
+        by_name.setdefault(name, []).append(row)
+    lives: list[Life] = []
+    for name, versions in by_name.items():
+        births: list[datetime] = []
+        for row in versions:
+            moment = _usable(parse_time(row.get("published")), as_of)
+            if moment is None:
+                notes["version_dates_ignored"] += 1
+            else:
+                births.append(moment)
+        if not births:
+            notes["servers_without_usable_publish_time"] += 1
+            continue
+        birth = min(births)
+        deleted = [r for r in versions if r.get("status") == "deleted"]
+        departure: datetime | None = None
+        estimated = False
+        if len(deleted) == len(versions):
+            times: list[datetime] = []
+            for row in deleted:
+                recorded = _usable(parse_time(row.get("status_changed")), as_of)
+                fallback = _usable(parse_time(row.get("updated")), as_of)
+                if recorded is not None:
+                    times.append(recorded)
+                elif fallback is not None:
+                    times.append(fallback)
+                    estimated = True
+                else:
+                    break
+            else:
+                departure = max(times)
+            if departure is None:
+                notes["deleted_servers_without_usable_time"] += 1
+                continue
+            if departure < birth:
+                notes["departure_before_birth_set_to_birth"] += 1
+                departure = birth
+            if estimated:
+                notes["departures_dated_by_update_time"] += 1
+        if any(r.get("status") is None for r in versions):
+            notes["versions_without_status_counted_as_listed"] += 1
+        lives.append(Life(name, birth, departure, estimated, len(versions)))
+    return Lives(lives, notes)
+
+
+def frame_times(first: datetime, as_of: datetime) -> list[tuple[datetime, bool]]:
+    """Sunday 00:00 UTC boundaries from the first birth, then a partial frame at ``as_of``."""
+    day = first.replace(hour=0, minute=0, second=0, microsecond=0)
+    if first > day:
+        day += timedelta(days=1)
+    day += timedelta(days=(6 - day.weekday()) % 7)
+    frames: list[tuple[datetime, bool]] = []
+    while day <= as_of:
+        frames.append((day, False))
+        day += timedelta(days=7)
+    if not frames or frames[-1][0] < as_of:
+        frames.append((as_of, True))
+    return frames
+
+
+def count_at(lives: list[Life], moment: datetime) -> int:
+    """Servers born at or before ``moment`` that had not left by then (direct count)."""
+    return sum(
+        1
+        for life in lives
+        if life.birth <= moment and (life.departure is None or life.departure > moment)
+    )
+
+
+@dataclass(frozen=True)
+class Series:
+    arrivals: list[int]
+    departures: list[int]
+    counts: list[int]
+
+
+def series_for(lives: list[Life], times: list[datetime]) -> Series:
+    """Counts by direct pass; arrivals and departures by bucket. Independent of each other."""
+    arrivals = [0] * len(times)
+    departures = [0] * len(times)
+    for life in lives:
+        arrivals[bisect_left(times, life.birth)] += 1
+        if life.departure is not None:
+            departures[bisect_left(times, life.departure)] += 1
+    counts = [count_at(lives, t) for t in times]
+    return Series(arrivals, departures, counts)
+
+
+def check_balance(series: Series) -> None:
+    """The rule for every pair of frames, not only neighbours. Raises when it fails."""
+    n = len(series.counts)
+    for i in range(n):
+        gained = lost = 0
+        for j in range(i + 1, n):
+            gained += series.arrivals[j]
+            lost += series.departures[j]
+            if series.counts[j] != series.counts[i] + gained - lost:
+                raise HistoryError(f"balance fails between frames {i} and {j}")
+    if series.counts and series.counts[0] != series.arrivals[0] - series.departures[0]:
+        raise HistoryError("balance fails at the first frame")
+
+
+def _iso(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_history(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
+    """The history document. ``meta`` is the finished read's meta, which must be complete."""
+    if meta.get("complete") is not True:
+        raise HistoryError("only a complete read makes a history")
+    as_of = parse_time(meta.get("started_at"))
+    if as_of is None:
+        raise HistoryError("the read has no valid start time")
+    built = build_lives(rows, as_of)
+    if not built.lives:
+        raise HistoryError("no server has a usable publish time")
+    lives = built.lives
+    frames = frame_times(min(life.birth for life in lives), as_of)
+    times = [t for t, _ in frames]
+    total = series_for(lives, times)
+    check_balance(total)
+
+    ever: Counter[str] = Counter(publisher_of(life.name) for life in lives)
+    top = sorted(ever, key=lambda p: (-ever[p], p))[:TOP_PUBLISHERS]
+    index = {p: i for i, p in enumerate(top)}
+    members: list[list[Life]] = [[] for _ in range(len(top) + 1)]
+    for life in lives:
+        members[index.get(publisher_of(life.name), len(top))].append(life)
+    groups: list[dict[str, Any]] = []
+    for i, group in enumerate(members):
+        part = series_for(group, times)
+        check_balance(part)
+        groups.append(
+            {
+                "id": top[i] if i < len(top) else OTHERS,
+                "servers": len(group),
+                "a": part.arrivals,
+                "d": part.departures,
+            }
+        )
+    for k in range(len(times)):
+        if sum(g["a"][k] for g in groups) != total.arrivals[k]:
+            raise HistoryError("group arrivals do not add up to the total")
+        if sum(g["d"][k] for g in groups) != total.departures[k]:
+            raise HistoryError("group departures do not add up to the total")
+    return {
+        "schema": SCHEMA,
+        "read": {k: meta[k] for k in ("started_at", "ended_at", "pages", "rows") if k in meta},
+        "frames": [{"t": _iso(t), "partial": p} for t, p in frames],
+        "total": {"c": total.counts, "a": total.arrivals, "d": total.departures},
+        "groups": groups,
+        "other_publishers": len(ever) - len(top) if len(ever) > len(top) else 0,
+        "notes": dict(sorted(built.notes.items())),
+        "servers": len(lives),
+    }
+
+
+def row_files(lives: list[Life], frames: list[datetime], top: list[str]) -> dict[str, Any]:
+    """Small on-demand files: arrivals and departures per frame, and servers per publisher."""
+    files: dict[str, Any] = {}
+    a_rows: list[list[list[Any]]] = [[] for _ in frames]
+    d_rows: list[list[list[Any]]] = [[] for _ in frames]
+    by_pub: dict[str, list[list[Any]]] = {p: [] for p in top}
+    for life in sorted(lives, key=lambda x: (x.birth, x.name)):
+        k = bisect_left(frames, life.birth)
+        a_rows[k].append([life.name, life.birth.strftime("%Y-%m-%d"), life.versions])
+        dk = -1
+        if life.departure is not None:
+            dk = bisect_left(frames, life.departure)
+            d_rows[dk].append(
+                [
+                    life.name,
+                    life.departure.strftime("%Y-%m-%d"),
+                    "estimated" if life.departure_estimated else "recorded",
+                ]
+            )
+        pub = publisher_of(life.name)
+        if pub in by_pub:
+            by_pub[pub].append([life.name[len(pub) + 1 :], k, dk])
+    for k in range(len(frames)):
+        files[f"rows/week-{k:03d}.json"] = {"arrivals": a_rows[k], "departures": d_rows[k]}
+    for i, pub in enumerate(top):
+        files[f"rows/pub-{i:03d}.json"] = {"publisher": pub, "servers": by_pub[pub]}
+    return files
+
+
+def write_history(
+    rows: list[dict[str, Any]], meta: dict[str, Any], out_dir: Path, *, with_rows: bool = True
+) -> dict[str, Any]:
+    history = build_history(rows, meta)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "history.json").write_text(
+        json.dumps(history, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
+    )
+    if with_rows:
+        as_of = parse_time(meta["started_at"])
+        assert as_of is not None
+        lives = build_lives(rows, as_of).lives
+        frames = [parse_time(f["t"]) for f in history["frames"]]
+        top = [g["id"] for g in history["groups"] if g["id"] != OTHERS]
+        for rel, payload in row_files(lives, [f for f in frames if f], top).items():
+            path = out_dir / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+    return history
