@@ -7,7 +7,6 @@ import math
 import random
 import shutil
 import subprocess
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +18,6 @@ from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import firmness as fm
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 JS = ROOT / "src" / "mcp_trust" / "regrade" / "assets" / "firmness.js"
 RUNNER = ROOT / "tests" / "js" / "firmness_runner.js"
 
