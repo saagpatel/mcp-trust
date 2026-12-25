@@ -22,6 +22,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -91,19 +92,23 @@ def _write_meta(path: Path, payload: dict[str, Any]) -> None:
 
 
 def unfinished_runs(out_dir: Path) -> list[Path]:
-    """Run folders (exact run-name pattern only) without metadata. Nothing here deletes them."""
+    """Run folders (exact run-name pattern only) without metadata. Nothing here deletes them.
+
+    Only a missing meta.json (FileNotFoundError from lstat) makes a folder unfinished; any
+    other error, such as an unreadable folder, skips it: it is not ours to judge.
+    """
     found: list[Path] = []
     for folder in sorted(out_dir.glob("registry-*")):
+        if not RUN_NAME.fullmatch(folder.name):
+            continue
         try:
-            if (
-                RUN_NAME.fullmatch(folder.name)
-                and folder.is_dir()
-                and not folder.is_symlink()
-                and not (folder / META_NAME).exists()
-            ):
-                found.append(folder)
+            if not stat.S_ISDIR(os.lstat(folder).st_mode):
+                continue
+            os.lstat(folder / META_NAME)
+        except FileNotFoundError:
+            found.append(folder)
         except OSError:
-            continue  # an unreadable folder is not ours to judge
+            continue
     return found
 
 

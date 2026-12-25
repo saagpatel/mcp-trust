@@ -6,10 +6,9 @@ Retry-After seconds when it sent a plain number); anything final raises ``Collec
 A page that arrives short of its declared length, or too slowly, is a retryable error,
 never a page.
 
-Time limits, stated plainly: the response headers wait at most the 30 second connection
-timeout. The body has an overall deadline per page, checked after every read; one read
-waits at most the same 30 seconds, so a page is cut off after the deadline plus at most
-30 seconds.
+Time limits, stated plainly: the page deadline covers the body. The 30 seconds apply to
+each socket read, so a server that drips its headers or a chunk-size line can hold a run
+longer.
 """
 
 from __future__ import annotations
