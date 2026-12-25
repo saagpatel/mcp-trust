@@ -28,7 +28,8 @@ answers them well.
   question is thrown out.
 - A simulated colour is asked only where rounding and cutting off give the same result.
 - A reply that was cut off is no answer. One thing cannot be seen: a list of matches
-  that ends early at the end of a line, or inside the last group, still has the known form.
+  that ends early at the end of a line, or inside the last group or position, still has
+  the known form.
 - Where a server's documentation leaves room for another fair answer, the question
   is in the file with `thrown_out` and the reason. It never counts.
 
@@ -39,3 +40,24 @@ No server was started to write the questions.
 
 The format is `correctness-questions/1`, the input of the correctness exam example
 in [mcp-kit](https://github.com/saagpatel/mcp-kit).
+
+## Running the exam
+
+`python scripts/run_correctness_exam.py PATH_TO_MCP_KIT NEW_FOLDER` builds one image per
+server and runs every questions file twice, always in containers without a network. It
+needs a running Docker. It first shows with a homemade server that the container is
+closed, and stops when it cannot. `images/` holds the pinned versions and hashes. Building
+runs no code of the examined packages. `images/start.json` names the libraries that
+the answers depend on, such as mathjs or culori, with their pinned versions. The math
+server is installed with its `scientific` extra, which its matrix tools need.
+
+The script needs mcp-kit without local changes and writes its commit to `about.json`. An
+mcp-kit before its pull request 21 is too old for these questions and is refused. Stopping
+the script with Ctrl-C lets the runner remove its container first.
+
+It needs 30 GB of free disk before every build, and the exam takes about 3 to 5 GB on top.
+
+The images and Docker's build cache stay after the exam. The 3 to 5 GB are an
+estimate; nobody has measured them yet. The image ids are in the `*.id` files of the results
+folder. Remove them with `docker image rm ID`. `docker builder prune` clears the build
+cache, also that of other projects.
