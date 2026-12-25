@@ -14,6 +14,8 @@ from typing import Any
 
 from mcp_trust.core.models import Server
 
+# The public repository that holds the questions. The page links there.
+REPOSITORY = "saagpatel/mcp-trust"
 RESULTS_SCHEMA = "correctness-results/1"
 MIN_ASKED = 10
 # What a run must have taken over unchanged from the questions file.
@@ -23,6 +25,10 @@ _SLUG_VERSION = re.compile(r"-(\d+(?:-\d+)+(?:-(?:alpha|beta|rc)-\d+)?)$")
 
 class RightAnswersError(ValueError):
     """A result that must not be published, said in one line."""
+
+
+def questions_path(name: str) -> str:
+    return f"correctness/questions/{name}.json"
 
 
 @dataclass(frozen=True)
@@ -35,6 +41,8 @@ class RightAnswers:
     version: str
     date: str
     questions: str
+    # The commit on the main branch that holds the questions exactly as they were used.
+    questions_commit: str
     right: int
     wrong: list[str]
     no_answer: list[str]
@@ -47,6 +55,9 @@ class RightAnswers:
                 raise RightAnswersError(f"{name} is missing")
         if re.fullmatch(r"[a-z0-9-]+", self.questions) is None:
             raise RightAnswersError(f"{self.slug}: questions must name a questions file")
+        commit = self.questions_commit
+        if not isinstance(commit, str) or re.fullmatch(r"[0-9a-f]{40}", commit) is None:
+            raise RightAnswersError(f"{self.slug}: questions_commit must be a full commit id")
         try:
             iso = date.fromisoformat(self.date).isoformat()
         except ValueError:
@@ -67,6 +78,11 @@ class RightAnswers:
             raise RightAnswersError(f"{self.slug}: question ids are missing or repeated")
         if self.asked < MIN_ASKED:
             raise RightAnswersError(f"{self.slug}: fewer than {MIN_ASKED} questions were asked")
+
+    @property
+    def questions_path(self) -> str:
+        """Where the questions file is in the repository."""
+        return questions_path(self.questions)
 
     @property
     def asked(self) -> int:
@@ -172,7 +188,7 @@ def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetim
 
 def summarize_runs(
     slug: str,
-    questions: tuple[str, dict[str, Any]],
+    questions: tuple[str, str, dict[str, Any]],
     runs: tuple[Any, Any],
     *,
     rechecked: Collection[str],
@@ -180,10 +196,10 @@ def summarize_runs(
 ) -> RightAnswers:
     """Turn two full runs of one questions file into one publishable entry, or refuse.
 
-    ``questions`` is the name and the content of the file. ``rechecked`` names the wrong
-    answers that a person has confirmed by hand.
+    ``questions`` is the name of the file, the commit that holds it, and its content.
+    ``rechecked`` names the wrong answers that a person has confirmed by hand.
     """
-    name, asked = questions
+    name, commit, asked = questions
     (first, began), (second, ended) = (_check_run(run, asked) for run in runs)
     if not began < ended <= now:
         raise RightAnswersError(
@@ -203,6 +219,7 @@ def summarize_runs(
         version=asked["version"],
         date=ended.date().isoformat(),
         questions=name,
+        questions_commit=commit,
         right=len(ids.get("right", [])),
         wrong=ids["wrong"],
         no_answer=ids.get("no answer", []),
