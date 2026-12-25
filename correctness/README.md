@@ -1,7 +1,7 @@
 # Correctness questions
 
 These files hold questions with provable answers for catalog servers that compute
-things, such as dates, units and contrast. They are for one purpose: to find out
+things, such as dates, units, contrast, hashes and arithmetic. They are for one purpose: to find out
 whether a server's answers are right. The safety grade does not use them.
 
 No results are stored here. The questions say nothing about whether a server
@@ -15,7 +15,7 @@ answers them well.
   published value. For a quantity that exists only by definition, such as the imperial
   gallon, they are two publications of that definition. `python -m scripts.correctness.check` recomputes both for every
   question and fails when either one differs from the stored answer.
-- Text, dates and yes-or-no answers must match exactly. Numbers must match
+- Text, dates, hashes and yes-or-no answers must match exactly. Numbers must match
   within 1e-9 of their size, contrast ratios within 0.0051,
   which is what rounding to two decimals needs.
 - Where a server's documentation leaves room for another fair answer, the question
@@ -23,6 +23,8 @@ answers them well.
 
 The tool names, arguments and reply formats were read from the published packages.
 No server was started to write the questions.
+
+`published_vectors.json` holds hash values as printed in the named documents.
 
 The format is `correctness-questions/1`, the input of the correctness exam example
 in [mcp-kit](https://github.com/saagpatel/mcp-kit).
