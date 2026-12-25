@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from functools import cache
 from typing import Any
 
 
@@ -22,20 +23,23 @@ def _wcag_luminance(color: str) -> float:
     return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
 
 
+@cache
 def linear(channel: int) -> Decimal:
     """Linear light of one 8-bit channel, by searching for the value that encodes to it.
 
     This uses the encoding formula of IEC 61966-2-1, not the decoding one that WCAG prints.
     """
-    wanted, low, high = Decimal(channel) / 255, Decimal(0), Decimal(1)
-    for _ in range(100):
-        middle = (low + high) / 2
-        if middle <= Decimal("0.0031308"):
-            encoded = middle * Decimal("12.92")
-        else:
-            encoded = Decimal("1.055") * middle ** (1 / Decimal("2.4")) - Decimal("0.055")
-        low, high = (middle, high) if encoded <= wanted else (low, middle)
-    return low
+    with localcontext() as context:
+        context.prec = 40
+        wanted, low, high = Decimal(channel) / 255, Decimal(0), Decimal(1)
+        for _ in range(100):
+            middle = (low + high) / 2
+            if middle <= Decimal("0.0031308"):
+                encoded = middle * Decimal("12.92")
+            else:
+                encoded = Decimal("1.055") * middle ** (1 / Decimal("2.4")) - Decimal("0.055")
+            low, high = (middle, high) if encoded <= wanted else (low, middle)
+        return low
 
 
 def _solve(matrix: list[list[Fraction]], right: list[Fraction]) -> list[Fraction]:
@@ -50,6 +54,7 @@ def _solve(matrix: list[list[Fraction]], right: list[Fraction]) -> list[Fraction
     return [row[-1] for row in rows]
 
 
+@cache
 def primary_luminances() -> list[Fraction]:
     """How much each sRGB primary adds to white, from the BT.709 chromaticities and D65."""
     points = [("0.64", "0.33"), ("0.30", "0.60"), ("0.15", "0.06"), ("0.3127", "0.3290")]
