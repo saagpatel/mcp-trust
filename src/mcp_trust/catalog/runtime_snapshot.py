@@ -15,6 +15,7 @@ from typing import Any, NoReturn, TypeGuard
 
 from mcp_trust.core.grading import DANGER_DIMENSIONS, danger_score
 from mcp_trust.core.models import RiskSummary
+from mcp_trust.rubric import is_uncalibrated_engine
 
 _SCHEMA_VERSION = 2
 _GRADES = frozenset({"A", "B", "C", "D", "F"})
@@ -324,6 +325,8 @@ def _validate_basic_fields(server: dict[str, Any], reasons: set[str]) -> None:
         reasons.add("ENGINE_INVALID")
     if not _nonempty_string(server.get("engine_version")):
         reasons.add("SERVER_FIELD_TYPE_INVALID")
+    elif is_uncalibrated_engine(server.get("engine"), server.get("engine_version")):
+        reasons.add("ENGINE_RUBRIC_UNCALIBRATED")
     public_strings = (
         server.get("slug"),
         server.get("name"),

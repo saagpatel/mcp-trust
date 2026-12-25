@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from functools import lru_cache
 from typing import Any
 
 from mcp_trust.core.grading import DANGER_DIMENSIONS, rubric
@@ -107,3 +108,29 @@ def letter_counts(
         for s in servers:
             counts[s["slug"]][letter(s["dimensions"], s["critical"], weights)] += 1
     return counts
+
+
+@lru_cache(maxsize=8)
+def _cached_sets(draws: int, seed: int, spread: float) -> tuple[dict[str, float], ...]:
+    return tuple(nudged_weight_sets(draws, seed, spread))
+
+
+def never_moving(servers: list[Mapping[str, Any]], spread: float) -> int:
+    """How many entries keep their published letter in every draw at this spread."""
+    key = tuple(
+        (tuple(float(s["dimensions"][d]) for d in DIMENSIONS), bool(s["critical"])) for s in servers
+    )
+    return _never_moving(key, spread)
+
+
+@lru_cache(maxsize=32)
+def _never_moving(key: tuple[tuple[tuple[float, ...], bool], ...], spread: float) -> int:
+    sets = _cached_sets(NUDGE_DRAWS, NUDGE_SEED, spread)
+    base = default_weights()
+    count = 0
+    for values, critical in key:
+        dims = dict(zip(DIMENSIONS, values, strict=True))
+        published = letter(dims, critical, base)
+        if all(letter(dims, critical, w) == published for w in sets):
+            count += 1
+    return count

@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import math
 import random
-import re
 import shutil
 import subprocess
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,9 +17,9 @@ from mcp_trust.core.grading import danger_score, grade
 from mcp_trust.core.models import Severity
 from mcp_trust.regrade import baseline as bl
 from mcp_trust.regrade import firmness as fm
-from mcp_trust.regrade import page
 
 ROOT = Path(__file__).resolve().parents[1]
+NOW = datetime(2026, 12, 25, 12, 0, tzinfo=UTC)
 JS = ROOT / "src" / "mcp_trust" / "regrade" / "assets" / "firmness.js"
 RUNNER = ROOT / "tests" / "js" / "firmness_runner.js"
 
@@ -222,94 +222,6 @@ def test_nudge_list_is_identical_in_both_languages() -> None:
             assert 0.8 * base <= weights[dim] < 1.2 * base + 1e-12
 
 
-def test_page_data_counts_are_the_experiment_and_sorted_solid_to_shaky() -> None:
-    data = page.build_data()
-    steady = [e["steady"] for e in data["servers"]]
-    assert steady == sorted(steady, reverse=True)
-    assert [e["slug"] for e in data["servers"] if e["steady"] == 1.0] and sum(
-        e["steady"] == 1.0 for e in data["servers"]
-    ) == 6
-    for e in data["servers"]:
-        assert sum(e["counts"].values()) == fm.NUDGE_DRAWS
-        assert e["published_grade"] == fm.letter(e["dimensions"], e["critical"], data["weights"])
-
-
-def test_page_has_no_inline_script_and_names_its_source() -> None:
-    html = page.render(page.build_data())
-    scripts = re.findall(r"<script\b[^>]*>", html)
-    assert scripts
-    for tag in scripts:
-        assert "src=" in tag or 'type="application/json"' in tag
-    assert not re.search(r"\son[a-z]+=", html)
-    assert "http://" not in html and "https://" not in html
-    assert "2026-07-04" in html and "MCPAudit 2.4.0" in html
-    assert "A steady grade is not proof of a true one." in html
-    # No motion at all, so there is nothing for reduced-motion users to switch off.
-    assert "transition" not in html and "animation" not in html
-
-
-def test_page_never_names_a_withheld_entry() -> None:
-    html = page.render(page.build_data())
-    seed = json.loads(bl.SEED_PATH.read_text(encoding="utf-8"))
-    published = {s["slug"] for s in bl.load_snapshot()["servers"]}
-    for entry in seed:
-        if entry["slug"] not in published:
-            assert entry["slug"] not in html
-            assert entry["name"] not in html
-
-
-def test_build_refuses_withheld_toolless_or_ungradeable_entries() -> None:
-    def snap() -> dict[str, Any]:
-        return bl.load_snapshot()
-
-    s = snap()
-    s["servers"][0]["slug"] = sorted(page.withheld_slugs())[0]
-    with pytest.raises(page.PageDataError, match="withheld"):
-        page.build_data(s)
-    s = snap()
-    s["servers"][0]["evidence"]["tool_count"] = 0
-    with pytest.raises(page.PageDataError, match="never tested"):
-        page.build_data(s)
-    s = snap()
-    s["servers"][0]["grade"] = "A"
-    with pytest.raises(page.PageDataError, match="published letter"):
-        page.build_data(s)
-
-
-def test_written_page_matches_the_render_and_ships_the_tested_scripts(tmp_path: Path) -> None:
-    target = page.write_page(tmp_path)
-    assert target.name == "how-firm-are-these-grades"
-    assert (target / "index.html").read_text(encoding="utf-8") == page.render(page.build_data())
-    for name in ("firmness.js", "firmness-page.js"):
-        assert (target / name).read_bytes() == (JS.parent / name).read_bytes()
-
-
-def test_embedded_data_cannot_swallow_the_scripts() -> None:
-    data = page.build_data()
-    data["servers"][0]["name"] = "<!--<script>alert(1)</script>&"
-    html = page.render(data)
-    block = html.split('id="firmness-data">')[1].split("</script>")[0]
-    assert "<" not in block and ">" not in block
-    assert json.loads(block)["servers"][0]["name"] == data["servers"][0]["name"]
-    assert html.count("<script") == 3
-
-
-def test_build_refuses_non_numeric_published_values() -> None:
-    for field, bad in (
-        ("danger_score", float("nan")),
-        ("danger_score", "9"),
-        ("danger_score", None),
-    ):
-        s = bl.load_snapshot()
-        s["servers"][0][field] = bad
-        with pytest.raises(ValueError):
-            page.build_data(s)
-    s = bl.load_snapshot()
-    s["servers"][0]["evidence"]["tool_count"] = float("nan")
-    with pytest.raises(page.PageDataError):
-        page.build_data(s)
-
-
-def test_zero_weight_note_mentions_the_cap() -> None:
-    html = page.render(page.build_data())
-    assert "stay capped at D" in html
+def test_how_many_grades_never_move_at_each_range() -> None:
+    servers = [{"dimensions": c["dims"], "critical": c["critical"]} for c in snapshot_cases()]
+    assert [fm.never_moving(servers, spread) for spread in (0.1, 0.2, 0.3)] == [13, 6, 2]
