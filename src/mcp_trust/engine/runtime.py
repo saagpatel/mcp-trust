@@ -13,6 +13,7 @@ from pathlib import Path
 
 MCP_AUDIT_RUNTIME_MODULES = (
     "mcp_audit",
+    "mcp_audit.agent_text",
     "mcp_audit.analyzer",
     "mcp_audit.connector",
     "mcp_audit.models",

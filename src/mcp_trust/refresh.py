@@ -100,6 +100,8 @@ def _scan_failure_reason(exc: BaseException) -> str:
         message = str(exc)
         if message.startswith(("Failed to connect", "Could not scan")):
             return "mcp_connection_failed"
+        if message.startswith("Incomplete scan"):
+            return "scan_incomplete"
         if "unexpected result shape" in message:
             return "engine_result_incompatible"
         if "cleanup" in message or "lifecycle" in message:
