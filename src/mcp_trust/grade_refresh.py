@@ -4845,7 +4845,9 @@ def build_state_card(
         "publication_state": "WAITING_FOR_EXPLICIT_APPROVAL",
         "production_freshness": "UNKNOWN",
         "next_action": (
-            "Approve exact frozen mcp-audits==3.0.0 materialization from the complete "
+            "Recalibrate the grading rubric for mcp-audits 3.x first; scans from engine "
+            "major 3 or later are refused until then. Only after that, approve exact "
+            "frozen engine materialization from the complete "
             "uv.lock PyPI-only source boundary, generate and independently verify "
             "engine-materialization.json, then feed that exact receipt into V3 preflight. "
             "Docker, MCP scans, publication, deployment, and scheduling remain separate."
@@ -5656,7 +5658,8 @@ def build_resume_capsule(
     requested = {"kind": "codex-task-status", "target": target}
     if engine_materialization_blocked:
         resume_claim_ceiling = (
-            "Resume only exact lock-bound mcp-audits==3.0.0 PyPI materialization and engine "
+            "Rubric recalibration for mcp-audits 3.x comes first. Then resume only exact "
+            "lock-bound PyPI materialization and engine "
             "receipt capture after explicit approval. Docker, MCP scans, push, publication, "
             "deployment, public-route access, and scheduling remain prohibited."
         )

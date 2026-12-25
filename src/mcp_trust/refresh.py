@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
 import math
 import os
@@ -1084,6 +1085,14 @@ def _resolve_local_docker_host(
         ) from exc
 
 
+def _installed_engine_version() -> str:
+    """Installed mcp-audits version, or "unknown" when it cannot be read."""
+    try:
+        return importlib.metadata.version("mcp-audits")
+    except importlib.metadata.PackageNotFoundError:
+        return "unknown"
+
+
 def preflight_real_refresh(
     servers: list[Server],
     *,
@@ -1093,6 +1102,12 @@ def preflight_real_refresh(
     runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
 ) -> dict[str, object]:
     """Prove the network-off Docker controls and every pinned image locally."""
+    installed_engine = _installed_engine_version()
+    if is_uncalibrated_engine(installed_engine):
+        raise RefreshCandidateError(
+            f"installed mcp-audits {installed_engine} is not calibrated for publication: "
+            f"{UNCALIBRATED_REASON}"
+        )
     try:
         require_current_host_capacity(
             host_capacity_receipt,
@@ -2270,7 +2285,6 @@ def create_refresh_candidate(
                                 "state": "engine-rubric-uncalibrated",
                                 "fresh_grade": None,
                                 "reason": UNCALIBRATED_REASON,
-                                "engine_version": engine_result.engine_version,
                             }
                         )
                         excluded.add(server.slug)
@@ -3779,6 +3793,8 @@ def verify_refresh_candidate(
     )
     if manifest.get("engine_versions") != expected_engine_versions:
         errors.append("engine_versions_mismatch")
+    if any(is_uncalibrated_engine(version) for version in expected_engine_versions):
+        errors.append("engine_rubric_uncalibrated")
     if candidate_state == "complete":
         controlled_results = [
             result

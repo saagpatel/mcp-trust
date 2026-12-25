@@ -2536,7 +2536,8 @@ def test_state_card_and_resume_capsule_route_engine_materialization_first() -> N
     assert any(
         finding["code"] == "engine_materialization_not_ready" for finding in state["findings"]
     )
-    assert "mcp-audits==3.0.0" in state["next_action"]
+    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert capsule["capsule"]["capsule_id"] == "mcp-trust-grade-refresh-engine-materialization-gate"
     assert (
@@ -2571,7 +2572,8 @@ def test_state_card_derives_engine_gate_when_blocked_reason_omits_it() -> None:
 
     assert "engine_materialization_not_ready" in state["outstanding_gates"]
     assert "blocked_preflight_engine_contract_invalid" in state["outstanding_gates"]
-    assert "mcp-audits==3.0.0" in state["next_action"]
+    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert (
         capsule["capsule"]["waiting_condition"]["code"]

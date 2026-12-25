@@ -792,7 +792,8 @@ def test_operator_package_routes_absent_engine_materialization_before_images(
     assert "Engine materialization lineage" in review
     assert "Engine evidence state: `UNKNOWN`" in rollback
     capsule = json.loads((output / "HumanGateResumeCapsuleV1.json").read_text())
-    assert "mcp-audits==3.0.0" in state["next_action"]
+    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert (
         capsule["capsule"]["waiting_condition"]["code"]

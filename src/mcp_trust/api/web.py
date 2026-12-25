@@ -751,9 +751,9 @@ def _methodology_floor(
     if cannot_verify and is_uncalibrated_engine(engine_version):
         unverified_line = (
             "<li>This server declares few or no tool-behavior annotations. This "
-            "engine version does not count missing labels as danger, so the grade "
-            "rests only on observed capabilities and is not comparable with grades "
-            "from earlier engine versions.</li>"
+            "engine version is outside the calibrated rubric, so the grade is not "
+            "inferred from spec defaults and is not comparable with grades from "
+            "earlier engine versions.</li>"
         )
     elif cannot_verify:
         unverified_line = (
@@ -1131,11 +1131,19 @@ def render_detail(
 
     # Low transparency is a caveat, NOT a danger verdict — state it plainly.
     if transparency == "low":
+        newer_engine = record is not None and is_uncalibrated_engine(record.engine_version)
+        low_basis = (
+            "this engine version is outside the calibrated rubric, so the danger "
+            "score is not inferred from spec defaults and is not comparable with "
+            "earlier grades. "
+            if newer_engine
+            else "so the danger score is inferred from defaults. "
+        )
         hero += (
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
             'border-left:3px solid #f08030;padding-left:0.75rem">'
             "<strong>Low transparency:</strong> this server declares few or no tool "
-            "behavior annotations, so the danger score is inferred from defaults. "
+            f"behavior annotations; {low_basis}"
             "Treat as <em>cannot verify safe</em> — not necessarily dangerous."
             "</p>"
         )

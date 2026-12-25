@@ -15,6 +15,7 @@ from mcp_trust.core.governance import (
 )
 from mcp_trust.core.models import ScanRecord, Server
 from mcp_trust.core.provenance import ScanProvenance, classify
+from mcp_trust.rubric import is_uncalibrated_engine
 
 
 class PublicScanProjection(TypedDict, total=False):
@@ -73,13 +74,16 @@ def project_public_scan(
     """Project one scan with fail-closed freshness and verdict withholding."""
     if scan is None and not unreadable:
         return None
-    if unreadable:
+    uncalibrated = scan is not None and is_uncalibrated_engine(scan.engine_version)
+    if unreadable or uncalibrated:
         freshness = assess_scan_freshness(None, now, scan_exists=True)
         return cast(
             PublicScanProjection,
             {
                 "status": "UNKNOWN",
-                "reason_codes": ["SCAN_RECORD_UNREADABLE"],
+                "reason_codes": [
+                    "ENGINE_RUBRIC_UNCALIBRATED" if uncalibrated else "SCAN_RECORD_UNREADABLE"
+                ],
                 "provenance": str(ScanProvenance.UNKNOWN),
                 "freshness_state": str(freshness.state),
                 "freshness_reason": freshness.reason,

@@ -238,6 +238,11 @@ def _inputs(
     return db_path, seed_path, masked_path
 
 
+@pytest.fixture(autouse=True)
+def _calibrated_installed_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(refresh_module, "_installed_engine_version", lambda: "2.7.0")
+
+
 def _stub_scanner(server: Server) -> EngineResult:
     return (
         StubEngine()
@@ -2993,7 +2998,7 @@ def test_unknown_evidence_is_explicit_and_not_fresh(tmp_path: Path) -> None:
     def scanner(_server: Server) -> EngineResult:
         return EngineResult(
             engine_name="stub",
-            engine_version="fixture",
+            engine_version="2.4.0",
             risk=RiskSummary(composite=1.0),
             evidence=None,
         )
@@ -4533,3 +4538,45 @@ def test_snapshot_projection_surfaces_scan_age_and_excludes_masked(
     assert snapshot["server_count"] == 1
     assert snapshot["servers"][0]["slug"] == "alpha"
     assert snapshot["servers"][0]["scan_age_days"] == 2.0
+
+
+@pytest.mark.parametrize("installed", ["3.0.0", "unknown", "3rc1"])
+def test_preflight_refuses_an_uncalibrated_installed_engine_first(
+    monkeypatch: pytest.MonkeyPatch, installed: str
+) -> None:
+    monkeypatch.setattr(refresh_module, "_installed_engine_version", lambda: installed)
+
+    with pytest.raises(RefreshCandidateError, match="not calibrated for publication"):
+        refresh_module.preflight_real_refresh(
+            [],
+            default_image="x:y",
+            host_capacity_receipt=None,
+            capacity_anchor=Path("."),
+        )
+
+
+def test_candidate_holding_an_engine_3_grade_is_not_publication_ready(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    candidate, seed_path, masked_path = _complete_remote_candidate(tmp_path, monkeypatch)
+    results_path = candidate / "scan_results.json"
+    candidate.chmod(0o700)
+    results_path.chmod(0o600)
+    payload = json.loads(results_path.read_text(encoding="utf-8"))
+    for result in payload["results"]:
+        if "engine_version" in result:
+            result["engine_version"] = "3.0.0"
+    results_path.write_text(json.dumps(payload), encoding="utf-8")
+    _rebind_candidate_artifacts(candidate, "scan_results.json")
+    _rebind_manifest(candidate, engine_versions=["3.0.0"])
+
+    verification = verify_refresh_candidate(
+        candidate,
+        now=FIXED_NOW,
+        expected_seed_path=seed_path,
+        expected_masked_path=masked_path,
+    )
+
+    assert verification["publication_ready"] is False
+    assert "engine_rubric_uncalibrated" in verification["errors"]

@@ -12,23 +12,33 @@ from mcp_trust.catalog.runtime_snapshot import (
     parse_catalog_snapshot,
 )
 from mcp_trust.mcp_server import _METHODOLOGY
-from mcp_trust.rubric import UNCALIBRATED_REASON, engine_major, is_uncalibrated_engine
+from mcp_trust.rubric import UNCALIBRATED_REASON, is_uncalibrated_engine
 from tests.test_runtime_snapshot import _valid_snapshot
 
 
 @pytest.mark.parametrize(
-    ("version", "major", "blocked"),
-    [("2.7.0", 2, False), ("3.0.0", 3, True), ("4.0.0", 4, True), ("10.1", 10, True)],
+    ("version", "blocked"),
+    [
+        ("2.7.0", False),
+        ("2", False),
+        ("0.1.0", False),
+        ("3.0.0", True),
+        ("4.0.0", True),
+        ("10.1", True),
+        ("unknown", True),
+        ("3rc1", True),
+        ("mcp-audits 3.0.0", True),
+        ("2.7.0rc1", True),
+        (" 2.7.0", True),
+        ("", True),
+        (None, True),
+        (3, True),
+    ],
 )
-def test_engine_major_and_block(version: str, major: int, blocked: bool) -> None:
-    assert engine_major(version) == major
+def test_only_clean_releases_at_or_below_the_calibrated_major_pass(
+    version: object, blocked: bool
+) -> None:
     assert is_uncalibrated_engine(version) is blocked
-
-
-@pytest.mark.parametrize("version", ["unknown", "", None, 3])
-def test_unreadable_engine_version_is_not_treated_as_a_known_major(version: object) -> None:
-    assert engine_major(version) is None
-    assert is_uncalibrated_engine(version) is False
     assert "not comparable" in UNCALIBRATED_REASON
 
 
@@ -54,10 +64,54 @@ def _floor(engine_version: str) -> str:
 def test_spec_defaults_sentence_depends_on_engine_version() -> None:
     assert "inferred from spec defaults" in _floor("2.7.0")
     newer = _floor("3.0.0")
-    assert "inferred from spec defaults" not in newer
-    assert "does not count missing labels as danger" in newer
+    assert "<strong>inferred from spec defaults</strong>" not in newer
+    assert "not inferred from spec defaults" in newer
+    assert "outside the calibrated rubric" in newer
 
 
 def test_methodology_text_scopes_spec_defaults_to_older_engines() -> None:
     assert "before 3" in _METHODOLOGY
     assert "not counted as danger" in _METHODOLOGY
+
+
+def test_whole_detail_page_makes_no_spec_default_claim_for_an_uncalibrated_record() -> None:
+    from datetime import UTC, datetime
+
+    from mcp_trust.api.web import render_detail
+    from mcp_trust.core.models import (
+        RiskSummary,
+        ScanRecord,
+        Server,
+        ServerSource,
+        SourceKind,
+        TransparencyLevel,
+        TrustGrade,
+    )
+
+    server = Server(
+        slug="opaque",
+        name="Opaque Server",
+        description="",
+        source=ServerSource(kind=SourceKind.NPM, reference="@x/opaque"),
+        added_at=datetime.now(tz=UTC),
+    )
+
+    def page(version: str) -> str:
+        record = ScanRecord(
+            id="r",
+            server_slug="opaque",
+            engine_name="mcpaudit",
+            engine_version=version,
+            grade=TrustGrade.D,
+            transparency=TransparencyLevel.LOW,
+            risk=RiskSummary(composite=6.12, annotation_coverage=0.0),
+            scanned_at=datetime.now(tz=UTC),
+        )
+        return render_detail(server, record, base_url="https://x.test", now=datetime.now(tz=UTC))
+
+    for version in ("3.0.0", "unknown"):
+        html = page(version).lower()
+        assert "spec default" not in html.replace("not inferred from spec defaults", "")
+        assert "inferred from defaults" not in html
+        assert "inferred from spec defaults</strong>" not in html
+    assert "inferred from defaults" in page("2.7.0").lower()
