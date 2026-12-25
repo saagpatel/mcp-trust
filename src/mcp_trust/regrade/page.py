@@ -232,7 +232,8 @@ def _stale_note(data: dict[str, Any]) -> str:
     return (
         '<p class="stale-note" role="note"><strong>Not current.</strong> '
         + "; ".join(parts)
-        + ". They are pending a re-scan and are shown here only to explain the method.</p>"
+        + ". They have not been re-scanned since and are shown here only to explain the "
+        "method.</p>"
     )
 
 
@@ -283,8 +284,9 @@ def render(data: dict[str, Any]) -> str:
         "go much further, so a grade that is steady here can still change when you drag "
         "one far: for example, lowering file access makes some B grades into A.</p>"
         "<p>The 20 percent range is our choice; a wider range moves more letters. "
-        f"With 10 percent, {data['spread_check']['10']} of {len(data['servers'])} grades never "
-        f"move; with 20, {data['spread_check']['20']}; with 30, {data['spread_check']['30']}.</p>"
+        f"With 10 percent, {data['spread_check']['10']} of {len(data['servers'])} grades did not "
+        f"move in any of the {draws:,} draws; with 20, {data['spread_check']['20']}; "
+        f"with 30, {data['spread_check']['30']}.</p>"
         '<ul class="bars">'
         + "".join(_bar(e, draws) for e in data["servers"])
         + "</ul></div></main>"

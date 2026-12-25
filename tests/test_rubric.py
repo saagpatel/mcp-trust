@@ -120,3 +120,14 @@ def test_whole_detail_page_makes_no_spec_default_claim_for_an_uncalibrated_recor
         assert "inferred from defaults" not in html
         assert "inferred from spec defaults</strong>" not in html
     assert "inferred from defaults" in page("2.7.0").lower()
+
+
+@pytest.mark.parametrize("name", ["MCPAudit", "mcpaudit ", " MCPAUDIT\t"])
+def test_engine_name_spelling_does_not_slip_past_the_block(name: str) -> None:
+    assert is_uncalibrated_engine(name, "3.0.0") is True
+    assert is_uncalibrated_engine(name, "2.7.0") is False
+
+
+@pytest.mark.parametrize("name", [None, 3, b"mcpaudit"])
+def test_engine_name_that_is_not_text_counts_as_uncalibrated(name: object) -> None:
+    assert is_uncalibrated_engine(name, "2.7.0") is True

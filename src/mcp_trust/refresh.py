@@ -3803,6 +3803,7 @@ def verify_refresh_candidate(
         errors.append("engine_versions_mismatch")
     if any(
         isinstance(result, dict)
+        and "engine_version" in result
         and is_uncalibrated_engine(result.get("engine_name"), result.get("engine_version"))
         for result in results
     ):

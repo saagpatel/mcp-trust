@@ -75,7 +75,8 @@ def test_build_refuses_withheld_toolless_or_ungradeable_entries() -> None:
 
 
 def test_written_page_matches_the_render_and_ships_the_tested_scripts(tmp_path: Path) -> None:
-    target = page.write_page(tmp_path)
+    # A fixed clock: the page prints the day it was built on.
+    target = page.write_page(tmp_path, page.build_data(now=NOW))
     assert target.name == "how-firm-are-these-grades"
     assert (target / "index.html").read_text(encoding="utf-8") == page.render(
         page.build_data(now=NOW)
@@ -129,12 +130,12 @@ def test_the_sentence_about_lowering_file_access_is_true() -> None:
     assert "small changes around the published weights" in html
 
 
-def test_stale_grades_are_grey_labelled_and_say_pending_rescan() -> None:
+def test_stale_grades_are_grey_labelled_and_say_not_rescanned() -> None:
     data = page.build_data(now=NOW)
     assert {e["freshness"] for e in data["servers"]} == {"STALE"}
     assert min(e["valid_through"] for e in data["servers"]) == "2026-10-02"
     html = page.render(data)
-    assert "Not current." in html and "pending a re-scan" in html
+    assert "Not current." in html and "not been re-scanned since" in html
     assert "23 of 23 grades are stale" in html and "built on 2026-12-25" in html
     assert "was valid through 2026-10-02" in html
     assert html.count(" (stale)</span>") == 23 * 2  # a pill in the list and one beside each bar
@@ -187,4 +188,7 @@ def test_wording_and_range_numbers() -> None:
     assert "Grades that moved least come first." in html
     assert "A steady A does not mean safe, and a steady F is not a stronger accusation." in html
     assert "The 20 percent range is our choice; a wider range moves more letters." in html
-    assert "With 10 percent, 13 of 23 grades never move; with 20, 6; with 30, 2." in html
+    assert (
+        "With 10 percent, 13 of 23 grades did not move in any of the 20,000 draws; "
+        "with 20, 6; with 30, 2." in html
+    )
