@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from datetime import date, timedelta
 from typing import Any
 
 import pytest
 
-from scripts.correctness import arithmetic, check, colors, dates, hashes, vision
+from scripts.correctness import arithmetic, check, colors, dates, hashes, patterns, vision
 
 FILES = sorted(check.QUESTIONS.glob("*.json"))
 
@@ -21,7 +22,7 @@ def _question(slug: str, name: str) -> tuple[dict[str, Any], set[str]]:
 
 
 def test_there_are_questions() -> None:
-    assert len(FILES) >= 8
+    assert len(FILES) >= 11
 
 
 @pytest.mark.parametrize("path", FILES, ids=lambda path: path.stem)
@@ -140,3 +141,34 @@ def test_a_palette_near_a_limit_is_not_a_question() -> None:
     question, tools = _question("socraticstatic-chart-color-audit", "verdict-clear-pass")
     question["arguments"]["colors"][0] = "#949494"
     assert "too close to a limit" in " ".join(check.check_question(question, tools))
+
+
+@pytest.mark.parametrize(
+    ("pattern", "text"),
+    [
+        (r"(a*?)(b+|c)\2", "aabbcc abb"),
+        (r"[^\s,]+(?!,)\b", "one, two three"),
+        (r"(?:x|xy){2,3}?z", "xxyz xyxyxyz"),
+        (r"\B\w|^", "ab c"),
+        (r"[a-c\d-]+", "a-1 d-9"),
+    ],
+)
+def test_the_separate_matcher_agrees_with_python(pattern: str, text: str) -> None:
+    own = [(start, end) for start, end, _ in patterns.Matcher(pattern).all(text)]
+    assert own == [match.span() for match in re.finditer(pattern, text)]
+
+
+@pytest.mark.parametrize("pattern", ["(a", "a)", "*a", "a{2,1}", "[a", "(?<n>a)"])
+def test_the_separate_matcher_refuses_broken_patterns(pattern: str) -> None:
+    with pytest.raises(ValueError):
+        patterns.Matcher(pattern)
+
+
+@pytest.mark.parametrize("pattern", ["^a*a*a*b$", "^(a?)+$"])
+def test_a_pattern_of_unclear_or_unsupported_growth_is_never_called_exponential(
+    pattern: str,
+) -> None:
+    question, tools = _question("nolindnaidoo-regex-le", "plain-digits")
+    question["arguments"]["content"] = f'import re\nP = re.compile(r"{pattern}")\n'
+    question["expected"] = True
+    assert check.check_question(question, tools)
