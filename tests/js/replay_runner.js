@@ -47,6 +47,12 @@ const fetch = async (url) => {
 };
 
 const number = (element) => Number(element.textContent.replaceAll(",", ""));
+// What a person sees: exactly one of the elements, the others hidden.
+function visible(elements) {
+  const seen = elements.filter((element) => !element.hidden);
+  if (seen.length !== 1) throw new Error(`${seen.length} elements are visible where one number belongs`);
+  return seen[0];
+}
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 async function opened(button) {
@@ -54,6 +60,7 @@ async function opened(button) {
   // The file is read in a few steps; the title says when it is there.
   for (let i = 0; i < 1000 && byId["rows-title"].textContent === "Loading rows..."; i += 1) await settle();
   while (!byId["rows-more"].hidden) byId["rows-more"].onclick();
+  if (byId.rows.hidden) throw new Error("the opened list is hidden");
   const names = byId["rows-list"].kids.map((item) => item.kids[0].textContent);
   return { title: byId["rows-title"].textContent, names };
 }
@@ -68,13 +75,13 @@ async function main() {
   for (let k = 0; k < window.__replay.frames(); k += 1) {
     window.__replay.setWeek(k);
     window.__replay.render();
-    const total = ["total", "arrived", "left"].map((id) => number(byId[id].kids[0]));
+    const total = ["total", "arrived", "left"].map((id) => number(visible(byId[id].kids)));
     const rows = [];
     for (const row of byId.top.tbody.kids.filter((tr) => !tr.hidden)) {
       const [label, ...cells] = row.kids;
-      const buttons = cells.map((cell) => cell.kids[0]);
-      const shown = { label: label.textContent, numbers: buttons.map(number), opened: [] };
-      if (openWeeks.has(k)) for (const button of buttons) shown.opened.push(button.hidden ? null : await opened(button));
+      const seen = cells.map((cell) => visible(cell.kids));
+      const shown = { label: label.textContent, numbers: seen.map(number), opened: [] };
+      if (openWeeks.has(k)) for (const element of seen) shown.opened.push(element.tag === "button" ? await opened(element) : null);
       rows.push(shown);
     }
     const headline = [];

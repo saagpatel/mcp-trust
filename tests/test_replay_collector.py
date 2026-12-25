@@ -209,7 +209,7 @@ def test_unfinished_folders_are_left_alone_counted_and_never_read(tmp_path: Path
     keep = run(tmp_path, Pages(pages(2)))
     broken = tmp_path / "registry-20250101T000000Z"
     broken.mkdir()
-    (broken / "rows.jsonl.gz").write_bytes(b"half")
+    (broken / "rows.jsonl.gz.part").write_bytes(b"half")
     foreign = tmp_path / "registry-ui"
     foreign.mkdir()
     (foreign / "keep.txt").write_text("not ours")
@@ -240,8 +240,12 @@ def test_a_crash_between_data_and_metadata_leaves_no_snapshot(
         read_run(folder)
     monkeypatch.undo()
     out = run(tmp_path, Pages(pages(1)))
-    assert out.complete and out.run_dir != folder and folder.exists()
-    assert out.unfinished == (folder.name,)
+    # Rows under their final name without metadata: a copy that nobody can understand.
+    assert not out.complete and "no usable earlier copy" in out.reason and folder.exists()
+    assert out.unfinished == ()
+    assert f"copy {folder.name} could not be used" in collector.describe(out, tmp_path)
+    folder.rename(tmp_path / "aside")
+    assert run(tmp_path, Pages(pages(1)), now=lambda: FIXED + timedelta(days=1)).complete
 
 
 def test_second_reader_is_refused_and_the_lock_is_never_truncated(tmp_path: Path) -> None:

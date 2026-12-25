@@ -20,10 +20,8 @@ from typing import Any
 
 from mcp_trust.replay.collector import (
     RUN_NAME,
-    baseline,
     collect,
     describe,
-    earlier_copies,
 )
 from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
@@ -38,8 +36,8 @@ from mcp_trust.replay.history_files import process_alive, write_history
 from mcp_trust.replay.snapshot import Run, read_run
 
 NO_COMPARISON = (
-    "# What changed\n\nNo comparison yet: there is no earlier complete copy of this registry, "
-    "in the current format, that can be read.\n"
+    "# What changed\n\nNo comparison yet: there is no earlier complete copy of this registry in "
+    "the current format.\n"
 )
 # A change note is written under this name first, then renamed.
 _UNFINISHED_NOTE = re.compile(rf"changes-{RUN_NAME.pattern}\.md\.tmp-([1-9][0-9]*)")
@@ -246,19 +244,18 @@ def run_weekly(data_dir: Path, checks: list[Check], **collect_args: Any) -> int:
         print(
             "a date is outside the tolerance; exit code 4 belongs to compare only, this job goes on"
         )
-    stem, source, started = outcome.run_dir.name, str(new.meta["source"]), read_started(new.meta)
-    assert started is not None  # The collector wrote it a moment ago.
-    for older in earlier_copies(data_dir, started, source).folders:
+    baseline = outcome.baseline
+    for older in baseline.copies:
         if not (older / "history" / "history.json").exists():
             build = ["uv", "run", "--no-sync", "python", "scripts/registry_history.py", "build"]
             build += ["--run", str(older), "--out", str(older / "history")]
             print(f"complete read {older.name} has no history; build one with: {shlex.join(build)}")
-    earlier = baseline(data_dir, started, source)
-    note = data_dir / f"changes-{stem}.md"
-    if earlier.folder is None or earlier.run is None:
+    note = data_dir / f"changes-{outcome.run_dir.name}.md"
+    earlier = baseline.load()
+    if baseline.folder is None or earlier is None:
         _write_atomic(note, NO_COMPARISON)
         print(f"wrote {note.name} (no comparison yet)")
         return 0
-    _write_atomic(note, render_changes(diff_runs(earlier.run, new)))
-    print(f"wrote {note.name} (compared with {earlier.folder.name})")
+    _write_atomic(note, render_changes(diff_runs(earlier, new)))
+    print(f"wrote {note.name} (compared with {baseline.folder.name})")
     return 0

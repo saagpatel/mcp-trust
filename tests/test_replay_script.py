@@ -122,6 +122,8 @@ def test_every_number_on_the_page_matches_the_rows(site: Path) -> None:
         ("(d < 0 || d > k0)", "(d < 0 || d >= k0)"),
         ("run += g.a[j] - g.d[j]", "run += g.a[j] + g.d[j]"),
         ("b <= k0", "b < k0"),
+        ("make('span', 'zero', '0')", "make('span', 'zero', '1')"),
+        ("cell.zero.hidden = v !== 0", "cell.zero.hidden = true"),
         ("H.other_publishers[k])}), together", "H.publishers[k])}), together"),
         ("openRows('arrived', null, b)", "openRows('left', null, b)"),
         ("C[y][k] - C[x][k]", "C[x][k] - C[y][k]"),

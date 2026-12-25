@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
+import re
 import shlex
-import shutil
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mcp_trust.replay.collector import baseline, collect, earlier_copies
+from mcp_trust.replay import weekly as weekly_module
+from mcp_trust.replay.collector import choose_baseline, collect
 from mcp_trust.replay.compare import Check
 from mcp_trust.replay.fetcher import CollectError, Transient
 from mcp_trust.replay.history import HistoryError
@@ -140,7 +142,7 @@ def test_truncated_read_is_marked_and_never_compared(tmp_path: Path) -> None:
     assert not list(tmp_path.glob("changes-*.md")) and not list(tmp_path.glob("registry-*/history"))
     bad = sorted(tmp_path.glob("registry-*"))[-1]
     assert json.loads((bad / "meta.json").read_text())["complete"] is False
-    assert baseline(tmp_path, LATER, REG).folder == first
+    assert choose_baseline(tmp_path, LATER, REG).folder == first
 
 
 def test_next_weekly_run_starts_over_and_leaves_an_unfinished_folder_alone(
@@ -148,7 +150,7 @@ def test_next_weekly_run_starts_over_and_leaves_an_unfinished_folder_alone(
 ) -> None:
     leftover = tmp_path / "registry-20260101T000000Z"
     leftover.mkdir()
-    (leftover / "rows.jsonl.gz").write_bytes(b"half")
+    (leftover / "rows.jsonl.gz.part").write_bytes(b"half")
     assert weekly(tmp_path, SECOND, T2) == 0
     assert leftover.exists() and "1 unfinished reads in" in capsys.readouterr().out
     done = [p for p in tmp_path.glob("registry-*") if (p / "meta.json").exists()]
@@ -169,9 +171,10 @@ def test_a_short_read_is_not_compared_and_the_old_copy_stays_the_baseline(
     stop = {"registry_url": REG, "pause": 0, "sleep": lambda _s: None}
     assert run_weekly(tmp_path, [CHECK], fetch=cut, now=at(T2), **stop) == 3
     out = capsys.readouterr().out
-    assert f"220 of the 300 names in {first.name} are gone" in out and "nothing was compared" in out
+    assert "220 of the 300 names in the earlier copy are gone" in out
+    assert "nothing was compared" in out
     assert len(list(tmp_path.glob("changes-*"))) == 1  # Only that of the first week.
-    assert baseline(tmp_path, LATER, REG).folder == first
+    assert choose_baseline(tmp_path, LATER, REG).folder == first
     # Three of 300 names is still one percent.
     assert weekly(tmp_path, servers[3:], "2026-02-12T00:00:00+00:00") == 0
     _, note = sorted(tmp_path.glob("changes-*"))
@@ -225,43 +228,141 @@ def test_only_a_copy_of_the_same_registry_is_a_baseline(tmp_path: Path) -> None:
     assert week(FIRST[:1], REG, "2026-02-12T00:00:00+00:00") == 3
 
 
-def test_odd_folders_are_no_baseline_and_no_trouble(
+GOOD = {
+    "schema": 4,
+    "source": REG,
+    "complete": True,
+    "stop_reason": "end",
+    "started_at": "2026-01-10T00:00:00Z",
+    "pages": 1,
+    "rows": 1,
+}
+UNCLEAR: dict[str, Any] = {
+    "empty": "",
+    "list": "[]",
+    "nested": "[" * 200_000,
+    "no fields": "{}",
+    **{f"no {key}": {k: v for k, v in GOOD.items() if k != key} for key in GOOD if key != "pages"},
+    **{f"null {key}": {**GOOD, key: None} for key in GOOD},
+    "newer format": {**GOOD, "schema": 5},
+    "true format": {**GOOD, "schema": True},
+    "text format": {**GOOD, "schema": "4"},
+    "complete as a number": {**GOOD, "complete": 1},
+    "stopped early": {**GOOD, "stop_reason": "page_cap"},
+    "odd start": {**GOOD, "started_at": "soon"},
+    "start without a zone": {**GOOD, "started_at": "2026-01-10T00:00:00"},
+    "more rows": {**GOOD, "rows": 2},
+}
+
+
+def _copy(folder: Path, meta: Any) -> Path:
+    folder.mkdir(parents=True)
+    (folder / "meta.json").write_text(meta if isinstance(meta, str) else json.dumps(meta))
+    row = {"name": "a/one", "version": "1", "published": GOOD["started_at"]}
+    (folder / "rows.jsonl.gz").write_bytes(gzip.compress(json.dumps(row).encode() + b"\n"))
+    return folder
+
+
+@pytest.mark.parametrize("name", UNCLEAR)
+def test_a_copy_that_does_not_say_clearly_what_it_is_stops_the_check(
+    name: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = _copy(tmp_path / "registry-20260110T000000Z", UNCLEAR[name])
+    assert weekly(tmp_path, FIRST, T1) == 3
+    out = capsys.readouterr().out
+    assert f"copy {folder.name} could not be used" in out and "no usable earlier copy" in out
+    assert not list(tmp_path.glob("changes-*"))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        *({"schema": 1}, {"schema": 3}, {"complete": False, "stop_reason": "page_cap"}),
+        *({"source": "https://other.example.test"}, {"started_at": "2099-01-01T00:00:00Z"}),
+    ],
+)
+def test_a_copy_that_says_clearly_that_it_is_none_is_passed_over(
+    change: dict[str, Any], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _copy(tmp_path / "registry-20260110T000000Z", {**GOOD, **change})
+    assert weekly(tmp_path, FIRST, T1) == 0
+    out = capsys.readouterr().out
+    assert "no comparison yet" in out and "could not be used" not in out
+    assert ("its start is in the future" in out) == ("started_at" in change)
+
+
+def test_odd_folders_are_named_and_the_newest_good_copy_is_used(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    good = read(tmp_path, FIRST, T1)
-    text = (good / "meta.json").read_text()
-    for day, meta in (
-        *(("16", ""), ("17", "[]"), ("18", "[" * 200_000), ("19", '{"complete": true}')),
-        *(
-            ("20", text.replace("2026-01-15", "soon")),
-            ("21", text.replace("2026-01-15", "2027-01-15")),
-        ),
-    ):
-        shutil.copytree(good, tmp_path / f"registry-202601{day}T000000Z")
-        (tmp_path / f"registry-202601{day}T000000Z" / "meta.json").write_text(meta)
-    (tmp_path / "registry-20260122T000000Z").mkdir()
-    (tmp_path / "registry-20260123T000000Z").write_text("a file")
-    (tmp_path / "registry-20260124T000000Z").symlink_to(good)
-    no_rows = shutil.copytree(good, tmp_path / "registry-20260125T000000Z")
-    (no_rows / "rows.jsonl.gz").unlink()
-    (no_rows / "rows.jsonl.gz").mkdir()
-    # A copy with an older number at the end, and one under a name from the future.
-    shutil.copytree(good, tmp_path / f"{good.name}-2")
-    shutil.copytree(good, tmp_path / "registry-20990101T000000Z")
-    (tmp_path / "registry-notes").mkdir()
-    before = datetime.fromisoformat(T2)
-    earlier = earlier_copies(tmp_path, before, REG)
-    found = [folder.name for folder in earlier.folders]
-    assert found == ["registry-20990101T000000Z", no_rows.name, f"{good.name}-2", good.name]
-    assert earlier.unreadable == tuple(f"registry-202601{day}T000000Z" for day in (16, 17, 18, 20))
-    assert earlier.future == ("registry-20260121T000000Z",)
-    (tmp_path / found[0] / "rows.jsonl.gz").write_bytes(b"damaged")
-    assert weekly(tmp_path, SECOND, T2) == 0
+    _copy(tmp_path / "registry-20990101T000000Z", GOOD)
+    second = _copy(tmp_path / "called differently", {**GOOD, "started_at": "2026-01-11T00:00:00Z"})
+    damaged = _copy(tmp_path / "damaged", {**GOOD, "started_at": "2026-01-12T00:00:00Z"})
+    (damaged / "rows.jsonl.gz").write_bytes(b"damaged")
+    (tmp_path / "registry-20260101T000000Z").mkdir()
+    (tmp_path / "registry-20260102T000000Z").write_text("a file")
+    (tmp_path / "registry-20260103T000000Z").symlink_to(tmp_path / "nowhere")
+    (tmp_path / "registry-20260104T000000Z").mkdir()
+    (tmp_path / "registry-20260104T000000Z" / "rows.jsonl.gz").write_bytes(b"no metadata")
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes.txt").write_text("mine")
+    assert weekly(tmp_path, [entry("a/one", "1"), *FIRST], T1) == 0
     out = capsys.readouterr().out
-    for name in (*found[:2], *earlier.unreadable):
-        assert out.count(f"copy {name} could not be used") == 1
-    assert out.count("copy registry-20260121T000000Z is left out: its start is in the future") == 1
-    assert f"compared with {found[2]}" in out
+    odd = [f"registry-2026010{day}T000000Z" for day in (2, 3, 4)]
+    assert re.findall(r"copy (.+) could not be used", out) == [*odd, "damaged"]
+    assert f"compared with {second.name}" in out and "notes" not in out
+
+
+@pytest.mark.parametrize(
+    "name", ["registry-20260115T000000Z", "registry-20260115T000000Z-2", "other"]
+)
+def test_a_copy_with_the_same_start_stops_the_run_before_it_fetches(
+    name: str, tmp_path: Path
+) -> None:
+    _copy(tmp_path / name, {**GOOD, "started_at": "2026-01-15T00:00:00Z"})
+    asked: list[str] = []
+    with pytest.raises(CollectError, match="exists already"):
+        run_weekly(tmp_path, [], fetch=asked.append, registry_url=REG, now=at(T1))
+    assert asked == [] and {p.name for p in tmp_path.iterdir()} == {name, ".lock"}
+
+
+@pytest.mark.parametrize("moment", ["while fetching", "while writing the history"])
+@pytest.mark.parametrize("change", ["moved", "other rows", "other metadata"])
+def test_the_chosen_copy_must_stay_as_it_was(
+    moment: str, change: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    older = _copy(tmp_path / "older", GOOD)
+    chosen = _copy(tmp_path / "chosen", {**GOOD, "started_at": "2026-01-12T00:00:00Z"})
+
+    def disturb() -> None:
+        if change == "moved":
+            chosen.rename(tmp_path.parent / f"{tmp_path.name}-aside")
+        elif change == "other rows":
+            (chosen / "rows.jsonl.gz").write_bytes((older / "rows.jsonl.gz").read_bytes() + b"\0")
+        else:
+            (chosen / "meta.json").write_text(
+                json.dumps({**GOOD, "started_at": "2026-01-13T00:00:00Z"})
+            )
+
+    pages, write = fake([entry("a/one", "1"), *FIRST]), weekly_module.write_history
+
+    def fetch(url: str) -> Any:
+        if moment == "while fetching" and "cursor" not in url:
+            disturb()
+        return pages(url)
+
+    def write_history(*args: Any, **options: Any) -> Any:
+        if moment != "while fetching":
+            disturb()
+        return write(*args, **options)
+
+    monkeypatch.setattr(weekly_module, "write_history", write_history)
+    options = {"registry_url": REG, "now": at(T1), "pause": 0, "sleep": lambda _s: None}
+    if moment == "while fetching":
+        assert run_weekly(tmp_path, [], fetch=fetch, **options) == 3
+    else:
+        with pytest.raises(CollectError, match="chosen was moved or changed meanwhile"):
+            run_weekly(tmp_path, [], fetch=fetch, **options)
+    assert not list(tmp_path.glob("changes-*"))
 
 
 @pytest.mark.parametrize("part", ["rows.jsonl.gz", "meta.json"])
@@ -273,10 +374,11 @@ def test_a_read_that_no_copy_can_check_is_not_complete(
     (only / part).write_bytes((only / part).read_bytes()[:-20])
     assert weekly(tmp_path, FIRST[:1], T2) == 3
     out = capsys.readouterr().out
-    assert "no earlier copy can be read" in out and f"copy {only.name} could not be used" in out
-    assert "move what cannot be used to another folder" in out
+    assert "no usable earlier copy" in out and f"copy {only.name} could not be used" in out
+    assert "move what could not be used to another folder" in out
     # Once it is moved away, the next read starts over.
-    only.rename(tmp_path / "moved")
+    (tmp_path / "aside").mkdir()
+    only.rename(tmp_path / "aside" / only.name)
     assert weekly(tmp_path, FIRST, "2026-02-12T00:00:00+00:00") == 0
 
 
@@ -286,7 +388,7 @@ def test_lost_versions_are_noticed_when_every_name_is_still_there(
     versions = [entry("a/one", f"1.0.{number:03}") for number in range(200)]
     assert weekly(tmp_path, versions, T1) == 0
     assert weekly(tmp_path, versions[:150], T2) == 3
-    assert "50 of the 200 versions in registry-" in capsys.readouterr().out
+    assert "50 of the 200 versions in the earlier copy" in capsys.readouterr().out
     assert weekly(tmp_path, versions[2:], "2026-02-12T00:00:00+00:00") == 0
 
 

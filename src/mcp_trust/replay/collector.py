@@ -67,6 +67,41 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _digest(folder: Path) -> str:
+    """The exact files of a copy, to notice when they change."""
+    digest = hashlib.sha256()
+    try:
+        for name in (META_NAME, DATA_NAME):
+            digest.update(hashlib.sha256((folder / name).read_bytes()).digest())
+    except OSError:
+        raise CollectError("its files cannot be read") from None
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """The earlier copy that a read is checked against and compared with, chosen once."""
+
+    folder: Path | None = None
+    digest: str = ""
+    # Everything that may be an earlier copy, newest first, the chosen one included.
+    copies: tuple[Path, ...] = ()
+    # What looks like a copy and cannot be used, and copies from the future, one line each.
+    unusable: tuple[str, ...] = ()
+    future: tuple[str, ...] = ()
+
+    def load(self) -> Run | None:
+        """The rows of the chosen copy, exactly as they were when it was chosen."""
+        if self.folder is None:
+            return None
+        try:
+            if _digest(self.folder) == self.digest:
+                return read_run(self.folder)
+        except CollectError:
+            pass
+        raise CollectError(f"the earlier copy {self.folder.name} was moved or changed meanwhile")
+
+
 @dataclass(frozen=True)
 class Outcome:
     complete: bool
@@ -76,7 +111,7 @@ class Outcome:
     run_dir: Path
     skipped: int = 0
     unfinished: tuple[str, ...] = ()
-    notes: tuple[str, ...] = ()
+    baseline: Baseline = Baseline()
 
 
 def _fsync_dir(path: Path) -> None:
@@ -98,10 +133,10 @@ def _write_meta(path: Path, payload: dict[str, Any]) -> None:
 
 
 def unfinished_runs(out_dir: Path) -> list[Path]:
-    """Run folders (exact run-name pattern only) without metadata. Nothing here deletes them.
+    """Run folders (exact run-name pattern only) of stopped reads. Nothing here deletes them.
 
-    Only a missing meta.json (FileNotFoundError from lstat) makes a folder unfinished; any
-    other error, such as an unreadable folder, skips it: it is not ours to judge.
+    Such a folder has neither meta.json nor rows under their final name. A folder that
+    cannot be read is skipped: it is not ours to judge.
     """
     found: list[Path] = []
     for folder in sorted(out_dir.glob("registry-*")):
@@ -110,11 +145,11 @@ def unfinished_runs(out_dir: Path) -> list[Path]:
         try:
             if not stat.S_ISDIR(os.lstat(folder).st_mode):
                 continue
-            os.lstat(folder / META_NAME)
-        except FileNotFoundError:
-            found.append(folder)
+            present = set(os.listdir(folder))
         except OSError:
             continue
+        if not present & {META_NAME, DATA_NAME}:
+            found.append(folder)
     return found
 
 
@@ -123,7 +158,8 @@ def describe(outcome: Outcome, out_dir: Path) -> str:
     text = f"{state}: {outcome.pages} pages, {outcome.rows} rows, folder {outcome.run_dir}"
     if outcome.skipped:
         text += f"; {outcome.skipped} entries were unusable"
-    text += "".join(f"\n{note}" for note in outcome.notes)
+    baseline = outcome.baseline
+    text += "".join(f"\n{line}" for line in (*baseline.unusable, *baseline.future))
     if outcome.unfinished:
         shown = ", ".join(outcome.unfinished[:10])
         more = f" and {len(outcome.unfinished) - 10} more" if len(outcome.unfinished) > 10 else ""
@@ -145,87 +181,91 @@ def _new_run_dir(out_dir: Path, started: datetime) -> Path:
     return folder
 
 
-@dataclass(frozen=True)
-class Earlier:
-    """The earlier copies of one registry in the current format, newest first."""
+def _start_of_copy(folder: Path, source: str) -> datetime | None:
+    """When this copy was read. None when it says itself that it is no copy to compare with.
 
-    folders: tuple[Path, ...]
-    # Folders that cannot say what they are, and copies that started after this read.
-    unreadable: tuple[str, ...]
-    future: tuple[str, ...]
+    Whatever it does not say clearly is an error, never a reason to pass it over.
+    """
+    try:
+        present = set(os.listdir(folder))
+    except OSError:
+        raise CollectError("it cannot be opened as a folder") from None
+    if not present & {META_NAME, DATA_NAME}:
+        return None  # A read that was stopped: the rows get their name at the end.
+    try:
+        meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
+    except (OSError, RecursionError, ValueError):
+        raise CollectError(f"its {META_NAME} cannot be read") from None
+    if not isinstance(meta, dict):
+        raise CollectError(f"its {META_NAME} is not an object")
+    schema, stated = meta.get("schema"), meta.get("source")
+    if type(schema) is int and 0 < schema < SCHEMA:
+        return None
+    if type(schema) is not int or schema != SCHEMA:
+        raise CollectError("its format is unknown")
+    if meta.get("complete") is False:
+        return None
+    if not isinstance(stated, str) or not stated:
+        raise CollectError("it does not say which registry it is from")
+    if stated.rstrip("/") != source.rstrip("/"):
+        return None
+    started = read_started(meta)
+    if meta.get("complete") is not True or meta.get("stop_reason") != "end" or started is None:
+        raise CollectError("it does not say clearly that and when it was read to the end")
+    return started
 
 
-def earlier_copies(out_dir: Path, before: datetime, source: str) -> Earlier:
-    """What a copy says about itself counts, not the name of its folder."""
-    found: list[tuple[datetime, str, Path]] = []
-    unreadable: list[str] = []
+def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
+    """Look at every copy once, before anything is fetched, and take the newest usable one."""
+    copies: list[tuple[datetime, str, Path]] = []
+    unusable: list[str] = []
     future: list[str] = []
-    for folder in sorted(out_dir.glob("registry-*")):
-        if not RUN_NAME.fullmatch(folder.name) or folder.is_symlink():
+    for folder in sorted(out_dir.iterdir()):
+        if not RUN_NAME.fullmatch(folder.name) and not os.path.exists(folder / META_NAME):
             continue
         try:
-            meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
-        except (FileNotFoundError, NotADirectoryError):
-            continue  # An unfinished read, or no folder at all.
-        except (OSError, RecursionError, ValueError):
-            meta = None
-        if not isinstance(meta, dict):
-            unreadable.append(folder.name)
-            continue
-        if (
-            meta.get("complete") is not True
-            or meta.get("schema") != SCHEMA
-            or meta.get("stop_reason") != "end"
-            or str(meta.get("source")).rstrip("/") != source.rstrip("/")
-        ):
-            continue
-        started = read_started(meta)
-        if started is None:
-            unreadable.append(folder.name)
-        elif started < before:
-            found.append((started, folder.name, folder))
-        elif started > before:
-            future.append(folder.name)
-    folders = tuple(folder for _, _, folder in sorted(found, reverse=True))
-    return Earlier(folders, tuple(unreadable), tuple(future))
-
-
-@dataclass(frozen=True)
-class Baseline:
-    """The copy that a read is checked against and compared with, if there is one."""
-
-    folder: Path | None = None
-    run: Run | None = None
-    # Copies that could not be used, with the reason, and other lines for the person.
-    unusable: tuple[str, ...] = ()
-    notes: tuple[str, ...] = ()
-
-
-def baseline(out_dir: Path, before: datetime, source: str) -> Baseline:
-    """The newest earlier copy that can be read. The only place that picks one."""
-    earlier = earlier_copies(out_dir, before, source)
-    unusable = [f"copy {name} could not be used (its {META_NAME})" for name in earlier.unreadable]
-    notes = [f"copy {name} is left out: its start is in the future" for name in earlier.future]
-    for folder in earlier.folders:
-        try:
-            run = read_run(folder)
+            started = _start_of_copy(folder, source)
         except CollectError as exc:
             unusable.append(f"copy {folder.name} could not be used ({exc})")
             continue
-        return Baseline(folder, run, tuple(unusable), tuple(notes))
-    return Baseline(unusable=tuple(unusable), notes=tuple(notes))
+        if started is None:
+            continue
+        if started == now:
+            raise CollectError(
+                f"a run with this start time exists already: {folder.name}; nothing was fetched"
+            )
+        if started > now:
+            future.append(f"copy {folder.name} is left out: its start is in the future")
+        else:
+            copies.append((started, folder.name, folder))
+    ordered = tuple(folder for _, _, folder in sorted(copies, reverse=True))
+    chosen, digest = None, ""
+    for folder in ordered:
+        try:
+            digest = _digest(folder)
+            read_run(folder)
+        except CollectError as exc:
+            unusable.append(f"copy {folder.name} could not be used ({exc})")
+            continue
+        chosen = folder
+        break
+    return Baseline(chosen, digest if chosen else "", ordered, tuple(unusable), tuple(future))
 
 
-def too_short(earlier: Baseline, versions: Collection[tuple[str, str]]) -> str | None:
+def too_short(baseline: Baseline, versions: Collection[tuple[str, str]]) -> str | None:
     """Why this read cannot count as complete, judged by the earlier copy, or None."""
-    if earlier.folder is None or earlier.run is None:
-        if not earlier.unusable:
+    try:
+        earlier = baseline.load()
+    except CollectError as exc:
+        return f"{exc}, so nothing can check this read"
+    if earlier is None:
+        if not baseline.unusable:
             return None
         return (
-            f"no earlier copy can be read to check this read against: {'; '.join(earlier.unusable)}"
-            "; move what cannot be used to another folder and read again"
+            "there is no usable earlier copy to check this read against; move what could not be "
+            "used to another folder and read again"
         )
-    before = {(row["name"], row["version"]) for row in earlier.run.rows}
+    before = {(row["name"], row["version"]) for row in earlier.rows}
     now = set(versions)
     for what, old, new in (
         ("names", {name for name, _ in before}, {name for name, _ in now}),
@@ -234,9 +274,8 @@ def too_short(earlier: Baseline, versions: Collection[tuple[str, str]]) -> str |
         lost = len(old - new)
         if lost > LOST_LIMIT * len(old):
             return (
-                f"{lost} of the {len(old)} {what} in {earlier.folder.name} are gone; if the "
-                "registry really dropped them, move the older copies to another folder and read "
-                "again"
+                f"{lost} of the {len(old)} {what} in the earlier copy are gone; if the registry "
+                "really dropped them, move the older copies to another folder and read again"
             )
     return None
 
@@ -279,6 +318,9 @@ def _collect(
     now: Callable[[], datetime],
 ) -> Outcome:
     started = now()
+    baseline = choose_baseline(
+        out_dir, started.astimezone(UTC).replace(microsecond=0), registry_url
+    )
     run_dir = _new_run_dir(out_dir, started)
     part = run_dir / (DATA_NAME + ".part")
     seen: set[str] = set()
@@ -359,15 +401,12 @@ def _collect(
             seen.add(following)
             cursor = following
             sleep(pause)
-    notes: tuple[str, ...] = ()
     if reason == "end" and rows == 0:
         reason = "error: the registry returned no rows"
     if reason == "end" and skipped > SKIP_LIMIT * (rows + skipped):
         reason = f"error: {skipped} of {rows + skipped} entries were unusable"
     if reason == "end":
-        earlier = baseline(out_dir, started.astimezone(UTC).replace(microsecond=0), registry_url)
-        notes = (*earlier.unusable, *earlier.notes)
-        if problem := too_short(earlier, fingerprints.keys()):
+        if problem := too_short(baseline, fingerprints.keys()):
             reason = f"error: {problem}"
     complete = reason == "end"
     with part.open("rb") as handle:
@@ -388,7 +427,7 @@ def _collect(
         "stop_reason": reason,
     }
     _write_meta(run_dir / META_NAME, meta)
-    return Outcome(complete, reason, pages, rows, run_dir, skipped, notes=notes)
+    return Outcome(complete, reason, pages, rows, run_dir, skipped, baseline=baseline)
 
 
 def _get(fetch: Fetch, url: str, sleep: Callable[[float], None]) -> Any:

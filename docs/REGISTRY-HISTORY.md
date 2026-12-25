@@ -34,16 +34,24 @@ folders (exact name, owner process no longer running) so they can be deleted by 
 A run that is killed while it writes the change note leaves `changes-<read>.md.tmp-<pid>`, and the
 next `weekly` run names that file in the same way.
 Nothing here deletes anything the run did not create.
-The output says how many unfinished reads (folders with no
-`meta.json`) can be deleted by hand. If the registry asks for a wait longer than a minute,
+The output says how many unfinished reads (folders with
+neither `meta.json` nor finished rows) can be deleted by hand. If the registry asks for a wait longer than a minute,
 the run stops as incomplete and says how long to wait. A run is marked incomplete when more
 than 1% of entries are unusable, or when the same server version shows up twice with
 different content. It is also incomplete when a page has another number of entries than it says,
 or when more than 1% of the names, or of the versions, in the newest earlier copy that can be read
 are gone. The registry keeps deleted servers in its list, so both normally stay. The earlier copy
-then remains the one to compare with. When there are earlier copies and none of them can be read, a
-read is incomplete too, and the job names what to move away. A copy whose start lies in the future
-is named and left out. Copies made before this rule (format 3) can still be read, but nothing is checked
+then remains the one to compare with.
+
+The earlier copy is chosen once, before anything is fetched. A copy is passed over only when its own
+`meta.json` says why: another registry, an older format, an incomplete read, or a start in the future
+(this one is named). Anything else that looks like a copy and cannot be understood is named. The rows are opened from
+the newest copy on until one can be read, and those that cannot are named too.
+When there is no usable copy beside it, the new read is incomplete, because nothing can check it:
+move what is named to another folder and read again. When the chosen copy is moved or changed before
+the note is written, the job stops with a message and writes no note.
+
+Copies made before this rule (format 3) can still be read, but nothing is checked
 against them: the first complete read in format 4 starts the comparison, and its note says "No
 comparison yet". If the registry really dropped the names, move the older copies to another folder
 and read again.
