@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "dependencies": { "chart-color-audit": "0.2.5" }
+}

@@ -1,0 +1,4 @@
+{
+  "private": true,
+  "dependencies": { "proofmark-hash": "1.0.0" }
+}
