@@ -35,7 +35,11 @@ The output says how many unfinished reads (folders with no
 `meta.json`) can be deleted by hand. If the registry asks for a wait longer than a minute,
 the run stops as incomplete and says how long to wait. A run is marked incomplete when more
 than 1% of entries are unusable, or when the same server version shows up twice with
-different content.
+different content. It is also incomplete when a page has another number of entries than it says,
+or when more than 1% of the names in the newest earlier complete copy are gone. The registry keeps
+deleted servers in its list, so names normally stay. The earlier copy then remains the one to
+compare with. If the registry really dropped the names, move the older copies to another folder
+and read again.
 
 ## Try it by hand
 

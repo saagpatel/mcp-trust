@@ -10,7 +10,6 @@ its own); a stuck run holds the folder lock until it is stopped, and the next ru
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections import Counter
@@ -18,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from mcp_trust.replay.collector import RUN_NAME, CollectError, collect, describe
+from mcp_trust.replay.collector import CollectError, collect, describe, previous_copies
 from mcp_trust.replay.compare import Check, Result, compare
 from mcp_trust.replay.history import (
     HistoryError,
@@ -29,7 +28,7 @@ from mcp_trust.replay.history import (
     read_started,
 )
 from mcp_trust.replay.history_files import write_history
-from mcp_trust.replay.snapshot import SCHEMA, Run, read_run
+from mcp_trust.replay.snapshot import Run, read_run
 
 
 @dataclass(frozen=True)
@@ -129,33 +128,6 @@ def render_changes(c: Changes) -> str:
         f"## Publishers that gained the most\n\n{lines(c.gainers)}\n\n"
         f"## Publishers that lost the most\n\n{lines(c.losers)}\n"
     )
-
-
-def previous_copies(out_dir: Path, before: str) -> list[Path]:
-    """Finished run folders (run-name pattern, current format) before ``before``, newest first."""
-    found: list[Path] = []
-    for folder in sorted(out_dir.glob("registry-*")):
-        try:
-            if (
-                not RUN_NAME.fullmatch(folder.name)
-                or folder.name >= before
-                or folder.is_symlink()
-                or not folder.is_dir()
-            ):
-                continue
-            meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
-            ready = (folder / "rows.jsonl.gz").exists()
-        except (OSError, ValueError):
-            continue
-        if (
-            isinstance(meta, dict)
-            and meta.get("complete") is True
-            and meta.get("schema") == SCHEMA
-            and meta.get("stop_reason") == "end"
-            and ready
-        ):
-            found.append(folder)
-    return found[::-1]
 
 
 def previous_complete(out_dir: Path, before: str) -> Path | None:
