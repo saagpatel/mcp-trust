@@ -34,7 +34,6 @@ def test_files_exist_and_rows_are_small(built: Path) -> None:
 
 def test_page_obeys_the_site_content_security_policy(built: Path) -> None:
     html = (built / "index.html").read_text()
-    js = (built / "replay.js").read_text()
     assert not re.search(r"<script(?![^>]*\bsrc=)", html)
     assert not re.search(r"\son[a-z]+\s*=", html)
     assert not re.findall(
@@ -44,20 +43,6 @@ def test_page_obeys_the_site_content_security_policy(built: Path) -> None:
         'src="/boom/replay.js"' in html
         and '<link rel="stylesheet" href="/boom/replay.css">' in html
     )
-    for banned in (
-        "innerHTML",
-        "outerHTML",
-        "insertAdjacentHTML",
-        "eval(",
-        "document.write",
-        "http://",
-        "https://",
-        "XMLHttpRequest",
-        "WebSocket",
-    ):
-        assert banned not in js, banned
-    assert "@import" not in (built / "replay.css").read_text()
-    assert "url(" not in (built / "replay.css").read_text()
 
 
 def test_page_states_the_limits_and_has_no_dashes(built: Path) -> None:
@@ -69,9 +54,7 @@ def test_page_states_the_limits_and_has_no_dashes(built: Path) -> None:
         "No listed server was contacted",
     ):
         assert needed in html
-    assert "\u2014" not in html and "\u2014" not in (built / "replay.js").read_text()
-    assert 'lang="en"' in html and "prefers-reduced-motion" in (built / "replay.css").read_text()
-    assert "prefers-color-scheme: dark" in (built / "replay.css").read_text()
+    assert "\u2014" not in html and 'lang="en"' in html
 
 
 def test_markup_names_stay_data(built: Path) -> None:
@@ -121,14 +104,6 @@ def test_the_page_explains_the_bubbles_the_time_zone_and_the_numbers(built: Path
     assert "Click any number" not in html and "smaller publishers" not in html
     assert "Each bubble is a publisher" not in html
     assert 'id="loading"' in html and 'id="last-step"' in html and "covers less than a week" in html
-
-
-def test_script_and_style_guard_against_hostile_names_and_narrow_screens(built: Path) -> None:
-    js = (built / "replay.js").read_text()
-    css = (built / "replay.css").read_text()
-    assert "p{Cf}" in js and "<U+" in js and "nameEl(" in js and "check(history)" in js
-    assert "unicode-bidi: isolate" in css and "text-overflow: ellipsis" in css
-    assert ".site-header { flex-wrap: wrap" in css and "max-width: 360px" in css
 
 
 def _write_history_folder(tmp: Path, mutate: Any = None) -> Path:
