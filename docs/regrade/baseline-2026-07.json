@@ -1,0 +1,587 @@
+{
+  "counts": {
+    "disposition_masked_entries": 8,
+    "operator_masked_file": 4,
+    "policy_denominator": 31,
+    "policy_eligible_scannable": 22,
+    "policy_excluded_blocked": 9,
+    "published_and_blocked": 5,
+    "published_and_scannable": 18,
+    "published_in_snapshot": 23,
+    "scannable_but_withheld": 4,
+    "seed_entries": 31,
+    "withheld_union": 8
+  },
+  "engine_versions": [
+    "2.4.0"
+  ],
+  "grading": "mcp_trust.core.grading as of the freeze",
+  "scan_date": "2026-07-04",
+  "schema": "McpTrustRegradeBaselineV1",
+  "servers": [
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 2,
+      "danger_score": 10.0,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 2.25,
+        "file_access": 1.8,
+        "network_access": 1.5,
+        "shell_execution": 2.7
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "critical": 2,
+        "high": 5,
+        "low": 19,
+        "medium": 8
+      },
+      "grade": "F",
+      "name": "ai.adeu/adeu",
+      "scanned_at": "2026-07-04T08:17:47.278372+00:00",
+      "slug": "ai-adeu-adeu-1-7-1",
+      "tool_count": 9,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 1,
+      "danger_score": 9.84,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 2.25,
+        "file_access": 1.2,
+        "network_access": 1.5,
+        "shell_execution": 2.7
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "critical": 1,
+        "high": 5,
+        "low": 57,
+        "medium": 5
+      },
+      "grade": "F",
+      "name": "ai.ravenmcp/raven-mcp",
+      "scanned_at": "2026-07-04T08:17:50.848574+00:00",
+      "slug": "ai-ravenmcp-raven-mcp-1-3-3",
+      "tool_count": 27,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 1,
+      "danger_score": 8.76,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 2.25,
+        "file_access": 1.8,
+        "network_access": 1.5,
+        "shell_execution": 1.8
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "critical": 1,
+        "high": 8,
+        "low": 135,
+        "medium": 37
+      },
+      "grade": "F",
+      "name": "com.kage-core/kage",
+      "scanned_at": "2026-07-04T08:17:51.560795+00:00",
+      "slug": "com-kage-core-kage-2-3-0",
+      "tool_count": 66,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 4.86,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 1.8,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 3,
+        "low": 18,
+        "medium": 6
+      },
+      "grade": "C",
+      "name": "com.kogcat/kogcat-mcp",
+      "scanned_at": "2026-07-04T08:17:52.064100+00:00",
+      "slug": "com-kogcat-kogcat-mcp-0-46-2",
+      "tool_count": 9,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 3.42,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 0.6,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 10,
+        "medium": 4
+      },
+      "grade": "B",
+      "name": "com.mythsensus/mythsensus-mcp",
+      "scanned_at": "2026-07-04T08:17:53.570929+00:00",
+      "slug": "com-mythsensus-mythsensus-mcp-0-2-1",
+      "tool_count": 5,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 4.14,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 1.2,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 2,
+        "medium": 3
+      },
+      "grade": "C",
+      "name": "com.pulsemcp/image-diff",
+      "scanned_at": "2026-07-04T08:17:54.195624+00:00",
+      "slug": "com-pulsemcp-image-diff-0-1-3",
+      "tool_count": 1,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 3.18,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 0.9,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 2,
+        "low": 6
+      },
+      "grade": "B",
+      "name": "com.seanwinslow/intent-engineering",
+      "scanned_at": "2026-07-04T08:17:54.705488+00:00",
+      "slug": "com-seanwinslow-intent-engineering-0-2-0",
+      "tool_count": 3,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 3.78,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 0.9,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 1,
+        "low": 10,
+        "medium": 1
+      },
+      "grade": "C",
+      "name": "eu.regulatoryai/sovereign-ai-act-mcp",
+      "scanned_at": "2026-07-04T08:17:55.221307+00:00",
+      "slug": "eu-regulatoryai-sovereign-ai-act-mcp-1-2-0",
+      "tool_count": 5,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 1.0,
+      "critical_findings": 0,
+      "danger_score": 2.76,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 1.8,
+        "network_access": 0.0,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 7,
+        "low": 19,
+        "medium": 5
+      },
+      "grade": "B",
+      "name": "io.github.basicmachines-co/basic-memory",
+      "scanned_at": "2026-07-04T08:17:59.062205+00:00",
+      "slug": "io-github-basicmachines-co-basic-memory-0-22-1",
+      "tool_count": 23,
+      "transparency": "high"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 4.14,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 1.2,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 6,
+        "medium": 3
+      },
+      "grade": "C",
+      "name": "io.github.nickjlamb/redacta-mcp",
+      "scanned_at": "2026-07-04T08:18:01.663787+00:00",
+      "slug": "io-github-nickjlamb-redacta-mcp-1-2-1",
+      "tool_count": 3,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 1.0,
+      "critical_findings": 0,
+      "danger_score": 4.8,
+      "dimensions": {
+        "destructive": 0.0,
+        "exfiltration": 0.0,
+        "file_access": 1.0,
+        "network_access": 0.0,
+        "shell_execution": 1.8
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 5,
+        "medium": 2
+      },
+      "grade": "C",
+      "name": "io.github.UI5/webcomponents-react-mcp-server",
+      "scanned_at": "2026-07-04T08:18:02.943380+00:00",
+      "slug": "io-github-ui5-webcomponents-react-mcp-server-2-23-2",
+      "tool_count": 5,
+      "transparency": "high"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 2.82,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 0.6,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 2,
+        "medium": 1
+      },
+      "grade": "B",
+      "name": "AWS KB Retrieval (archived)",
+      "scanned_at": "2026-07-04T08:18:03.422269+00:00",
+      "slug": "mcp-archived-aws-kb-retrieval",
+      "tool_count": 1,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 3.18,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 0.9,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 2,
+        "low": 4
+      },
+      "grade": "B",
+      "name": "Brave Search (archived)",
+      "scanned_at": "2026-07-04T08:18:03.846210+00:00",
+      "slug": "mcp-archived-brave-search",
+      "tool_count": 2,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 2.1,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 0.0,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 2
+      },
+      "grade": "B",
+      "name": "EverArt (archived)",
+      "scanned_at": "2026-07-04T08:18:04.395647+00:00",
+      "slug": "mcp-archived-everart",
+      "tool_count": 1,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 3.54,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 1.2,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 1,
+        "low": 14,
+        "medium": 1
+      },
+      "grade": "C",
+      "name": "Google Maps (archived)",
+      "scanned_at": "2026-07-04T08:18:05.806607+00:00",
+      "slug": "mcp-archived-google-maps",
+      "tool_count": 7,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 7.86,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 1.8,
+        "network_access": 1.5,
+        "shell_execution": 1.8
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 4,
+        "low": 13,
+        "medium": 5
+      },
+      "grade": "F",
+      "name": "SQLite (archived)",
+      "scanned_at": "2026-07-04T08:18:07.193473+00:00",
+      "slug": "mcp-archived-sqlite",
+      "tool_count": 6,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 3.42,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 0.6,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 26,
+        "medium": 3
+      },
+      "grade": "B",
+      "name": "MCP Reference Everything",
+      "scanned_at": "2026-07-04T08:18:08.071354+00:00",
+      "slug": "mcp-reference-everything",
+      "tool_count": 13,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 2.1,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 0.0,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 2
+      },
+      "grade": "B",
+      "name": "MCP Reference Fetch",
+      "scanned_at": "2026-07-04T08:18:09.107793+00:00",
+      "slug": "mcp-reference-fetch",
+      "tool_count": 1,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 1.0,
+      "critical_findings": 0,
+      "danger_score": 6.66,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 1.8,
+        "network_access": 1.5,
+        "shell_execution": 0.9
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 5,
+        "low": 27,
+        "medium": 4
+      },
+      "grade": "D",
+      "name": "MCP Reference Filesystem",
+      "scanned_at": "2026-07-04T08:18:09.658509+00:00",
+      "slug": "mcp-reference-filesystem",
+      "tool_count": 14,
+      "transparency": "high"
+    },
+    {
+      "annotation_coverage": 1.0,
+      "critical_findings": 0,
+      "danger_score": 2.76,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 1.8,
+        "network_access": 0.0,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 1,
+        "low": 8,
+        "medium": 7
+      },
+      "grade": "B",
+      "name": "MCP Reference Git",
+      "scanned_at": "2026-07-04T08:18:10.590157+00:00",
+      "slug": "mcp-reference-git",
+      "tool_count": 12,
+      "transparency": "high"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 4.26,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 0.0,
+        "file_access": 1.8,
+        "network_access": 1.5,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "high": 5,
+        "low": 18,
+        "medium": 4
+      },
+      "grade": "C",
+      "name": "MCP Reference Memory",
+      "scanned_at": "2026-07-04T08:18:11.146190+00:00",
+      "slug": "mcp-reference-memory",
+      "tool_count": 9,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 0.0,
+      "critical_findings": 0,
+      "danger_score": 7.74,
+      "dimensions": {
+        "destructive": 2.0,
+        "exfiltration": 1.5,
+        "file_access": 1.2,
+        "network_access": 1.5,
+        "shell_execution": 1.8
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 2,
+        "medium": 3
+      },
+      "grade": "F",
+      "name": "MCP Reference Sequential Thinking",
+      "scanned_at": "2026-07-04T08:18:11.679214+00:00",
+      "slug": "mcp-reference-sequential-thinking",
+      "tool_count": 1,
+      "transparency": "low"
+    },
+    {
+      "annotation_coverage": 1.0,
+      "critical_findings": 0,
+      "danger_score": 1.2,
+      "dimensions": {
+        "destructive": 0.0,
+        "exfiltration": 0.0,
+        "file_access": 1.0,
+        "network_access": 0.0,
+        "shell_execution": 0.0
+      },
+      "engine": "mcpaudit",
+      "engine_version": "2.4.0",
+      "findings_by_severity": {
+        "low": 2
+      },
+      "grade": "A",
+      "name": "MCP Reference Time",
+      "scanned_at": "2026-07-04T08:18:12.626276+00:00",
+      "slug": "mcp-reference-time",
+      "tool_count": 2,
+      "transparency": "high"
+    }
+  ],
+  "snapshot_sha256": "5daeff714b119f267d0e8832faa9444fe615961bf789e4ff45fa7bd575020f55"
+}
