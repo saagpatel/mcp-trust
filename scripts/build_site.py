@@ -36,7 +36,7 @@ from mcp_trust.catalog.seed import seed_into
 from mcp_trust.core import grading
 from mcp_trust.core.governance import MASKED_BADGE_MESSAGE
 from mcp_trust.core.models import ScanRecord
-from mcp_trust.core.right_answers import RightAnswers, parse_right_answers
+from mcp_trust.core.right_answers import RightAnswers, RightAnswersError, parse_right_answers
 from mcp_trust.engine.stub import StubEngine
 from mcp_trust.refresh import verified_masked_scan_slugs
 from mcp_trust.site.generator import generate_site
@@ -105,7 +105,10 @@ def _load_right_answers(path: str) -> dict[str, RightAnswers]:
         raw = Path(path).read_text(encoding="utf-8")
     except FileNotFoundError:
         return {}
-    return parse_right_answers(json.loads(raw))
+    try:
+        return parse_right_answers(json.loads(raw))
+    except json.JSONDecodeError as exc:
+        raise RightAnswersError(f"right answers are not JSON: {exc}") from exc
 
 
 def _load_masked_slugs(path: str) -> set[str]:
@@ -302,17 +305,20 @@ def main(argv: list[str] | None = None) -> int:
         # misclassified as future-dated evidence by a few microseconds.
         render_now = datetime.now(tz=UTC)
         corrections = _load_corrections(args.corrections)
-        right_answers = _load_right_answers(args.right_answers)
-        build = generate_site(
-            conn,
-            args.out,
-            base_url=args.base_url,
-            now=render_now,
-            corrections=corrections,
-            masked_slugs=masked_slugs,
-            masked_scan_succeeded_slugs=masked_scan_succeeded_slugs,
-            right_answers=right_answers,
-        )
+        try:
+            build = generate_site(
+                conn,
+                args.out,
+                base_url=args.base_url,
+                now=render_now,
+                corrections=corrections,
+                masked_slugs=masked_slugs,
+                masked_scan_succeeded_slugs=masked_scan_succeeded_slugs,
+                right_answers=_load_right_answers(args.right_answers),
+            )
+        except RightAnswersError as exc:
+            print(f"right answers refused: {exc}", file=sys.stderr)
+            return 1
         print(
             f"Built static site for {build.server_count} server(s) "
             f"({build.scanned_count} scanned, {build.stale_count} stale, "

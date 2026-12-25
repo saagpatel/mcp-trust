@@ -1,8 +1,11 @@
 # Correctness questions
 
-These files hold questions with provable answers for catalog servers that compute
-things, such as dates, units, contrast, hashes, arithmetic, colour vision and regular expressions. They are for one purpose: to find out
-whether a server's answers are right. The safety grade does not use them.
+These files hold questions with provable answers for servers that have a trust card here
+and compute things, such as dates, units, contrast, hashes, arithmetic, colour vision and
+regular expressions. They are for one purpose: to find out whether a server's answers are right. The safety grade does not use them.
+
+None of the eleven servers is in the public catalog yet, so no result can be shown there.
+Adding them is a separate decision.
 
 No results are stored here. The questions say nothing about whether a server
 answers them well.

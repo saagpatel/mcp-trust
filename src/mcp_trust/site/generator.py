@@ -45,7 +45,7 @@ from mcp_trust.core.governance import FreshnessState, assess_scan_freshness
 from mcp_trust.core.models import ScanRecord, TrustGrade
 from mcp_trust.core.provenance import DEMO_DISCLOSURE, ScanProvenance, classify
 from mcp_trust.core.public_projection import project_public_summary
-from mcp_trust.core.right_answers import RightAnswers
+from mcp_trust.core.right_answers import RightAnswers, shown_results
 from mcp_trust.site.badges import badge_payload
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
@@ -126,7 +126,8 @@ def generate_site(
     right_answers:
         Correctness exam results by slug. They add one catalog column and one page,
         and touch no grade, badge or detail page. Without any, nothing is added.
-        Results of operator-masked servers are left out.
+        Results of operator-masked servers are left out. A result for another package or
+        version than the catalog entry stops the build.
     """
     out_dir = Path(out_dir)
     base_url = base_url.rstrip("/")
@@ -142,10 +143,7 @@ def generate_site(
     scan_repo = ScanRepository(conn)
 
     servers = server_repo.list()
-    unknown = set(right_answers or {}) - {server.slug for server in servers}
-    if unknown:
-        raise ValueError(f"right answers name servers outside the catalog: {sorted(unknown)}")
-    right_answers = {k: v for k, v in (right_answers or {}).items() if k not in masked_slugs}
+    shown = shown_results(right_answers, servers, masked_slugs)
     latest_readback = scan_repo.latest_all_readback()
     latest = latest_readback.records
 
@@ -263,7 +261,7 @@ def generate_site(
             rows,
             banner=DEMO_DISCLOSURE if demo_count else None,
             now=now,
-            right_answers=right_answers,
+            right_answers=shown,
         ),
     )
     pages.append(index_path)
@@ -281,9 +279,9 @@ def generate_site(
         _write(page_path, content)
         pages.append(page_path)
 
-    if right_answers:
+    if shown:
         page_path = out_dir / "ui" / "right-answers" / "index.html"
-        _write(page_path, render_right_answers(right_answers))
+        _write(page_path, render_right_answers(shown))
         pages.append(page_path)
 
     notfound_path = out_dir / "404.html"

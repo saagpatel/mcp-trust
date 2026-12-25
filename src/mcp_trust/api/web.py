@@ -44,7 +44,7 @@ from mcp_trust.core.governance import (
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
 from mcp_trust.core.provenance import ScanProvenance, classify
-from mcp_trust.core.right_answers import RightAnswers
+from mcp_trust.core.right_answers import ShownResult
 
 _log = logging.getLogger(__name__)
 
@@ -788,25 +788,44 @@ def _methodology_floor(
 # ---------------------------------------------------------------------------
 
 
-def _right_answers_cell(row: dict, right_answers: Mapping[str, RightAnswers] | None) -> str:
+_RIGHT_ANSWERS_SCOPE = (
+    "Right answers come from a few questions about one version of a server and are no "
+    "verdict on its safety."
+)
+_RIGHT_ANSWERS_NOTE = f'<p class="page-subtitle">{_RIGHT_ANSWERS_SCOPE}</p>'
+_RIGHT_ANSWERS_HEAD = '<th scope="col"><a href="/ui/right-answers">Right answers</a></th>'
+_QUESTIONS_URL = "https://github.com/saagpatel/mcp-trust/blob/main/correctness/questions"
+
+
+def _tested_version(shown: ShownResult) -> str:
+    note = "" if shown.version_in_catalog else " (this catalog names no version)"
+    return f"{escape(shown.result.version)}{note}"
+
+
+def _right_answers_cell(row: dict, right_answers: Mapping[str, ShownResult] | None) -> str:
     if not right_answers:
         return ""
-    result = right_answers.get(str(row.get("slug", "")))
-    if result is None:
+    shown = right_answers.get(str(row.get("slug", "")))
+    if row.get("operator_masked") or row.get("masked"):
+        text = "not shown"
+    elif shown is None:
         text = "not tested"
     else:
+        result = shown.result
         text = (
-            f"{result.right} of {result.asked}<br>"
-            f"<small>version {escape(result.version)}, {escape(result.date)}</small>"
+            f"{result.right} right, {len(result.wrong)} wrong, "
+            f"{len(result.no_answer)} no usable answer<br>"
+            f"<small>version {_tested_version(shown)}, {escape(result.date)}</small>"
         )
     return f'<td style="font-size:0.82rem;color:#57606a">{text}</td>'
 
 
-def render_right_answers(right_answers: Mapping[str, RightAnswers]) -> str:
+def render_right_answers(right_answers: Mapping[str, ShownResult]) -> str:
     """Render how the correctness exam works, with its results."""
-    results = [right_answers[slug] for slug in sorted(right_answers)]
-    wrong = sum(result.wrong for result in results)
-    silent = sum(result.no_answer for result in results)
+    shown = [right_answers[slug] for slug in sorted(right_answers)]
+    results = [item.result for item in shown]
+    wrong = sum(len(result.wrong) for result in results)
+    silent = sum(len(result.no_answer) for result in results)
     if not results:
         finding = "No results are published yet."
     elif wrong:
@@ -815,16 +834,34 @@ def render_right_answers(right_answers: Mapping[str, RightAnswers]) -> str:
         finding = "No wrong answer was found."
     if silent:
         finding += f" {silent} got no usable answer."
+    heads = ("Package", "Version", "Date", "Right", "Wrong", "No usable answer", "Thrown out")
+    head = "".join(f'<th scope="col">{name}</th>' for name in heads)
     rows = "".join(
-        f"<tr><td>{escape(r.package)}</td><td>{escape(r.version)}</td><td>{escape(r.date)}</td>"
-        f"<td>{r.right}</td><td>{r.asked}</td><td>{r.wrong}</td><td>{r.no_answer}</td>"
-        f"<td>{r.thrown_out}</td></tr>"
-        for r in results
+        f'<tr><td><a href="{_QUESTIONS_URL}/{escape(item.result.questions)}.json" '
+        f'rel="noopener noreferrer">{escape(item.result.package)}</a></td>'
+        f"<td>{_tested_version(item)}</td><td>{escape(item.result.date)}</td>"
+        f"<td>{item.result.right}</td><td>{len(item.result.wrong)}</td>"
+        f"<td>{len(item.result.no_answer)}</td><td>{item.result.thrown_out}</td></tr>"
+        for item in shown
     )
-    heads = ("Package", "Version", "Date", "Right", "Asked", "Wrong", "No answer", "Thrown out")
+    named = "".join(
+        f"<li>{escape(result.package)}, {kind}: {escape(', '.join(ids))}</li>"
+        for result in results
+        for kind, ids in (("wrong", result.wrong), ("no usable answer", result.no_answer))
+        if ids
+    )
+    names = (
+        f'<ul style="font-size:0.875rem;padding-left:1.1rem;margin-top:0.75rem">{named}</ul>'
+        if named
+        else ""
+    )
     table = (
-        f'<div class="card"><table><thead><tr>{"".join(f"<th>{head}</th>" for head in heads)}'
-        f"</tr></thead><tbody>{rows}</tbody></table></div>"
+        f'<p style="font-size:0.875rem;margin-bottom:0.75rem">{escape(_RIGHT_ANSWERS_SCOPE)}</p>'
+        '<div class="card"><div style="overflow-x:auto" tabindex="0" role="region" '
+        f'aria-label="Results"><table><thead><tr>{head}</tr></thead><tbody>{rows}</tbody></table>'
+        f'</div>{names}<p style="font-size:0.875rem;margin-top:0.75rem">Each package links to '
+        "its questions, with the expected answers and their sources. Do you think a result is "
+        'wrong? <a href="/ui/dispute">Contest it</a>.</p></div>'
         if results
         else ""
     )
@@ -877,7 +914,7 @@ def render_catalog(
     *,
     banner: str | None = None,
     now: datetime | None = None,
-    right_answers: Mapping[str, RightAnswers] | None = None,
+    right_answers: Mapping[str, ShownResult] | None = None,
 ) -> str:
     """Render the full catalog HTML page.
 
@@ -976,11 +1013,15 @@ def render_catalog(
         '<p class="page-subtitle">'
         "Each server gets an A–F danger grade plus a separate transparency signal. "
         "Grades come from automated scans and mean check before you connect, not endorsement."
-        "</p>" + _refresh_cadence_notice() + _spec_shift_notice(rows) + "<table>"
+        "</p>"
+        + _refresh_cadence_notice()
+        + _spec_shift_notice(rows)
+        + (_RIGHT_ANSWERS_NOTE if right_answers else "")
+        + "<table>"
         "<thead><tr>"
         "<th>Server</th><th>Danger grade</th><th>Transparency</th>"
         "<th>Danger score</th><th>Last scanned</th>"
-        + ('<th><a href="/ui/right-answers">Right answers</a></th>' if right_answers else "")
+        + (_RIGHT_ANSWERS_HEAD if right_answers else "")
         + "<th></th>"
         "</tr></thead>"
         f"<tbody>{table_body}</tbody>"
