@@ -189,8 +189,8 @@ def _receipts(
         "tool_versions": {
             "python": "3.15.0",
             "python_executable": "python3.15",
-            "mcp_audits": "2.7.0",
-            "mcp_audits_locked": "2.7.0",
+            "mcp_audits": "3.0.0",
+            "mcp_audits_locked": "3.0.0",
             "mcp_trust": "0.1.0",
             "docker_client": "29.7.2",
             "docker_server": "29.5.2",
@@ -792,7 +792,7 @@ def test_operator_package_routes_absent_engine_materialization_before_images(
     assert "Engine materialization lineage" in review
     assert "Engine evidence state: `UNKNOWN`" in rollback
     capsule = json.loads((output / "HumanGateResumeCapsuleV1.json").read_text())
-    assert "mcp-audits==2.7.0" in state["next_action"]
+    assert "mcp-audits==3.0.0" in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert (
         capsule["capsule"]["waiting_condition"]["code"]

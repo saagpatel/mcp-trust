@@ -60,8 +60,8 @@ POLICY_SCHEMA = "McpTrustRefreshPolicyV2"
 IMAGE_BUILD_QUALIFICATION_SCHEMA = "McpTrustImageBuildQualificationV4"
 ENGINE_MATERIALIZATION_SCHEMA = "McpTrustEngineMaterializationReceiptV1"
 ENGINE_MATERIALIZATION_VERIFICATION_SCHEMA = "McpTrustEngineMaterializationVerificationV1"
-EXPECTED_MCP_AUDITS_VERSION = "2.7.0"
-EXPECTED_MCP_AUDITS_REQUIREMENT = "mcp-audits>=2.7.0,<3"
+EXPECTED_MCP_AUDITS_VERSION = "3.0.0"
+EXPECTED_MCP_AUDITS_REQUIREMENT = "mcp-audits>=3,<4"
 ENGINE_MATERIALIZATION_MAX_AGE_SECONDS = 900
 _ENGINE_MATERIALIZATION_AUTHORITY = {
     "observation_only": True,
@@ -922,7 +922,7 @@ def _locked_engine_binding(repo_root: Path) -> dict[str, Any] | None:
             {
                 "name": "mcp-audits",
                 "marker": "extra == 'engine'",
-                "specifier": ">=2.7.0,<3",
+                "specifier": ">=3,<4",
             }
         ]
         or not isinstance(locked_extras, list)
@@ -4845,7 +4845,7 @@ def build_state_card(
         "publication_state": "WAITING_FOR_EXPLICIT_APPROVAL",
         "production_freshness": "UNKNOWN",
         "next_action": (
-            "Approve exact frozen mcp-audits==2.7.0 materialization from the complete "
+            "Approve exact frozen mcp-audits==3.0.0 materialization from the complete "
             "uv.lock PyPI-only source boundary, generate and independently verify "
             "engine-materialization.json, then feed that exact receipt into V3 preflight. "
             "Docker, MCP scans, publication, deployment, and scheduling remain separate."
@@ -5656,7 +5656,7 @@ def build_resume_capsule(
     requested = {"kind": "codex-task-status", "target": target}
     if engine_materialization_blocked:
         resume_claim_ceiling = (
-            "Resume only exact lock-bound mcp-audits==2.7.0 PyPI materialization and engine "
+            "Resume only exact lock-bound mcp-audits==3.0.0 PyPI materialization and engine "
             "receipt capture after explicit approval. Docker, MCP scans, push, publication, "
             "deployment, public-route access, and scheduling remain prohibited."
         )

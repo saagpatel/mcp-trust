@@ -371,8 +371,8 @@ def _qualification_receipt(
         "tool_versions": {
             "python": "3.15.0",
             "python_executable": "/fixture/python",
-            "mcp_audits": "2.7.0",
-            "mcp_audits_locked": "2.7.0",
+            "mcp_audits": "3.0.0",
+            "mcp_audits_locked": "3.0.0",
             "mcp_trust": "0.1.1",
             "docker_client": "29.7.2",
             "docker_server": "29.5.2",
@@ -2572,7 +2572,7 @@ def test_policy_blocked_server_is_never_preflighted_or_scanned(
             return _stub_scanner(_server("alpha")).model_copy(
                 update={
                     "engine_name": "mcpaudit",
-                    "engine_version": "2.7.0",
+                    "engine_version": "3.0.0",
                     "sandbox_image": IMAGE_DIGEST,
                     "sandbox_cleanup_evidence": "CONTAINER_ABSENCE_VERIFIED",
                     "sandbox_runtime_readback": _runtime_readback(),

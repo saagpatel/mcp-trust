@@ -47,7 +47,7 @@ claim that a server is benign or malicious.
   then produced identical OCI image IDs twice. The receipts expire after 24
   hours; an expired receipt returns the cohort to `UNKNOWN`.
 - Current public grades were scanned on 2026-07-04 with MCPAudit 2.4.0, while
-  the frozen lock resolves MCPAudit 2.7.0. Candidate drift and engine behavior
+  the frozen lock resolves MCPAudit 3.0.0. Candidate drift and engine behavior
 remain UNKNOWN until all 22 policy-eligible entries are safely rescanned and
 all 9 excluded entries retain their reviewed fail-closed dispositions.
 - A READY preflight now consumes and embeds the independently reproducible

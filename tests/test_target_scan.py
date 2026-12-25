@@ -201,7 +201,7 @@ def _preflight() -> dict[str, object]:
             "image_build_sources": image_sources,
         },
         "sandbox": {"image_bindings": image_bindings},
-        "tool_versions": {"mcp_audits": "2.7.0"},
+        "tool_versions": {"mcp_audits": "3.0.0"},
         "scheduler": {"mutation_performed": False},
         "authority": {
             "candidate_build": True,
@@ -251,7 +251,7 @@ def _engine_result(**updates: object) -> EngineResult:
     server = _target_server()
     result = EngineResult(
         engine_name="mcpaudit",
-        engine_version="2.7.0",
+        engine_version="3.0.0",
         risk=RiskSummary(composite=1.0),
         evidence=ScanEvidence(tools=[ToolEvidence(name="get-current-time")]),
         sandbox_image=IMAGE_ID,
