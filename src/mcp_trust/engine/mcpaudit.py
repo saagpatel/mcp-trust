@@ -329,6 +329,10 @@ _ONE_KEYWORDS = frozenset(
 )
 # The analyzer of mcp-audits never enters these.
 _UNREAD_KEYWORDS = frozenset({"additionalItems", "contentSchema", "dependencies", "propertyNames"})
+# Their keys are names of fields. The analyzer reads such keys only under "properties".
+_NAMING_KEYWORDS = frozenset({"dependentSchemas", "dependentRequired", "dependencies"})
+# Patterns that name nothing: some generators write them for a map with any key.
+_ANY_NAME = frozenset({"^(.*)$", "^.*$", ".*"})
 
 
 def _held(place: str, key: object, value: object) -> str:
@@ -346,12 +350,12 @@ def _held(place: str, key: object, value: object) -> str:
     return "schema" if key in _ONE_KEYWORDS else "other"
 
 
-def _resolves_inside(schema: dict[str, object], reference: object) -> bool:
-    """Whether *reference* is a plain path to a place in *schema* that holds a schema."""
+def _reference_target(schema: dict[str, object], reference: object) -> dict[str, object] | None:
+    """The schema inside *schema* that *reference* leads to by a plain path, if any."""
     if not isinstance(reference, str) or len(reference) > _MAX_REFERENCE_CHARS:
-        return False
+        return None
     if _PLAIN_REFERENCE.fullmatch(reference) is None:
-        return False
+        return None
     target: object = schema
     place = "schema"
     for name in reference.split("/")[1:]:
@@ -362,9 +366,9 @@ def _resolves_inside(schema: dict[str, object], reference: object) -> bool:
         ):
             target = target[int(name)]
         else:
-            return False
+            return None
         place = _held(place, name, target)
-    return isinstance(target, dict) and place == "schema"
+    return target if isinstance(target, dict) and place == "schema" else None
 
 
 def unread_schema_parts(schema: dict[str, object] | None) -> list[str]:
@@ -372,48 +376,99 @@ def unread_schema_parts(schema: dict[str, object] | None) -> list[str]:
 
     mcp-audits names a missing reference only under some keywords and skips others without
     a word, so this looks at every value. Only plain references count, and only in a schema
-    with one base. This can refuse schemas that are correct but unusual, and example data
-    that contains "$ref": the safe side.
+    with one base. The analyzer reads every text, but keys only under "properties": a field
+    name that is a key elsewhere must appear there too. This can refuse schemas that are
+    correct but unusual, and example data that contains "$ref": the safe side.
     """
+    root = schema or {}
     unread: set[str] = set()
     has_reference = has_inner_base = False
-    left: list[tuple[object, int, str, bool]] = [(schema, 0, "schema", False)]
+    # Names of fields: those the analyzer reads, and keys it does not read.
+    read_names: set[str] = set()
+    other_names: set[str] = set()
+    entered = {id(root)}
+    # Value, depth, what it is, whether it is below a keyword that the analyzer skips, and
+    # whether the analyzer gets here.
+    left: list[tuple[object, int, str, bool, bool]] = [(root, 0, "schema", False, True)]
     seen = 0
     while left:
-        value, depth, place, skipped = left.pop()
+        value, depth, place, skipped, read = left.pop()
         if not isinstance(value, dict | list):
             continue
         seen += len(value)
         if depth > _MAX_SCHEMA_DEPTH or seen > _MAX_SCHEMA_VALUES:
             unread.add("schema_walk_limit")
             break
+        children = value if isinstance(value, list) else list(value.values())
+        # The wrong kind of container is not entered. Plain texts in it are still read.
+        if (
+            place in ("schema", "map", "list")
+            and isinstance(value, list) != (place == "list")
+            and any(isinstance(child, dict | list) for child in children)
+        ):
+            unread.add("malformed_schema")
         if isinstance(value, list):
-            left.extend((child, depth + 1, _held(place, 0, child), skipped) for child in value)
+            left.extend(
+                (child, depth + 1, _held(place, 0, child), skipped, read) for child in children
+            )
             continue
-        if "$ref" in value:
+        # In a map a keyword is only a name, unless it holds a text as the keyword would.
+        words = {k for k in value if place != "map" or isinstance(value[k], str)}
+        if "$ref" in words:
             has_reference = True
-            if not _resolves_inside(schema or {}, value["$ref"]):
+            if place == "map":  # the analyzer does not follow one here
+                unread.add("malformed_schema")
+            target = _reference_target(root, value["$ref"])
+            if target is None:
                 unread.add("unresolved_reference")
-        if "$dynamicRef" in value or "$recursiveRef" in value:
+            elif read and id(target) not in entered:
+                entered.add(id(target))
+                left.append((target, depth + 1, "schema", skipped, True))
+        if not words.isdisjoint(("$dynamicRef", "$recursiveRef")):
             unread.add("unsupported_dynamic_reference")
-        if skipped and ("$ref" in value or "properties" in value):
+        if skipped and not words.isdisjoint(("$ref", "properties")):
             unread.add("unread_keyword")
-        # "id" with a text is the old spelling of "$id"; a property named "id" is an object.
+        # "id" with a text is the old spelling of "$id".
         if (
             depth
             and place != "data"
             and (
-                not value.keys().isdisjoint(("$id", "$anchor", "$dynamicAnchor"))
+                not words.isdisjoint(("$id", "$anchor", "$dynamicAnchor"))
                 or isinstance(value.get("id"), str)
             )
         ):
             has_inner_base = True
+        if place == "data":
+            other_names |= value.keys()
         for key, child in value.items():
-            below = skipped or (place == "schema" and key in _UNREAD_KEYWORDS)
-            left.append((child, depth + 1, _held(place, key, child), below))
+            held = _held(place, key, child)
+            below = skipped
+            gets_there = read and held in ("schema", "map", "list")
+            if place == "schema":
+                below = skipped or key in _UNREAD_KEYWORDS
+                gets_there = gets_there and key not in _UNREAD_KEYWORDS | {"$defs", "definitions"}
+                if isinstance(child, dict):
+                    if key == "properties" and read:
+                        read_names |= child.keys()
+                    elif key in _NAMING_KEYWORDS:
+                        other_names |= child.keys()
+                    elif key == "patternProperties" and not child.keys() <= _ANY_NAME:
+                        unread.add("unread_name")
+            left.append((child, depth + 1, held, below, gets_there))
+    if not other_names <= read_names:
+        unread.add("unread_name")
     if has_reference and has_inner_base:
         unread.add("reference_next_to_inner_base")
     return sorted(unread)
+
+
+def _refuse_unread(source: ServerSource, reasons: list[str]) -> None:
+    """Stop the scan if there is any reason to think that a tool was not read to its end."""
+    if reasons:
+        raise ScanError(
+            f"Incomplete scan of {source.reference!r}: a tool was not read to its end "
+            f"({', '.join(sorted(set(reasons)))}). What was not read could be dangerous."
+        )
 
 
 # The parameters of ``ServerConnector._list_capabilities`` in mcp-audits 3.x and 4.0.
@@ -741,16 +796,15 @@ class MCPAuditEngine:
             # every missing reference, so the schemas are checked here as well.
             # One tool at a time, up to the first unread one: the extracted text of all
             # tools together can be much larger than the list itself.
-            unread: list[str] = []
             permissions = []
             for tool in audit.tools:
                 text = agent_visible_text(tool)
+                _refuse_unread(source, [*text.incomplete, *unread_schema_parts(tool.input_schema)])
+                unread: list[str] = []
                 permissions += analyzer.analyze_server(
                     [tool], incomplete_reasons=unread, agent_texts=[text]
                 )
-                unread += [*text.incomplete, *unread_schema_parts(tool.input_schema)]
-                if unread:
-                    break
+                _refuse_unread(source, unread)
             risk_score = scorer.score_server(permissions)
 
             findings: list[Finding] = []
@@ -784,6 +838,8 @@ class MCPAuditEngine:
                 annotation_coverage=max(0.0, min(1.0, coverage)),
             )
             evidence = _build_evidence(audit)
+        except ScanError:  # an unread tool: keep its reason
+            raise
         except Exception as exc:
             logger.warning("mcp-audits analyze/map failed for %r: %s", source.reference, exc)
             raise ScanError(
@@ -791,12 +847,6 @@ class MCPAuditEngine:
                 f"{source.reference!r}: {exc}. The installed mcp-audits version is "
                 "likely incompatible with this registry build."
             ) from exc
-
-        if unread:
-            raise ScanError(
-                f"Incomplete scan of {source.reference!r}: a tool was not read to its end "
-                f"({', '.join(sorted(set(unread)))}). What was not read could be dangerous."
-            )
 
         return EngineResult(
             engine_name=self.name,

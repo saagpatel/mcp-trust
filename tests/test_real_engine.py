@@ -315,7 +315,7 @@ def test_dangerous_field_in_a_wide_tool_is_found_or_the_scan_is_refused(tmp_path
     engine = MCPAuditEngine(timeout=60.0, sandbox=NoSandbox())
     found = engine.scan(_raw_source(tmp_path, "nested5"))
     assert "shell_execution" in {finding.category for finding in found.findings}
-    with pytest.raises(ScanError, match="Incomplete scan .*property_budget_exceeded"):
+    with pytest.raises(ScanError, match="Incomplete scan .*node budget exceeded"):
         engine.scan(_raw_source(tmp_path, "nested5000"))
     # The names are all read here, but the text of the last field is not.
     with pytest.raises(ScanError, match="Incomplete scan .*field count budget exceeded"):
@@ -341,7 +341,8 @@ class Item(BaseModel):
 
 
 class Order(BaseModel):
-    first: Item
+    first: Item = Item(name="none")
+    counts: dict[str, int]
     others: list[Item]
 
 
@@ -385,10 +386,12 @@ def test_ordinary_references_pass_and_tools_read_one_by_one_give_the_same_findin
     ]
 
 
-def test_tools_after_an_unread_one_are_not_expanded(
+def test_first_unread_tool_ends_the_scan_with_its_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from mcp_audit import agent_text
+    from mcp_audit.analyzer import PermissionAnalyzer
+    from mcp_audit.scorer import RiskScorer
 
     expanded: list[str] = []
     real_text = agent_text.agent_visible_text
@@ -397,12 +400,25 @@ def test_tools_after_an_unread_one_are_not_expanded(
         expanded.append(tool.name)
         return real_text(tool)
 
+    def analyze(self: object, tools: object, *, incomplete_reasons: list[str], **_: object) -> list:
+        incomplete_reasons.append("made-up reason")
+        return []
+
+    def later(*_args: object) -> None:
+        raise AssertionError("work after an unread tool")
+
     monkeypatch.setattr(agent_text, "agent_visible_text", text)
-    with pytest.raises(ScanError, match="Incomplete scan"):
-        MCPAuditEngine(timeout=60.0, sandbox=NoSandbox()).scan(
-            _raw_source(tmp_path, "unread-first")
-        )
+    monkeypatch.setattr(RiskScorer, "score_server", later)
+    monkeypatch.setattr(mcpaudit, "_build_evidence", later)
+    engine = MCPAuditEngine(timeout=60.0, sandbox=NoSandbox())
+    with pytest.raises(ScanError, match="Incomplete scan .*budget exceeded") as error:
+        engine.scan(_raw_source(tmp_path, "unread-first"))
+    assert _scan_failure_reason(error.value) == "scan_incomplete"
     assert expanded == ["first"]
+    # The analyzer's own reasons count too.
+    monkeypatch.setattr(PermissionAnalyzer, "analyze_server", analyze)
+    with pytest.raises(ScanError, match="Incomplete scan .*made-up reason"):
+        engine.scan(_raw_source(tmp_path, "one"))
 
 
 def test_dangerous_field_under_any_schema_keyword_is_found_or_refused() -> None:
@@ -415,6 +431,15 @@ def test_dangerous_field_under_any_schema_keyword_is_found_or_refused() -> None:
     def options(keyword: str, held: object) -> dict[str, object]:
         return {"properties": {"options": {keyword: held}}}
 
+    def sort(keyword: str, schema: dict[str, object], sets: tuple[set[str], ...]) -> None:
+        """Put *keyword* into the set for found, refused or neither."""
+        tool = ToolInfo(name="x", description="", input_schema=schema)
+        findings = PermissionAnalyzer().analyze_server([tool])
+        if "shell_execution" in {str(finding.category) for finding in findings}:
+            sets[0].add(keyword)
+        else:
+            sets[1 if mcpaudit.unread_schema_parts(schema) else 2].add(keyword)
+
     plant = {"type": "object", "properties": {"shell_command_execute": {"type": "string"}}}
     parts = ("applicator", "content", "core", "meta-data", "unevaluated", "validation")
     draft_2020 = "https://json-schema.org/draft/2020-12/"
@@ -425,10 +450,13 @@ def test_dangerous_field_under_any_schema_keyword_is_found_or_refused() -> None:
             [f"{draft_2020}{x}" for x in ("schema", *(f"meta/{p}" for p in parts))],
         ),
     ]
+    name = "shell_command_execute"
     found, refused, neither = set(), set(), set()
+    keys: tuple[set[str], ...] = (set(), set(), set())
+    texts: tuple[set[str], ...] = (set(), set(), set())
     for draft, uris in vocabularies:
         validator = draft(draft.META_SCHEMA)
-        for keyword in {name for uri in uris for name in REGISTRY.contents(uri)["properties"]}:
+        for keyword in {word for uri in uris for word in REGISTRY.contents(uri)["properties"]}:
             for hold in (lambda x: x, lambda x: [x], lambda x: {"a": x}):
                 schema = options(keyword, hold(plant))
                 # A place for a schema takes this one and refuses a broken one.
@@ -436,14 +464,32 @@ def test_dangerous_field_under_any_schema_keyword_is_found_or_refused() -> None:
                     options(keyword, hold({"type": 5}))
                 ):
                     continue
-                tool = ToolInfo(name="x", description="", input_schema=schema)
-                findings = PermissionAnalyzer().analyze_server([tool])
-                if "shell_execution" in {str(finding.category) for finding in findings}:
-                    found.add(keyword)
-                elif mcpaudit.unread_schema_parts(schema):
-                    refused.add(keyword)
-                else:
-                    neither.add(keyword)
+                sort(keyword, schema, (found, refused, neither))
+            # The evidence is a key: in a map by name (which takes no number) or in data.
+            for held in (True, {}, ["a"]):
+                schema = options(keyword, {name: held})
+                if validator.is_valid(schema) and not validator.is_valid(
+                    options(keyword, {name: 5})
+                ):
+                    sort(keyword, schema, keys)
+            for hold in (lambda x: x, lambda x: [x]):
+                schema = options(keyword, hold({name: 5}))
+                if validator.is_valid(options(keyword, hold(5))) and validator.is_valid(schema):
+                    sort(keyword, schema, keys)
+            # The evidence is a text.
+            for held in (name, [name], {"a": [name]}):
+                if validator.is_valid(options(keyword, held)):
+                    sort(keyword, options(keyword, held), texts)
     assert neither == {"$defs", "definitions"}  # nothing refers to them, so they hold no field
     assert refused == {"additionalItems", "contentSchema", "dependencies", "propertyNames"}
     assert {"properties", "items", "prefixItems", "anyOf", "not", "dependentSchemas"} <= found
+    data = {"default", "examples", "const", "enum"}
+    # Neither names a field: definitions have names of their own, a vocabulary is an address.
+    assert keys[2] == {"$defs", "definitions", "$vocabulary"}
+    assert keys[1] == data | {"patternProperties", "dependentSchemas"} | {
+        "dependentRequired",
+        "dependencies",
+    }
+    assert keys[0] == {"properties"}
+    assert {"required", "title", "pattern", "dependentRequired"} | data <= texts[0]
+    assert texts[2] == set()

@@ -234,21 +234,76 @@ def _deep(levels: int) -> dict[str, object]:
         ({"x-made-up": {}, "not": {"$ref": "#/x-made-up"}}, ["unresolved_reference"]),
         # What looks like a base inside data is none; under any other name it is one.
         *(
-            ({"items": {"$ref": "#"}, "not": {name: [{"id": "none", "$id": "x"}]}}, [])
+            (
+                {
+                    "properties": {"id": {}, "$id": {}, "a": {"$ref": "#"}},
+                    "not": {name: [{"id": "none", "$id": "x"}]},
+                },
+                [],
+            )
             for name in ("default", "examples", "const", "enum")
         ),
         (
             {"items": {"$ref": "#"}, "properties": {"default": {"$id": "x"}}},
             ["reference_next_to_inner_base"],
         ),
+        # A field may be called "$ref" or "$id"; next to it real references still count.
+        (
+            {
+                "properties": {"$ref": {}, "$id": {}, "a": {"$ref": "#/$defs/$id"}},
+                "$defs": {"$id": {}},
+            },
+            [],
+        ),
+        ({"properties": {"$ref": {}, "a": {"$ref": "#/$defs/b"}}}, ["unresolved_reference"]),
+        ({"properties": {"$ref": "#/$defs/a"}, "$defs": {"a": {}}}, ["malformed_schema"]),
+        # A key that names a field where the analyzer reads no keys.
+        ({"patternProperties": {"^shell$": {}}}, ["unread_name"]),
+        ({"properties": {"^a$": {}}, "patternProperties": {"^a$": {}}}, ["unread_name"]),
+        ({"patternProperties": {"^(.*)$": {"type": "string"}}}, []),
+        ({"patternProperties": {}}, []),
+        *(
+            case
+            for name in ("dependentSchemas", "dependentRequired", "dependencies")
+            for case in (
+                ({name: {"a": ["b"]}}, ["unread_name"]),
+                ({"properties": {"a": {}}, name: {"a": ["b"]}}, []),
+            )
+        ),
+        *(
+            case
+            for name in ("default", "examples", "const", "enum")
+            for case in (
+                ({name: [{"a": {"b": 1}}]}, ["unread_name"]),
+                ({"properties": {"a": {}}, name: [{"a": {"b": 1}}]}, ["unread_name"]),
+                ({"properties": {"a": {"properties": {"b": {}}}}, name: [{"a": {"b": 1}}]}, []),
+            )
+        ),
+        # A name counts as read only where the analyzer gets to.
+        ({"default": {"a": 1}, "$defs": {"b": {"properties": {"a": {}}}}}, ["unread_name"]),
+        (
+            {
+                "default": {"a": 1},
+                "$defs": {"b": {"properties": {"a": {}}}},
+                "not": {"$ref": "#/$defs/b"},
+            },
+            [],
+        ),
+        # A schema in the wrong kind of container is not entered.
+        ({"anyOf": {"0": {"properties": {"a": {}}}}}, ["malformed_schema"]),
+        ({"not": [{"properties": {"a": {}}}]}, ["malformed_schema"]),
+        ({"properties": [{"name": "a"}]}, ["malformed_schema"]),
         # The analyzer never enters these four keywords.
         *(
             case
             for name in ("additionalItems", "contentSchema", "dependencies", "propertyNames")
             for case in (
-                ({name: {"a": {"$ref": "#/$defs/b"}}, "$defs": {"b": {}}}, ["unread_keyword"]),
-                ({name: {"a": {"anyOf": [{"properties": {}}]}}}, ["unread_keyword"]),
-                ({name: {"type": "string"}}, []),
+                ({"properties": {"a": {}}, name: {"a": {"$ref": "#"}}}, ["unread_keyword"]),
+                (
+                    {"properties": {"a": {}}, name: {"a": {"anyOf": [{"properties": {}}]}}},
+                    ["unread_keyword"],
+                ),
+                ({"properties": {"type": {}}, name: {"type": "string"}}, []),
                 ({"properties": {name: {"properties": {"b": {"$ref": "#"}}}}}, []),
             )
         ),
@@ -268,7 +323,7 @@ def _deep(levels: int) -> dict[str, object]:
         ({"$defs": {"x": "text"}, "not": {"$ref": "#/$defs/x"}}, ["unresolved_reference"]),
         ({"not": {"$ref": "#anchor"}}, ["unresolved_reference"]),
         ({"not": {"$ref": None}}, ["unresolved_reference"]),
-        ({"examples": [{"$ref": "data"}]}, ["unresolved_reference"]),
+        ({"examples": [{"$ref": "data"}]}, ["unread_name", "unresolved_reference"]),
         ({"not": {"$dynamicRef": "#"}}, ["unsupported_dynamic_reference"]),
         (_deep(60), []),
         (_deep(70), ["schema_walk_limit"]),
