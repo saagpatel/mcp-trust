@@ -67,21 +67,35 @@ def test_uv_runner_passes_only_needed_environment_and_never_builds(
     assert out["requirement"] == wheel.name
 
 
+@pytest.mark.parametrize("leader_ended", [False, True])
 def test_a_timeout_ends_the_whole_process_group(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, leader_ended: bool
 ) -> None:
     pidfile = tmp_path / "child.pid"
+    # leader_ended: uv is gone but a child in a session of its own keeps the output open,
+    # so the timeout still comes, and on macOS ending the group then raises PermissionError.
+    detach = ", start_new_session=True" if leader_ended else ""
+    tail = "" if leader_ended else "time.sleep(60)\n"
     bin_dir = fake_uv(
         tmp_path,
         "import subprocess, sys, time\n"
-        f"c = subprocess.Popen(['sleep', '60']); open({str(pidfile)!r}, 'w').write(str(c.pid))\n"
-        "time.sleep(60)\n",
+        f"c = subprocess.Popen(['sleep', '60']{detach}); "
+        f"open({str(pidfile)!r}, 'w').write(str(c.pid))\n" + tail,
     )
     monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    if leader_ended:
+
+        def refused(*_args: object) -> None:
+            raise PermissionError
+
+        monkeypatch.setattr(runner.os, "killpg", refused)
     with pytest.raises(subprocess.TimeoutExpired):
         # Long enough for the stand-in to write its file on a busy machine.
         runner.uv_runner("mcp-audits==3.0.0", timeout=5)(CLOCK)
     child = int(pidfile.read_text())
+    if leader_ended:  # nothing could end it; clean up here
+        os.kill(child, signal.SIGKILL)
+        return
     for _ in range(50):
         try:
             os.kill(child, 0)

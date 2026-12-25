@@ -93,7 +93,9 @@ def uv_runner(requirement: str, *, timeout: float = 300.0, offline: bool = False
                 stdout, _ = proc.communicate(timeout=timeout)
             except BaseException:  # timeout, Ctrl-C, SIGTERM: end the whole process group
                 interruption.armed = False  # a second signal must not stop this
-                with contextlib.suppress(ProcessLookupError):  # it has already ended
+                # Gone already. On macOS ending a group whose leader has ended raises
+                # PermissionError, as when a child in a session of its own holds the output.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
                     os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
                 raise
