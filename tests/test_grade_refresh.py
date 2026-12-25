@@ -2556,7 +2556,7 @@ def test_state_card_and_resume_capsule_route_engine_materialization_first() -> N
     assert any(
         finding["code"] == "engine_materialization_not_ready" for finding in state["findings"]
     )
-    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert state["next_action"].startswith("Approve exact frozen engine materialization")
     assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert capsule["capsule"]["capsule_id"] == "mcp-trust-grade-refresh-engine-materialization-gate"
@@ -2570,6 +2570,50 @@ def test_state_card_and_resume_capsule_route_engine_materialization_first() -> N
     assert "credentials, backing services" in capsule["capsule"]["authority"]["boundary"]
     assert "Docker, MCP scans" in capsule["capsule"]["claim_ceiling"]
     assert "remain prohibited" in capsule["capsule"]["claim_ceiling"]
+
+
+def _rubric_preflight(reasons: list[str]) -> dict[str, object]:
+    return {
+        "status": "BLOCKED",
+        "safe_to_execute_catalog": False,
+        "reasons": reasons,
+        "source_binding": {"revision": "abc", "source_tree_digest": "sha256:" + "a" * 64},
+        "catalog": {"denominator": 31, "counts": {"scannable": 31}},
+        "scheduler": {"state": "DISABLED_UNLOADED", "definitions_match": True},
+    }
+
+
+@pytest.mark.parametrize(
+    "reasons",
+    [
+        ["engine_rubric_uncalibrated", "catalog_image_missing:x"],
+        ["engine_rubric_uncalibrated"],
+    ],
+)
+def test_rubric_recalibration_comes_before_every_other_next_action(reasons: list[str]) -> None:
+    state = build_state_card(
+        preflight=_rubric_preflight(reasons), repeatability={"status": "PASS"}, triage=None
+    )
+    capsule = build_resume_capsule(task_id="task-1", state_card=state, now=NOW)
+
+    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert "all five image cohorts" not in state["next_action"]
+    assert "engine_rubric_uncalibrated" in state["outstanding_gates"]
+    assert capsule["capsule"]["waiting_condition"]["code"] == "rubric-recalibration-required"
+    assert capsule["capsule"]["resume_states"] == ["rubric-recalibration-recorded"]
+
+
+def test_calibrated_engine_next_action_is_unchanged() -> None:
+    state = build_state_card(
+        preflight=_rubric_preflight(["catalog_image_missing:x"]),
+        repeatability={"status": "PASS"},
+        triage=None,
+    )
+    capsule = build_resume_capsule(task_id="task-1", state_card=state, now=NOW)
+
+    assert not state["next_action"].startswith("Recalibrate")
+    assert "engine_rubric_uncalibrated" not in state["outstanding_gates"]
+    assert capsule["capsule"]["waiting_condition"]["code"] != "rubric-recalibration-required"
 
 
 def test_state_card_derives_engine_gate_when_blocked_reason_omits_it() -> None:
@@ -2592,7 +2636,7 @@ def test_state_card_derives_engine_gate_when_blocked_reason_omits_it() -> None:
 
     assert "engine_materialization_not_ready" in state["outstanding_gates"]
     assert "blocked_preflight_engine_contract_invalid" in state["outstanding_gates"]
-    assert state["next_action"].startswith("Recalibrate the grading rubric")
+    assert state["next_action"].startswith("Approve exact frozen engine materialization")
     assert "mcp-audits==3.0.0" not in state["next_action"]
     assert "all five image cohorts" not in state["next_action"]
     assert (
