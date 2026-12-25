@@ -36,6 +36,7 @@ from mcp_trust.catalog.seed import seed_into
 from mcp_trust.core import grading
 from mcp_trust.core.governance import MASKED_BADGE_MESSAGE
 from mcp_trust.core.models import ScanRecord
+from mcp_trust.core.right_answers import RightAnswers, parse_right_answers
 from mcp_trust.engine.stub import StubEngine
 from mcp_trust.refresh import verified_masked_scan_slugs
 from mcp_trust.site.generator import generate_site
@@ -46,6 +47,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 _DEFAULT_DB = "./registry.db"
 _DEFAULT_OUT = "./site"
 _DEFAULT_CORRECTIONS = "./corrections.json"
+_DEFAULT_RIGHT_ANSWERS = "./right-answers.json"
 _DEFAULT_MASKED = str(_REPO_ROOT / "masked-grades.json")
 _DEFAULT_SEED = str(_REPO_ROOT / "src" / "mcp_trust" / "catalog" / "seed_servers.json")
 _PLACEHOLDER_BASE_URL = "https://mcp-trust.example"
@@ -95,6 +97,15 @@ def _load_corrections(path: str) -> list[dict]:
     if not isinstance(loaded, list):
         raise ValueError(f"corrections log must be a JSON list, got {type(loaded).__name__}")
     return loaded
+
+
+def _load_right_answers(path: str) -> dict[str, RightAnswers]:
+    """Load correctness exam results. Missing file = none; a malformed one fails the build."""
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    return parse_right_answers(json.loads(raw))
 
 
 def _load_masked_slugs(path: str) -> set[str]:
@@ -223,6 +234,11 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to the public corrections-log JSON (a list; missing file = empty log).",
     )
     parser.add_argument(
+        "--right-answers",
+        default=_DEFAULT_RIGHT_ANSWERS,
+        help="Path to the correctness exam results JSON (a list; missing file = no column).",
+    )
+    parser.add_argument(
         "--masked-grades",
         default=_DEFAULT_MASKED,
         help=(
@@ -286,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
         # misclassified as future-dated evidence by a few microseconds.
         render_now = datetime.now(tz=UTC)
         corrections = _load_corrections(args.corrections)
+        right_answers = _load_right_answers(args.right_answers)
         build = generate_site(
             conn,
             args.out,
@@ -294,6 +311,7 @@ def main(argv: list[str] | None = None) -> int:
             corrections=corrections,
             masked_slugs=masked_slugs,
             masked_scan_succeeded_slugs=masked_scan_succeeded_slugs,
+            right_answers=right_answers,
         )
         print(
             f"Built static site for {build.server_count} server(s) "

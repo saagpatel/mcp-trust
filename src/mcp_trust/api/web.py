@@ -20,7 +20,7 @@ Row shape used by :func:`render_catalog`:
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
 from html import escape
 from typing import Any
@@ -44,6 +44,7 @@ from mcp_trust.core.governance import (
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
 from mcp_trust.core.provenance import ScanProvenance, classify
+from mcp_trust.core.right_answers import RightAnswers
 
 _log = logging.getLogger(__name__)
 
@@ -787,11 +788,81 @@ def _methodology_floor(
 # ---------------------------------------------------------------------------
 
 
+def _right_answers_cell(row: dict, right_answers: Mapping[str, RightAnswers] | None) -> str:
+    if not right_answers:
+        return ""
+    result = right_answers.get(str(row.get("slug", "")))
+    if result is None:
+        text = "not tested"
+    else:
+        text = (
+            f"{result.right} of {result.asked}<br>"
+            f"<small>version {escape(result.version)}, {escape(result.date)}</small>"
+        )
+    return f'<td style="font-size:0.82rem;color:#57606a">{text}</td>'
+
+
+def render_right_answers(right_answers: Mapping[str, RightAnswers]) -> str:
+    """Render how the correctness exam works, with its results."""
+    results = [right_answers[slug] for slug in sorted(right_answers)]
+    wrong = sum(result.wrong for result in results)
+    silent = sum(result.no_answer for result in results)
+    if not results:
+        finding = "No results are published yet."
+    elif wrong:
+        finding = f"{wrong} of {sum(result.asked for result in results)} answers were wrong."
+    else:
+        finding = "No wrong answer was found."
+    if silent:
+        finding += f" {silent} got no usable answer."
+    rows = "".join(
+        f"<tr><td>{escape(r.package)}</td><td>{escape(r.version)}</td><td>{escape(r.date)}</td>"
+        f"<td>{r.right}</td><td>{r.asked}</td><td>{r.wrong}</td><td>{r.no_answer}</td>"
+        f"<td>{r.thrown_out}</td></tr>"
+        for r in results
+    )
+    heads = ("Package", "Version", "Date", "Right", "Asked", "Wrong", "No answer", "Thrown out")
+    table = (
+        f'<div class="card"><table><thead><tr>{"".join(f"<th>{head}</th>" for head in heads)}'
+        f"</tr></thead><tbody>{rows}</tbody></table></div>"
+        if results
+        else ""
+    )
+    rules = (
+        "Only servers that compute things with a provable answer take part, such as dates, "
+        "units, hashes and contrast ratios.",
+        "Every expected answer comes from two separate sources. A script recomputes both.",
+        "Each question runs in its own container without a network. The whole exam runs "
+        "twice, and both runs must agree.",
+        "A wrong answer is checked by hand before it is published here.",
+        "No answer means that the server reported an error, took too long, or replied in a "
+        "form that could not be read. It counts as asked.",
+        "Where the server's documentation allows another fair answer, the question is thrown "
+        "out and does not count.",
+        "The result holds for these questions, this version and this date. It does not show "
+        "that other answers are right, and it never changes a danger grade.",
+    )
+    body = (
+        "<main>"
+        '<p><a href="/">← Back to catalog</a></p>'
+        '<h1 class="page-title" style="margin-top:1rem">Right answers</h1>'
+        f'<p class="page-subtitle">{escape(finding)}</p>'
+        f"{table}"
+        '<div class="card"><h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
+        "How it works</h2>"
+        '<ul style="font-size:0.875rem;padding-left:1.1rem;display:grid;gap:0.4rem">'
+        f"{''.join(f'<li>{escape(rule)}</li>' for rule in rules)}</ul></div>"
+        "</main>"
+    )
+    return _page("MCP Trust — Right Answers", body)
+
+
 def render_catalog(
     rows: list[dict],
     *,
     banner: str | None = None,
     now: datetime | None = None,
+    right_answers: Mapping[str, RightAnswers] | None = None,
 ) -> str:
     """Render the full catalog HTML page.
 
@@ -806,6 +877,8 @@ def render_catalog(
         - ``transparency`` (str) — TransparencyLevel value or ``""``
         - ``composite`` (float | None) — danger score 0–10
         - ``scanned_at`` (str) — ISO datetime string or ``""``
+    right_answers:
+        Correctness exam results by slug. Without any, the page has no such column.
     """
     if not rows:
         table_body = (
@@ -876,6 +949,7 @@ def render_catalog(
                 f"<td>{_transparency_chip(transparency)}</td>"
                 f'<td style="font-variant-numeric:tabular-nums">{escape(composite_str)}</td>'
                 f'<td style="font-size:0.82rem;color:#57606a">{escape(scanned_str)}</td>'
+                f"{_right_answers_cell(row, right_answers)}"
                 f'<td><a href="/ui/servers/{slug}">Details →</a></td>'
                 "</tr>"
             )
@@ -890,7 +964,9 @@ def render_catalog(
         "</p>" + _refresh_cadence_notice() + _spec_shift_notice(rows) + "<table>"
         "<thead><tr>"
         "<th>Server</th><th>Danger grade</th><th>Transparency</th>"
-        "<th>Danger score</th><th>Last scanned</th><th></th>"
+        "<th>Danger score</th><th>Last scanned</th>"
+        + ('<th><a href="/ui/right-answers">Right answers</a></th>' if right_answers else "")
+        + "<th></th>"
         "</tr></thead>"
         f"<tbody>{table_body}</tbody>"
         "</table>"
