@@ -17,6 +17,7 @@ from mcp_trust.api.app import create_app
 from mcp_trust.api.web import render_right_answers
 from mcp_trust.catalog.seed import seed_into
 from mcp_trust.core import right_answers as core
+from mcp_trust.core.recorded_replies import verdict_of
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ServerRepository
@@ -171,6 +172,7 @@ def test_malformed_results_are_an_error(loaded: Any) -> None:
 def _asked() -> dict[str, Any]:
     copied = {"tool": "t", "arguments": {"a": 1}, "rule": "r"}
     judged = {"expected": 1, "tolerance": {"kind": "exact"}, "sources": ["a", "b"]}
+    judged["read"] = {"from": "text", "as": "number"}
     questions = [{"id": f"q{i}", **copied, **judged} for i in range(12)]
     questions.append({"id": "out", **copied, "thrown_out": "unclear"})
     about = {"server": "s", "registry": "pypi", "package": "mcp-server-time", "version": "1.0.0"}
@@ -182,7 +184,10 @@ def _run(minute: int, **verdicts: str) -> dict[str, Any]:
     for question in asked.pop("questions"):
         verdict = "thrown out" if "thrown_out" in question else "right"
         empty = {"expected": None, "tolerance": None, "sources": []}
-        results.append({**empty, **question, "verdict": verdicts.get(question["id"], verdict)})
+        verdict = verdicts.get(question["id"], verdict)
+        said = {"right": "1", "wrong": "2"}.get(verdict)
+        reply = said and {"content": [{"type": "text", "text": said}]}
+        results.append({**empty, **question, "verdict": verdict, "raw_reply": reply})
     found = [result["verdict"] for result in results]
     totals = {
         v: found.count(v) for v in ("right", "wrong", "thrown out", "no answer", "not tested")
@@ -325,6 +330,58 @@ def test_only_a_server_of_the_catalog_gets_a_result(
     assert not (tmp_path / "out").exists()
 
 
+def _said(text: str) -> dict[str, Any]:
+    return {"content": [{"type": "text", "text": text}]}
+
+
+@pytest.mark.parametrize(
+    ("read", "expected", "reply", "verdict"),
+    [
+        ({"from": "text", "as": "number"}, 1, _said(" 1.0\n"), "right"),
+        ({"from": "text", "as": "number"}, 1, _said("1 km"), "no answer"),
+        ({"from": "text", "as": "number"}, 1, _said("1e999"), "no answer"),
+        ({"from": "text", "as": "number"}, 1, {**_said("1"), "isError": True}, "no answer"),
+        ({"from": "text", "as": "number"}, 1, None, "no answer"),
+        ({"from": "text", "pattern": "^is (a|b)$"}, "a", _said("is a"), "right"),
+        ({"from": "text", "pattern": "^is (a|b)$"}, "a", _said("is b"), "wrong"),
+        ({"from": "text", "pattern": "^is (a|b)$"}, "a", _said("is a, or b"), "no answer"),
+        ({"from": "json", "path": ["x", 0]}, 1.5, _said('{"x": [1.5]}'), "right"),
+        ({"from": "json", "path": ["x", 0]}, 1.5, _said('{"x": [true]}'), "no answer"),
+        ({"from": "json", "path": ["x", 0]}, 1.5, _said('{"x": []}'), "no answer"),
+        ({"from": "json", "path": ["x"]}, 1.5, _said('{"x": NaN}'), "no answer"),
+        ({"from": "structured", "path": ["x"]}, True, {"structuredContent": {"x": 1}}, "no answer"),
+        ({"from": "structured", "path": ["x"]}, True, {"structuredContent": {"x": False}}, "wrong"),
+        (
+            {"from": "structured", "path": ["x"], "declined": {"path": ["e"], "pattern": "\\S"}},
+            True,
+            {"structuredContent": {"x": False, "e": "sorry"}},
+            "no answer",
+        ),
+        (
+            {"from": "text", "all": True, "whole": "^(?:<\\d>)*$", "pattern": "<(\\d)>"},
+            [["1"], ["2"]],
+            _said("<1><2><3>"),
+            "wrong",
+        ),
+    ],
+)
+def test_a_recorded_reply_is_judged_like_in_the_exam(
+    read: dict[str, Any], expected: Any, reply: Any, verdict: str
+) -> None:
+    question = {"read": read, "expected": expected, "tolerance": {"kind": "exact"}}
+    assert verdict_of(question, reply) == verdict
+
+
+@pytest.mark.parametrize(("kind", "value"), [("relative", 1e-6), ("absolute", 0.05)])
+def test_a_number_may_differ_by_its_tolerance(kind: str, value: float) -> None:
+    tolerance = {"kind": kind, "value": value}
+    question = {"read": {"from": "structured"}, "expected": 200.0, "tolerance": tolerance}
+    allowed = value * 200 if kind == "relative" else value
+    for part, verdict in ((0.9, "right"), (1.1, "wrong")):
+        reply = {"structuredContent": 200 - allowed * part}
+        assert verdict_of(question, reply) == verdict
+
+
 def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
     run = target = _run(2)
     for key in path[:-1]:
@@ -349,6 +406,8 @@ def _changed(path: tuple[Any, ...], value: Any) -> dict[str, Any]:
         (_changed(("results", 0, "expected"), 2), "q0: the run asked something else"),
         (_changed(("totals", "right"), 13), "totals"),
         (_run(2, q1="not tested"), "q1: was not asked"),
+        (_changed(("results", 1, "raw_reply"), _said("2")), "q1: the run says right, its"),
+        (_changed(("results", 1, "raw_reply"), None), "its recorded reply no answer"),
         (_run(2, q1="thrown out"), "q1: thrown out in only one"),
         (_run(2, out="right"), "out: thrown out in only one"),
         *((broken, "refused") for broken in ("", "[]", "null", "{}", '{"schema": 1}')),

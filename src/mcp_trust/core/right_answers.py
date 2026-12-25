@@ -13,6 +13,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from mcp_trust.core.models import Server
+from mcp_trust.core.recorded_replies import verdict_of
 
 # The public repository that holds the questions. The page links there.
 REPOSITORY = "saagpatel/mcp-trust"
@@ -176,6 +177,11 @@ def _check_run(run: Any, asked: dict[str, Any]) -> tuple[dict[str, str], datetim
             raise RightAnswersError(f"{question['id']}: was not asked")
         if (result["verdict"] == "thrown out") != thrown_out:
             raise RightAnswersError(f"{question['id']}: thrown out in only one of run and file")
+        found = "thrown out" if thrown_out else verdict_of(question, result["raw_reply"])
+        if found != result["verdict"]:
+            raise RightAnswersError(
+                f"{question['id']}: the run says {result['verdict']}, its recorded reply {found}"
+            )
         verdicts[question["id"]] = result["verdict"]
     counts = {
         name: list(verdicts.values()).count(name) for name in run["totals"] if name != "asked"
