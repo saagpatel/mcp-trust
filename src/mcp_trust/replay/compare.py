@@ -17,6 +17,7 @@ from mcp_trust.replay.history import (
     build_lives,
     count_at,
     parse_time,
+    read_started,
 )
 
 TOLERANCE = 0.03
@@ -63,7 +64,7 @@ def _variants(lives: list[Life], rows: list[dict[str, Any]], moment: datetime) -
 def compare(rows: list[dict[str, Any]], meta: dict[str, Any], checks: list[Check]) -> list[Result]:
     if meta.get("complete") is not True:
         raise HistoryError("this read is not marked complete; it is never compared")
-    as_of = parse_time(meta.get("started_at"))
+    as_of = read_started(meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
     lives = build_lives(rows, as_of).lives
@@ -72,7 +73,7 @@ def compare(rows: list[dict[str, Any]], meta: dict[str, Any], checks: list[Check
     first = min(x.birth for x in lives)
     results: list[Result] = []
     for check in checks:
-        if check.expected <= 0:
+        if isinstance(check.expected, bool) or check.expected <= 0:
             raise HistoryError("the number to compare with must be positive")
         if not first <= check.instant <= as_of:
             raise HistoryError(f"{check.label} falls outside the read")

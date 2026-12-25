@@ -28,6 +28,7 @@ from typing import Any
 SCHEMA = 1
 HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
 TOP_PUBLISHERS = 200
+READ_WINDOW = timedelta(days=2)  # longest a single read may run (resume limit is 36 hours)
 OTHERS = "(everyone else)"
 
 
@@ -51,6 +52,12 @@ def parse_time(value: object) -> datetime | None:
         return None
 
 
+def read_started(meta: dict[str, Any]) -> datetime | None:
+    """When the read began, to the whole second (frames and files carry whole seconds)."""
+    moment = parse_time(meta.get("started_at"))
+    return moment.replace(microsecond=0) if moment else None
+
+
 def publisher_of(name: str) -> str:
     return name.split("/", 1)[0]
 
@@ -70,6 +77,14 @@ class Lives:
     notes: Counter[str] = field(default_factory=Counter)
 
 
+def _encodable(text: str) -> bool:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def _usable(moment: datetime | None, as_of: datetime) -> datetime | None:
     if moment is None or moment < HISTORY_FLOOR or moment > as_of:
         return None
@@ -82,7 +97,12 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
     notes: Counter[str] = Counter()
     for row in rows:
         name, version = row.get("name"), row.get("version")
-        if not isinstance(name, str) or not name or not isinstance(version, str):
+        if (
+            not isinstance(name, str)
+            or not name
+            or not isinstance(version, str)
+            or not _encodable(name)
+        ):
             notes["rows_without_name_or_version"] += 1
             continue
         key = (name, version)
@@ -110,8 +130,13 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
         estimated = False
         if len(deleted) == len(versions):
             times: list[datetime] = []
+            kept_listed = unusable = False
             for row in deleted:
-                recorded = _usable(parse_time(row.get("status_changed")), as_of)
+                stamp = parse_time(row.get("status_changed"))
+                if stamp is not None and as_of < stamp <= as_of + READ_WINDOW:
+                    kept_listed = True  # deleted while the read was running: listed at its start
+                    break
+                recorded = _usable(stamp, as_of)
                 fallback = _usable(parse_time(row.get("updated")), as_of)
                 if recorded is not None:
                     times.append(recorded)
@@ -119,19 +144,24 @@ def build_lives(rows: list[dict[str, Any]], as_of: datetime) -> Lives:
                     times.append(fallback)
                     estimated = True
                 else:
+                    unusable = True
                     break
-            else:
-                departure = max(times)
-            if departure is None:
+            if kept_listed:
+                notes["deletions_after_read_start_kept_listed"] += 1
+                estimated = False
+            elif unusable:
                 notes["deleted_servers_without_usable_time"] += 1
                 continue
-            if departure < birth:
-                notes["departure_before_birth_set_to_birth"] += 1
-                departure = birth
-            if estimated:
-                notes["departures_dated_by_update_time"] += 1
-        if any(r.get("status") is None for r in versions):
-            notes["versions_without_status_counted_as_listed"] += 1
+            else:
+                departure = max(times)
+                if departure < birth:
+                    notes["departure_before_birth_set_to_birth"] += 1
+                    departure = birth
+                if estimated:
+                    notes["departures_dated_by_update_time"] += 1
+        notes["versions_without_status_counted_as_listed"] += sum(
+            1 for r in versions if r.get("status") is None
+        )
         lives.append(Life(name, birth, departure, estimated, len(versions)))
     return Lives(lives, notes)
 
@@ -201,10 +231,13 @@ def build_history(rows: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str,
     """The history document. ``meta`` is the finished read's meta, which must be complete."""
     if meta.get("complete") is not True:
         raise HistoryError("only a complete read makes a history")
-    as_of = parse_time(meta.get("started_at"))
+    as_of = read_started(meta)
     if as_of is None:
         raise HistoryError("the read has no valid start time")
     built = build_lives(rows, as_of)
+    skipped = meta.get("skipped_entries")
+    if isinstance(skipped, int) and not isinstance(skipped, bool) and skipped > 0:
+        built.notes["registry_entries_skipped_by_the_reader"] = skipped
     if not built.lives:
         raise HistoryError("no server has a usable publish time")
     lives = built.lives
@@ -269,7 +302,7 @@ def row_files(lives: list[Life], frames: list[datetime], top: list[str]) -> dict
             )
         pub = publisher_of(life.name)
         if pub in by_pub:
-            by_pub[pub].append([life.name[len(pub) + 1 :], k, dk])
+            by_pub[pub].append([life.name[len(pub) + 1 :] if "/" in life.name else "", k, dk])
     for k in range(len(frames)):
         files[f"rows/week-{k:03d}.json"] = {"arrivals": a_rows[k], "departures": d_rows[k]}
     for i, pub in enumerate(top):
@@ -286,11 +319,11 @@ def write_history(
         json.dumps(history, separators=(",", ":"), sort_keys=True) + "\n", encoding="utf-8"
     )
     if with_rows:
-        as_of = parse_time(meta["started_at"])
+        as_of = read_started(meta)
         assert as_of is not None
         lives = build_lives(rows, as_of).lives
         frames = [parse_time(f["t"]) for f in history["frames"]]
-        top = [g["id"] for g in history["groups"] if g["id"] != OTHERS]
+        top = [g["id"] for g in history["groups"][:-1]]
         for rel, payload in row_files(lives, [f for f in frames if f], top).items():
             path = out_dir / rel
             path.parent.mkdir(parents=True, exist_ok=True)
