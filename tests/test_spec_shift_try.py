@@ -224,10 +224,10 @@ def test_a_call_must_say_what_it_is_known_to_say(tmp_path: Path) -> None:
 
 
 def test_a_finished_trial_leaves_no_reader_behind(tmp_path: Path) -> None:
-    before = threading.active_count()
+    before = set(threading.enumerate())  # other tests' threads come and go
     for _ in range(3):
         _run(tmp_path, "flood", timeout=2)
-    assert threading.active_count() <= before
+    assert not [thread for thread in set(threading.enumerate()) - before if thread.is_alive()]
 
 
 def test_too_much_error_output_spoils_a_good_answer(

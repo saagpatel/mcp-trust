@@ -233,6 +233,7 @@ class Session:
             self.process.kill()
             self.process.wait()
         self._watchdog.cancel()
+        self._watchdog.join(timeout=5)
         self._reader.join(timeout=5)
         self._errors.join(timeout=5)
         return {
