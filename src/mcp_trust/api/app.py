@@ -193,7 +193,9 @@ def create_app(
 
     def _shown(servers: list[Server]) -> dict[str, ShownResult]:
         try:
-            return shown_results(right_answers, servers, _masked)
+            return shown_results(
+                right_answers, servers, _masked, today=_clock().astimezone(UTC).date()
+            )
         except RightAnswersError as exc:
             # A result that may belong to another server is worse than none.
             logger.error("right answers are not shown: %s", exc)

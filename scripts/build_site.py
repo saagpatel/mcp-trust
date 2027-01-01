@@ -100,15 +100,16 @@ def _load_corrections(path: str) -> list[dict]:
 
 
 def _load_right_answers(path: str) -> dict[str, RightAnswers]:
-    """Load correctness exam results. Missing file = none; a malformed one fails the build."""
+    """Load correctness exam results. Missing file = none; an unreadable one fails the build."""
     try:
-        raw = Path(path).read_text(encoding="utf-8")
+        loaded = json.loads(Path(path).read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    try:
-        return parse_right_answers(json.loads(raw))
-    except json.JSONDecodeError as exc:
+    except OSError as exc:
+        raise RightAnswersError(f"right answers cannot be read: {exc}") from exc
+    except (RecursionError, ValueError) as exc:
         raise RightAnswersError(f"right answers are not JSON: {exc}") from exc
+    return parse_right_answers(loaded)
 
 
 def _load_masked_slugs(path: str) -> set[str]:

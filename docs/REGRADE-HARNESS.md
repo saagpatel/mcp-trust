@@ -66,8 +66,11 @@ versions, and the hash of a local wheel if one was used.
 
 A list is never graded when the server did not connect, when the list is not
 marked `"complete": true` or has fields the harness does not read, or when it
-holds no tools. A scanner that fails, times out, prints malformed numbers or
-reports another version also gives "not tested". There is no code path from any
+holds no tools. A scanner that fails, times out, prints malformed numbers,
+reports another version or did not read every tool to its end also gives "not
+tested". Scanner 2.x cannot say what it did not read, so its runs carry no such
+check. Scanner 3.x also gets the names in the schemas that it does not read
+itself, like in a scan by the engine, so both give the same score. There is no code path from any
 of these to a letter. Recorded lists are accepted only for the 18 published
 entries that the refresh policy allows to be rescanned, and made-up lists may
 not use the name of a real entry.
@@ -102,14 +105,26 @@ on the 2.x scale, so 2.x and 3.x letters are not comparable.
 
 ## The real scan, with the container app
 
-1. Capture a raw tool list for each of the 18 rescannable published entries,
-   inside the sandbox image with `MCP_TRUST_SANDBOX=docker`,
-   `MCP_TRUST_SANDBOX_NETWORK=none` and `MCP_TRUST_SCAN_CREDENTIALS=dummy` where
-   an entry needs keys. Write `McpTrustRawToolListV1` files with `source:
-   "recorded"`, `scan_status`, `complete` and the tools. Capture each list
-   twice, in two separate runs, and compare the canonical hashes (the
-   `input_sha256` of a receipt); a list that differs between its two captures is
-   not used. No capture script exists yet; writing it is the first step.
+1. Capture the raw tool lists of the 18 rescannable published entries, one image
+   at a time:
+
+   ```bash
+   uv run python -m mcp_trust.regrade.capture --image mcp-trust-batch3:20260703 \
+     --docker-host unix:///path/to/docker.sock --out lists --notes /tmp/regrade/real-new
+   ```
+
+   - Before the first server of an image, that image (by its id) reached an
+     outside address with a network and not without one. Servers start from the
+     same id, and the scan engine checks each running container.
+   - A list is written only if two containers gave every page, with the same
+     canonical hash, and the server reported no change up to a second after that
+     check. A change that a server does not report is not seen.
+   - Otherwise a `.failed` note says why, in the `--notes` folder (the one of the
+     new receipts), unless a note from elsewhere is there.
+   - If the closed network or the removal of a container is not proven, it stops
+     with exit code 2 and says so. `kill -9` can leave a container.
+   - No proxy setting of the Docker client reaches a container.
+
 2. Run the three commands above on those files, with the 2.4.0 bridge in its
    own folder.
 3. The five archived entries get a "not tested" row with the policy reason.

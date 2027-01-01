@@ -2,14 +2,17 @@
 
 Reads only the registry's public list endpoint, one request at a time, with a
 pause between requests and backoff on errors inside the run. No listed server is
-contacted. Deleted entries are included. A run that breaks off is marked incomplete (or,
-if it left no metadata, it is only counted and reported), and the next run starts from page
-one in a new folder. Nothing in this module deletes anything.
+contacted. Deleted entries are included. A run that breaks off is marked incomplete, and the
+next run starts from page one in a new folder. A killed run leaves no metadata: without
+finished rows its folder is only counted and reported, with them it is a copy that cannot be
+used. Nothing in this module deletes anything.
 
 Each run has its own folder under the lock and never writes over an older one. The
 data file is finished and renamed first; the metadata that says "complete" is
 written last. A folder without that metadata is not a snapshot. A read counts as
-complete only when the registry returns a last page with no next cursor.
+complete only when the registry returns a last page with no next cursor, every page has
+as many entries as it says, nearly all names and versions have a usable publish time, and nearly
+all names and versions of the last usable copy are there.
 
 Publisher and server names are text from strangers. They are stored as data.
 """
@@ -24,7 +27,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,7 +41,8 @@ from mcp_trust.replay.fetcher import (
     Transient,
     http_fetcher,
 )
-from mcp_trust.replay.snapshot import DATA_NAME, META_NAME, SCHEMA, to_record
+from mcp_trust.replay.history import has_publish_time, read_started
+from mcp_trust.replay.snapshot import DATA_NAME, META_NAME, SCHEMA, Run, read_run, to_record
 
 PAGE_LIMIT = 100
 MAX_PAGES = 20_000
@@ -46,6 +50,15 @@ PAUSE_SECONDS = 0.25
 MAX_RETRIES = 6
 BACKOFF_CAP = 60.0
 SKIP_LIMIT = 0.01
+# Deleted servers stay in the list with a status, so names and versions normally stay.
+LOST_LIMIT = 0.01
+# A history leaves out names without a usable publish time, so they would look like names that
+# left. Chosen to match the limits above; a real read of 405,445 versions lacked none.
+UNDATED_LIMIT = 0.01
+# The rows while they are read. A stopped read leaves this file or nothing.
+PART_NAME = DATA_NAME + ".part"
+FINDER_NAME = ".DS_Store"  # macOS adds it to a folder that someone opened.
+# Older folders can have a number at the end. New ones have none.
 RUN_NAME = re.compile(r"registry-\d{8}T\d{6}Z(?:-\d+)?")
 DEFAULT_DIR = Path("~/Library/Application Support/mcp-trust/census")
 
@@ -62,6 +75,40 @@ def _stamp(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _digest(folder: Path) -> str:
+    """The exact files of a copy, to notice when they change."""
+    digest = hashlib.sha256()
+    try:
+        for name in (META_NAME, DATA_NAME):
+            digest.update(hashlib.sha256((folder / name).read_bytes()).digest())
+    except OSError:
+        raise CollectError("its files cannot be read") from None
+    return digest.hexdigest()
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """The earlier copy that a read is checked against and compared with, chosen once."""
+
+    folder: Path | None = None
+    digest: str = ""
+    # The chosen copy and all older ones, newest first. The older ones were not opened.
+    copies: tuple[Path, ...] = ()
+    # What looks like a copy and cannot be used, one line each.
+    unusable: tuple[str, ...] = ()
+
+    def load(self) -> Run | None:
+        """The rows of the chosen copy, exactly as they were when it was chosen."""
+        if self.folder is None:
+            return None
+        try:
+            if _digest(self.folder) == self.digest:
+                return read_run(self.folder)
+        except CollectError:
+            pass
+        raise CollectError(f"the earlier copy {self.folder.name} was moved or changed meanwhile")
+
+
 @dataclass(frozen=True)
 class Outcome:
     complete: bool
@@ -71,6 +118,7 @@ class Outcome:
     run_dir: Path
     skipped: int = 0
     unfinished: tuple[str, ...] = ()
+    baseline: Baseline = Baseline()
 
 
 def _fsync_dir(path: Path) -> None:
@@ -92,10 +140,10 @@ def _write_meta(path: Path, payload: dict[str, Any]) -> None:
 
 
 def unfinished_runs(out_dir: Path) -> list[Path]:
-    """Run folders (exact run-name pattern only) without metadata. Nothing here deletes them.
+    """Run folders (exact run-name pattern only) of stopped reads. Nothing here deletes them.
 
-    Only a missing meta.json (FileNotFoundError from lstat) makes a folder unfinished; any
-    other error, such as an unreadable folder, skips it: it is not ours to judge.
+    Such a folder is empty or holds only the unfinished rows. A folder that cannot be read
+    is skipped: it is not ours to judge.
     """
     found: list[Path] = []
     for folder in sorted(out_dir.glob("registry-*")):
@@ -104,11 +152,11 @@ def unfinished_runs(out_dir: Path) -> list[Path]:
         try:
             if not stat.S_ISDIR(os.lstat(folder).st_mode):
                 continue
-            os.lstat(folder / META_NAME)
-        except FileNotFoundError:
-            found.append(folder)
+            present = set(os.listdir(folder)) - {FINDER_NAME}
         except OSError:
             continue
+        if present <= {PART_NAME}:
+            found.append(folder)
     return found
 
 
@@ -117,6 +165,8 @@ def describe(outcome: Outcome, out_dir: Path) -> str:
     text = f"{state}: {outcome.pages} pages, {outcome.rows} rows, folder {outcome.run_dir}"
     if outcome.skipped:
         text += f"; {outcome.skipped} entries were unusable"
+    baseline = outcome.baseline
+    text += "".join(f"\n{line}" for line in baseline.unusable)
     if outcome.unfinished:
         shown = ", ".join(outcome.unfinished[:10])
         more = f" and {len(outcome.unfinished) - 10} more" if len(outcome.unfinished) > 10 else ""
@@ -128,15 +178,139 @@ def describe(outcome: Outcome, out_dir: Path) -> str:
 
 
 def _new_run_dir(out_dir: Path, started: datetime) -> Path:
-    base = f"registry-{started.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
-    for counter in range(1, 1000):
-        folder = out_dir / (base if counter == 1 else f"{base}-{counter}")
+    folder = out_dir / f"registry-{started.astimezone(UTC).strftime('%Y%m%dT%H%M%SZ')}"
+    try:
+        folder.mkdir(exist_ok=False)
+    except FileExistsError:
+        raise CollectError(
+            f"a run with this start time exists already: {folder.name}; nothing was fetched"
+        ) from None
+    return folder
+
+
+def _start_of_copy(folder: Path, source: str) -> datetime | None:
+    """When this copy was read. None when it is clearly no copy to compare with.
+
+    Whatever is not clear is an error, never a reason to pass it over.
+    """
+    ours = RUN_NAME.fullmatch(folder.name)
+    try:
+        present = set(os.listdir(folder)) - {FINDER_NAME}
+    except OSError as exc:
+        if isinstance(exc, NotADirectoryError) and not ours:
+            return None
+        raise CollectError(
+            "it cannot be opened as a folder; fix its permissions, or move it away"
+        ) from None
+    if present <= {PART_NAME} or not (ours or present & {META_NAME, DATA_NAME}):
+        return None  # A stopped read, or a folder of something else.
+    try:
+        meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
+    except (OSError, RecursionError, ValueError):
+        raise CollectError(f"its {META_NAME} cannot be read") from None
+    if not isinstance(meta, dict):
+        raise CollectError(f"its {META_NAME} is not an object")
+    schema, stated = meta.get("schema"), meta.get("source")
+    if type(schema) is int and 0 < schema < SCHEMA:
+        return None
+    if type(schema) is not int or schema != SCHEMA:
+        raise CollectError("its format is unknown")
+    if meta.get("complete") is False:
+        return None
+    if not isinstance(stated, str) or not stated:
+        raise CollectError("it does not say which registry it is from")
+    if stated.rstrip("/") != source.rstrip("/"):
+        return None
+    started = read_started(meta)
+    if meta.get("complete") is not True or meta.get("stop_reason") != "end" or started is None:
+        raise CollectError("it does not say clearly that and when it was read to the end")
+    return started
+
+
+def choose_baseline(out_dir: Path, now: datetime, source: str) -> Baseline:
+    """Look at every copy once, before anything is fetched, and take the newest usable one.
+
+    Copies without a single usable one are an error: nothing could check the new read.
+    """
+    copies: list[tuple[datetime, str, Path]] = []
+    unusable: list[str] = []
+    for folder in sorted(out_dir.iterdir()):
         try:
-            folder.mkdir(exist_ok=False)
-        except FileExistsError:
+            started = _start_of_copy(folder, source)
+        except CollectError as exc:
+            unusable.append(f"copy {folder.name} could not be used ({exc})")
             continue
-        return folder
-    raise CollectError("could not allocate a run folder")
+        if started is None:
+            continue
+        if started == now:
+            raise CollectError(
+                f"a run with this start time exists already: {folder.name}; nothing was fetched"
+            )
+        if started > now:
+            unusable.append(
+                f"copy {folder.name} could not be used (its start is in the future; check this "
+                "Mac's clock before you move it)"
+            )
+        else:
+            copies.append((started, folder.name, folder))
+    ordered = tuple(folder for _, _, folder in sorted(copies, reverse=True))
+    for position, folder in enumerate(ordered):
+        try:
+            digest = _digest(folder)
+            read_run(folder)
+        except CollectError as exc:
+            unusable.append(f"copy {folder.name} could not be used ({exc})")
+            continue
+        return Baseline(folder, digest, ordered[position:], tuple(unusable))
+    if unusable:
+        raise CollectError(
+            "there is no usable earlier copy to check a new read against, so nothing was "
+            f"fetched: {'; '.join(unusable)}. Move these to another folder and run again"
+        )
+    return Baseline()
+
+
+def too_undated(
+    versions: Collection[tuple[str, str]], dated: Collection[tuple[str, str]]
+) -> str | None:
+    """Why this read cannot count as complete, judged by its publish times, or None."""
+    for what, every, good in (
+        ("names", {name for name, _ in versions}, {name for name, _ in dated}),
+        ("versions", set(versions), set(dated)),
+    ):
+        missing = len(every - good)
+        if missing > UNDATED_LIMIT * len(every):
+            return (
+                f"{missing} of the {len(every)} {what} have no usable publish time (missing, "
+                "unreadable, before 2025 or in the future), and the history would leave them out; "
+                "check this Mac's clock and run again. If it stays, the registry may give dates "
+                "in another way now, and this check has to be changed before a read can count"
+            )
+    return None
+
+
+def too_short(baseline: Baseline, versions: Collection[tuple[str, str]]) -> str | None:
+    """Why this read cannot count as complete, judged by the earlier copy, or None."""
+    try:
+        earlier = baseline.load()
+    except CollectError as exc:
+        return f"{exc}, so nothing can check this read"
+    if baseline.folder is None or earlier is None:
+        return None
+    before = {(row["name"], row["version"]) for row in earlier.rows}
+    now = set(versions)
+    for what, old, new in (
+        ("names", {name for name, _ in before}, {name for name, _ in now}),
+        ("versions", before, now),
+    ):
+        lost = len(old - new)
+        if lost > LOST_LIMIT * len(old):
+            return (
+                f"{lost} of the {len(old)} {what} in {baseline.folder.name} are gone; if the "
+                "registry really dropped them, move the older copies to another folder and run "
+                "again"
+            )
+    return None
 
 
 def collect(
@@ -177,12 +351,16 @@ def _collect(
     now: Callable[[], datetime],
 ) -> Outcome:
     started = now()
+    baseline = choose_baseline(
+        out_dir, started.astimezone(UTC).replace(microsecond=0), registry_url
+    )
     run_dir = _new_run_dir(out_dir, started)
-    part = run_dir / (DATA_NAME + ".part")
+    part = run_dir / PART_NAME
     seen: set[str] = set()
     cursor: str | None = None
     pages = rows = skipped = duplicates = empty_streak = 0
     fingerprints: dict[tuple[str, str], bytes] = {}
+    dated: set[tuple[str, str]] = set()
     reason = "page_cap"
     with gzip.open(part, "wt", encoding="utf-8", compresslevel=6) as data:
         while pages < max_pages:
@@ -202,6 +380,10 @@ def _collect(
             if not isinstance(metadata, dict):
                 reason = "error: page has no metadata"
                 break
+            count = metadata.get("count")
+            if count is not None and (type(count) is not int or count != len(servers)):
+                reason = f"error: a page says it has {count!r} entries and has {len(servers)}"
+                break
             following = metadata.get("nextCursor")
             if following is not None and not isinstance(following, str):
                 reason = "error: next cursor is not text"
@@ -215,6 +397,7 @@ def _collect(
                 if following in seen:
                     reason = "error: repeated cursor"
                     break
+            fetched_at = now()
             records = [r for e in servers if (r := to_record(e)) is not None]
             clash = False
             page_lines: list[str] = []
@@ -227,6 +410,8 @@ def _collect(
                 known = fingerprints.get(key, page_prints.get(key))
                 if known is None:
                     page_prints[key] = digest
+                    if has_publish_time(record, fetched_at):
+                        dated.add(key)
                     page_lines.append(line + "\n")
                 elif known == digest:
                     repeats += 1
@@ -257,6 +442,10 @@ def _collect(
         reason = "error: the registry returned no rows"
     if reason == "end" and skipped > SKIP_LIMIT * (rows + skipped):
         reason = f"error: {skipped} of {rows + skipped} entries were unusable"
+    if reason == "end":
+        versions = fingerprints.keys()
+        if problem := too_undated(versions, dated) or too_short(baseline, versions):
+            reason = f"error: {problem}"
     complete = reason == "end"
     with part.open("rb") as handle:
         os.fsync(handle.fileno())
@@ -276,7 +465,7 @@ def _collect(
         "stop_reason": reason,
     }
     _write_meta(run_dir / META_NAME, meta)
-    return Outcome(complete, reason, pages, rows, run_dir, skipped)
+    return Outcome(complete, reason, pages, rows, run_dir, skipped, baseline=baseline)
 
 
 def _get(fetch: Fetch, url: str, sleep: Callable[[float], None]) -> Any:

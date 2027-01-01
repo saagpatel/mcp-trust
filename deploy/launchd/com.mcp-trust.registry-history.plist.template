@@ -12,6 +12,8 @@
     <string>python</string>
     <string>scripts/registry_history.py</string>
     <string>weekly</string>
+    <string>--receipt</string>
+    <string>__HOME__/Library/Application Support/mcp-trust/registry-history-receipt.json</string>
   </array>
   <key>WorkingDirectory</key>
   <string>__REPO__</string>

@@ -161,3 +161,27 @@ def test_a_failure_note_in_the_bridge_folder_stops_the_table(
     )
     assert code == 1 and not out.exists()
     assert "made-up-clock.failed" in capsys.readouterr().out
+
+
+def test_an_earlier_scan_that_failed_keeps_its_row(tmp_path: Path) -> None:
+    old = tmp_path / "old"
+    old.mkdir()
+    (old / "made-up-clock.failed").write_text("the scanner timed out\n", encoding="utf-8")
+    new = tmp_path / "new"
+    new.mkdir()
+    (new / "made-up-clock.json").write_text(json.dumps(receipt("made-up-clock")), "utf-8")
+    out = tmp_path / "t.md"
+    args = ["--old-receipts", str(old), "--new-receipts", str(new), "--new-label", "v2_7"]
+    assert cause_cli.main([*args, "--out", str(out)]) == 0
+    line = out.read_text(encoding="utf-8").splitlines()[-1]
+    assert line.startswith("| made-up-clock | not tested | B |")
+    assert "its scan failed (the scanner timed out)" in line
+
+
+def test_a_folder_without_earlier_results_is_an_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "t.md"
+    args = ["--old-receipts", str(tmp_path), "--new-receipts", str(tmp_path), "--out", str(out)]
+    assert cause_cli.main(args) == 1 and not out.exists()
+    assert "no earlier results" in capsys.readouterr().out

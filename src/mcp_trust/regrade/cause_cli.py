@@ -15,7 +15,7 @@ from mcp_trust.regrade.cause import (
     policy_reasons,
     render_markdown,
 )
-from mcp_trust.regrade.harness import printable
+from mcp_trust.regrade.harness import not_tested, printable
 
 
 def _receipt_entries(
@@ -83,6 +83,12 @@ def main(argv: list[str] | None = None) -> int:
         else:
             stems = sorted(p.stem for p in args.old_receipts.glob("*.json"))
             olds = _receipt_entries(args.old_receipts, args.old_label, stems)
+            # An earlier scan that failed keeps its row, with the reason.
+            noted = sorted(p.name[: -len(".failed")] for p in args.old_receipts.glob("*.failed"))
+            for slug, reason in _failure_notes(args.old_receipts, noted, olds).items():
+                olds[slug] = {**not_tested(reason), "slug": slug}
+            if not olds:
+                raise CauseError("the folder of earlier receipts holds no earlier results")
         slugs = sorted(olds)
         unused: set[str] = set()
         unused |= (

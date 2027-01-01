@@ -143,6 +143,11 @@ args = sys.argv
 questions = json.loads(pathlib.Path(args[args.index("--questions") + 1]).read_text())
 if questions["server"] == "a":
     loose = questions["questions"][0]["read"].get("pattern")
+    if not loose:
+        kept = {"read": questions["questions"][0]["read"]}
+        if (here / "forgets-read").exists():
+            kept = {}
+        pathlib.Path(args[args.index("--out") + 1]).write_text(json.dumps({"results": [kept]}))
     sys.exit(0 if (here / "old-kit").exists() else 2 if loose else 3)
 seen = []
 def stop(*_):
@@ -154,8 +159,11 @@ def stop(*_):
     (here / "removed").write_text("")
     sys.exit(130)
 signal.signal(signal.SIGTERM, stop)
-if questions["server"] != "homemade" and (here / "hang").exists():
-    (here / "asked").write_text("x")
+control = questions["server"] == "homemade" and "--image" not in args
+if (control and (here / "hang-control").exists()) or (
+    questions["server"] != "homemade" and (here / "hang").exists()
+):
+    (here / "asked").write_text(" ".join(args))
     time.sleep(60)
 results = [{"id": q["id"], "verdict": "right", "answer": "--image" not in args}
            for q in questions["questions"]]
@@ -192,15 +200,19 @@ def test_a_whole_exam_records_the_runner_and_the_libraries(stand_ins: Path) -> N
     assert _main(stand_ins) == 1
 
 
+TOO_OLD = (
+    "this mcp-kit is too old for these questions; it must record how a reply is read "
+    "(version 0.3.0 or later, not released yet)"
+)
+
+
 @pytest.mark.parametrize(
     ("trouble", "line"),
     [
         ("docker-off", "Docker does not answer. Start it and try again."),
         ("no-build", "the image of the homemade server did not build"),
-        (
-            "old-kit",
-            "this mcp-kit is too old for these questions; pull request 21 or later is needed",
-        ),
+        ("old-kit", TOO_OLD),
+        ("forgets-read", TOO_OLD),
         ("changed", "the mcp-kit checkout must be a git checkout without changes"),
     ],
 )
@@ -240,7 +252,8 @@ def _start(folder: Path, waiting_for: str) -> subprocess.Popen[bytes]:
         "sys.exit(exam.main(sys.argv[1:]))"
     )
     args = [str(folder / "kit"), str(folder / "out"), "--only", "nanocalcs-calculators"]
-    process = subprocess.Popen([sys.executable, "-c", code, *args], cwd=exam.ROOT)
+    with (folder / "said").open("wb") as said:
+        process = subprocess.Popen([sys.executable, "-c", code, *args], cwd=exam.ROOT, stderr=said)
     _wait_for(folder / waiting_for)
     return process
 
@@ -264,6 +277,7 @@ def test_stopping_waits_until_the_runner_has_removed_its_container(
     process.send_signal(number)
     assert process.wait(timeout=30) == 130
     assert (stand_ins / "removed").exists()
+    assert (stand_ins / "said").read_text(encoding="utf-8") == "stopped\n"
 
 
 @STOPS
@@ -290,3 +304,27 @@ def test_a_third_signal_kills_a_frozen_runner(stand_ins: Path) -> None:
     assert process.poll() is None
     process.send_signal(signal.SIGTERM)
     assert process.wait(timeout=30) == 130
+    # The killed runner could not remove its container, so the person has to find it.
+    # The image narrows the list. Another exam of the same image would still be in it.
+    said = (stand_ins / "said").read_text(encoding="utf-8")
+    assert "--filter name=correctness-exam- --filter ancestor=sha256:a\n" in said
+
+
+@pytest.mark.parametrize("stops", [1, 3])
+def test_a_stop_during_the_control_names_its_container(stops: int, stand_ins: Path) -> None:
+    for name in ("hang-control", *(["frozen"] if stops == 3 else [])):
+        (stand_ins / name).write_text("", encoding="utf-8")
+    process = _start(stand_ins, "asked")
+    for count in range(1, stops + 1):
+        process.send_signal(signal.SIGTERM)
+        if count < stops:
+            _wait_for(stand_ins / f"ignored-{count}")
+    assert process.wait(timeout=30) == 130
+    started = (stand_ins / "asked").read_text(encoding="utf-8")
+    found = re.search(r"--name (correctness-exam-control-[0-9a-f-]{36}) ", started)
+    assert found is not None
+    name = found[1]
+    assert (stand_ins / "said").read_text(encoding="utf-8") == (
+        f"the container {name} can be left; docker ps -a --filter name={name} "
+        f"and docker rm -f {name}\nstopped\n"
+    )

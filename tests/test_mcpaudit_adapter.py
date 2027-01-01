@@ -15,6 +15,7 @@ import subprocess
 import threading
 import time
 import traceback
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,11 +27,14 @@ from mcp_trust.engine.mcpaudit import (
     _severity_for,
     docker_launch_spec,
     docker_process_title,
+    failure_reason,
     gate_connector_teardown_for_runtime_attestation,
+    require_known_listing_method,
 )
 from mcp_trust.engine.sandbox import (
     DockerSandbox,
     DockerSandboxRuntimeReadbackError,
+    NoSandbox,
     sandbox_server_process_digest,
 )
 
@@ -200,6 +204,44 @@ def test_fast_connector_stays_live_until_runtime_attestation_finishes() -> None:
     assert audit is not None
     assert readback == {"state": "VERIFIED"}
     assert connector.live is False
+
+
+_KNOWN = "session, server_name, probe=None, previous=None, after_call=0, *, capture=None"
+
+
+@pytest.mark.parametrize(
+    ("parameters", "refusal"),
+    [
+        (_KNOWN, None),
+        (f"{_KNOWN}, added=None", None),
+        (f"{_KNOWN}, added", "new: added"),
+        ("session, server_name, probe=None, previous=None, after_call=0", "missing: capture"),
+        ("*args, **kwargs", "missing: session"),
+    ],
+)
+def test_a_redesigned_listing_method_is_refused(parameters: str, refusal: str | None) -> None:
+    names: dict[str, object] = {}
+    exec(f"async def listing({parameters}): ...", names)  # noqa: S102 - our own text above
+    connector = SimpleNamespace(_list_capabilities=names["listing"])
+    if refusal is None:
+        require_known_listing_method(connector)
+    else:
+        with pytest.raises(ScanError, match=refusal):
+            require_known_listing_method(connector)
+
+
+@pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
+def test_a_redesigned_listing_method_starts_no_container(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def listing(self: object, client: object) -> None: ...
+
+    def no_docker(command: list[str], **_kwargs: object) -> None:
+        raise AssertionError(f"Docker was called: {command}")
+
+    monkeypatch.setattr("mcp_audit.connector.ServerConnector._list_capabilities", listing)
+    monkeypatch.setattr(DockerSandbox, "available", lambda self: True)
+    engine = MCPAuditEngine(sandbox=DockerSandbox(), cleanup_runner=no_docker)
+    with pytest.raises(ScanError, match="No container was started"):
+        engine.scan(ServerSource(kind=SourceKind.NPM, reference="@acme/server"))
 
 
 def test_docker_lifecycle_accepts_source_qualified_python_console_identity() -> None:
@@ -502,7 +544,7 @@ def test_scan_wraps_engine_shape_drift_in_scan_error(monkeypatch: pytest.MonkeyP
 
     src = ServerSource(kind=SourceKind.NPM, reference="@acme/server", trusted=True)
     with pytest.raises(ScanError, match="unexpected result shape"):
-        MCPAuditEngine().scan(src)
+        MCPAuditEngine(sandbox=NoSandbox()).scan(src)
 
 
 @pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
@@ -519,7 +561,7 @@ def test_scan_classifies_connection_timeout_distinctly(
     src = ServerSource(kind=SourceKind.NPM, reference="@acme/server", trusted=True)
 
     with pytest.raises(ScanTimeoutError, match="connection timeout"):
-        MCPAuditEngine(timeout=90.0).scan(src)
+        MCPAuditEngine(timeout=90.0, sandbox=NoSandbox()).scan(src)
 
 
 @pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
@@ -550,9 +592,6 @@ def test_scan_surfaces_resolved_sandbox_image(monkeypatch: pytest.MonkeyPatch) -
         return _Audit()
 
     monkeypatch.setattr("mcp_audit.connector.ServerConnector.connect", fake_connect)
-    monkeypatch.setattr(
-        "mcp_audit.analyzer.PermissionAnalyzer.analyze_server", lambda self, tools: []
-    )
     monkeypatch.setattr("mcp_audit.scorer.RiskScorer.score_server", lambda self, perms: _Score())
 
     # Inject a Docker sandbox pinned to a per-server image; the engine must
@@ -592,9 +631,6 @@ def test_scan_omits_sandbox_image_for_remote_endpoint(monkeypatch: pytest.Monkey
         return _Audit()
 
     monkeypatch.setattr("mcp_audit.connector.ServerConnector.connect", fake_connect)
-    monkeypatch.setattr(
-        "mcp_audit.analyzer.PermissionAnalyzer.analyze_server", lambda self, tools: []
-    )
     monkeypatch.setattr("mcp_audit.scorer.RiskScorer.score_server", lambda self, perms: _Score())
 
     sandbox = DockerSandbox(image="mcp-trust-batch4:20260703")
@@ -621,3 +657,60 @@ def test_integration_scan_reference_server() -> None:
     assert 0.0 <= result.risk.composite <= 10.0
     assert grade(result.risk) in set(TrustGrade)
     assert result.findings  # the everything server exposes many capabilities
+
+
+@pytest.mark.parametrize(
+    ("reported", "shown"),
+    [
+        ("MCPError: Connection closed", "the server closed the connection"),
+        ("MCPError: Connection closed stderr tail: KEY=q1w2e3", "the server closed the connection"),
+        ("ConnectionClosedError: Connection closed", "the server closed the connection"),
+        (
+            "ConnectionClosedError: Connection closed stderr tail: KEY=q1w2e3",
+            "the server closed the connection",
+        ),
+        ("[Errno 2] No such file or directory: '/home/someone/x'", "the command was not found"),
+        ("protocol_error: Transport rejected q1w2e3", "the server broke the MCP protocol"),
+        (
+            "TypeError: listing() got an argument 'q1w2e3'",
+            "the scanner reported a fault in its own",
+        ),
+        ("TimeoutError: runtime attestation release exceeded", "inspection took too long"),
+        ("MCPError: q1w2e3", "the server answered with an error"),
+        ("q1w2e3 MCPError: Connection closed", "for a reason that is not on the known list"),
+        ("", "for a reason that is not on the known list"),
+        (None, "for a reason that is not on the known list"),
+    ],
+)
+def test_only_reasons_from_a_fixed_list_are_shown(reported: object, shown: str) -> None:
+    text = failure_reason(reported)
+    assert shown in text
+    assert "q1w2e3" not in text and "/home" not in text
+
+
+@pytest.mark.skipif(not _HAS_ENGINE, reason="needs mcp-audits installed")
+@pytest.mark.parametrize(
+    "target",
+    ["connector.ServerConnector.connect", "scorer.RiskScorer.score_server"],
+)
+@pytest.mark.parametrize("kind", [ValueError, TimeoutError])
+def test_the_text_of_an_exception_reaches_neither_the_error_nor_the_log(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    target: str,
+    kind: type[Exception],
+) -> None:
+    async def connected(self: object, cfg: object) -> object:
+        return SimpleNamespace(connection_status="connected", tools=[])
+
+    def broken(self: object, *_args: object, **_kwargs: object) -> object:
+        raise kind("KEY=q1w2e3")
+
+    monkeypatch.setattr("mcp_audit.connector.ServerConnector.connect", connected)
+    monkeypatch.setattr(f"mcp_audit.{target}", broken)
+    with pytest.raises(ScanError) as error:
+        MCPAuditEngine(sandbox=NoSandbox()).scan(
+            ServerSource(kind=SourceKind.NPM, reference="@a/b", trusted=True)
+        )
+    shown = "".join(traceback.format_exception(error.value)) + caplog.text
+    assert "KEY=q1w2e3" not in shown and kind.__name__ in caplog.text

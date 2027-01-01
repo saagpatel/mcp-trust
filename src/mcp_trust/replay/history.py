@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mcp_trust.replay.snapshot import SCHEMA as SNAPSHOT_SCHEMA
+from mcp_trust.replay.snapshot import READABLE
 
 SCHEMA = 2  # 2: other_publishers is a list with one number per frame (it was one number)
 HISTORY_FLOOR = datetime(2025, 1, 1, tzinfo=UTC)
@@ -109,6 +109,11 @@ def _usable(moment: datetime | None, as_of: datetime) -> datetime | None:
     if moment is None or moment < HISTORY_FLOOR or moment > as_of:
         return None
     return moment
+
+
+def has_publish_time(row: dict[str, Any], as_of: datetime) -> bool:
+    """Whether a history can use this row's publish time in a read made at ``as_of``."""
+    return _usable(parse_time(row.get("published")), as_of) is not None
 
 
 def _has_gap(versions: list[dict[str, Any]], as_of: datetime) -> bool:
@@ -299,7 +304,7 @@ def check_meta(meta: dict[str, Any]) -> None:
     """A history is only built from a read that is complete, current and ended at the end."""
     if meta.get("complete") is not True:
         raise HistoryError("only a complete read makes a history")
-    if isinstance(meta.get("schema"), bool) or meta.get("schema") != SNAPSHOT_SCHEMA:
+    if isinstance(meta.get("schema"), bool) or meta.get("schema") not in READABLE:
         raise HistoryError("this read has an unknown format version")
     if meta.get("stop_reason") != "end":
         raise HistoryError("this read did not stop at the end of the registry")

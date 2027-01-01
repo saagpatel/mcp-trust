@@ -65,12 +65,15 @@ def test_read_run_refuses_bad_meta_and_bad_rows(tmp_path: Path) -> None:
     with pytest.raises(CollectError, match="not marked complete"):
         read_run(folder)
     meta["complete"] = True
-    assert snapshot.SCHEMA == 3
-    for old in (1, 2, 4, True, None):
+    assert snapshot.SCHEMA == 4
+    for old in (1, 2, 5, True, None):
         meta["schema"] = old
         meta_path.write_text(json.dumps(meta))
         with pytest.raises(CollectError, match="format version"):
             read_run(folder)
+    meta["schema"] = 3
+    meta_path.write_text(json.dumps(meta))
+    assert read_run(folder).meta["schema"] == 3
     meta["schema"] = snapshot.SCHEMA
     meta["stop_reason"] = "page_cap"
     meta_path.write_text(json.dumps(meta))

@@ -127,8 +127,9 @@ def generate_site(
     right_answers:
         Correctness exam results by slug. They add one catalog column and one page,
         and touch no grade, badge or detail page. Without any, nothing is added.
-        Results of operator-masked servers are left out. A result for another package or
-        version than the catalog entry stops the build.
+        Results of operator-masked servers are left out, and with a warning those for another
+        version than the catalog entry. A result for another package, for a server outside
+        the catalog or with a date after ``now`` stops the build.
     """
     out_dir = Path(out_dir)
     base_url = base_url.rstrip("/")
@@ -144,7 +145,7 @@ def generate_site(
     scan_repo = ScanRepository(conn)
 
     servers = server_repo.list()
-    shown = shown_results(right_answers, servers, masked_slugs)
+    shown = shown_results(right_answers, servers, masked_slugs, today=now.astimezone(UTC).date())
     latest_readback = scan_repo.latest_all_readback()
     latest = latest_readback.records
 
