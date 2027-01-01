@@ -232,9 +232,11 @@ class Session:
             except OSError:
                 pass
         self._closed.set()  # the reader now discards, so the server can finish writing
+        stopped = False
         try:
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
+            stopped = True  # it stayed up, so its exit code is ours and says nothing
             self.process.kill()
             self.process.wait()
         self._watchdog.cancel()
@@ -243,6 +245,7 @@ class Session:
         self._errors.join(timeout=5)
         return {
             "exit_code": self.process.returncode,
+            "crashed": not stopped and self.process.returncode != 0,
             "stderr_tail": bytes(self._stderr).decode(errors="replace"),
         }
 
@@ -279,10 +282,9 @@ _BLOCK_FIELDS: dict[str, tuple[tuple[str, type], ...]] = {
 }
 
 
-def _text_of(result: dict[str, Any]) -> str:
-    """All the text of a tool result; every block must be what it says it is."""
-    content = result.get("content")
-    if not isinstance(content, list) or not content:
+def _texts_of(content: Any) -> list[str]:
+    """The text of the text blocks; every block must be what it says it is."""
+    if not isinstance(content, list):
         raise MalformedError("the call returned no content")
     texts: list[str] = []
     for part in content:
@@ -300,9 +302,7 @@ def _text_of(result: dict[str, Any]) -> str:
                 raise MalformedError("the call returned a resource with no uri or content")
         if kind == "text":
             texts.append(part["text"])
-    if not "".join(texts).strip():
-        raise MalformedError("the call returned no text")
-    return " ".join(texts)
+    return texts
 
 
 def _digests(result: dict[str, Any]) -> tuple[str, str]:
@@ -353,15 +353,12 @@ def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]
         failed = result.get("isError", False)
         if not isinstance(failed, bool):
             raise MalformedError("isError is neither true nor false")
-        content = result.get("content")
-        if failed and isinstance(content, list):
-            # A failure the server states stays one, with or without words.
-            said = [p.get("text") for p in content if isinstance(p, dict)]
-            call["text"] = " ".join(s for s in said if isinstance(s, str))[:1000]
+        texts = _texts_of(result.get("content"))
+        call["text"] = " ".join(texts)  # all of it: what judges it must see the end
+        if failed:  # a failure the server states stays one, with or without words
             return call | {"outcome": "error", "error": "isError"}
-        text = _text_of(result)
-        # The preview is short; the comparison uses all of the answer.
-        call["text"] = text[:1000]
+        if not "".join(texts).strip():
+            raise MalformedError("the call returned no text")
         call["digest"], call["steady_digest"] = _digests(result)
         return call
     except MalformedError as exc:
@@ -399,6 +396,13 @@ def _converse(
             return
         if hello["result"].get("protocolVersion") not in HANDSHAKE_VERSIONS:
             raise MalformedError("initialize agreed no protocol version that has a hello")
+        who = hello["result"].get("serverInfo")
+        if not isinstance(hello["result"].get("capabilities"), dict) or not (
+            isinstance(who, dict)
+            and isinstance(who.get("name"), str)
+            and isinstance(who.get("version"), str)
+        ):
+            raise MalformedError("initialize did not say who the server is and what it can do")
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         session.settle(settle)
     listed: list[tuple[str, str]] = []
@@ -434,7 +438,8 @@ def trial(
 
     ``status`` is ``answered`` (tools were listed), ``refused`` (the server
     returned a protocol error for the hello or the list), ``no_answer``,
-    ``malformed`` or ``resource_limit``.
+    ``malformed``, ``crashed`` (it answered, then ended badly by itself) or
+    ``resource_limit``.
     """
     record: dict[str, Any] = {
         "way": way,
@@ -456,6 +461,8 @@ def trial(
         record.update(session.close())
         record["frames"] = session.frames
     # Read after close, when all of it has been counted: a good answer does not excuse it.
+    if record["crashed"] and record["status"] in ("answered", "refused"):
+        record.update(status="crashed", error=f"the server ended with {record['exit_code']}")
     if session.flooded:
         record.update(status="resource_limit", error="the server wrote more than a trial allows")
     return record

@@ -6,6 +6,7 @@ can report has a made-up server here that should produce it.
 
 from __future__ import annotations
 
+import json
 import sys
 import textwrap
 import threading
@@ -70,8 +71,16 @@ for line in sys.stdin:
             continue
         greeted = True
         agreed = {"hello-empty": "", "hello-new": "2026-07-28", "hello-older": "2024-11-05"}
-        version = agreed.get(KIND, "2025-11-25")
-        say({"id": ident, "result": {"protocolVersion": version, "capabilities": {}}})
+        result = {
+            "protocolVersion": agreed.get(KIND, "2025-11-25"),
+            "capabilities": {},
+            "serverInfo": {"name": "homemade", "version": "1"},
+        }
+        if KIND.startswith("hello-no-"):
+            del result[KIND[len("hello-no-"):]]
+        elif KIND == "hello-nameless":
+            result["serverInfo"] = {}
+        say({"id": ident, "result": result})
     elif method == "notifications/initialized":
         if KIND == "roots":
             say({"id": "s1", "method": "roots/list"})
@@ -105,6 +114,13 @@ for line in sys.stdin:
         elif KIND == "envelope":
             extra = {"resultType": "complete", "_meta": {"x": 1}} if new_way else {}
             say({"id": ident, "result": {"content": [block]} | extra})
+        elif KIND == "error-junk" and new_way:
+            say({"id": ident, "result": {"content": [None], "isError": True}})
+        elif KIND == "error-half" and new_way:
+            say({"id": ident, "result": {"content": [{"type": "text"}], "isError": True}})
+        elif KIND.startswith("exit-after") and new_way == (KIND == "exit-after-new"):
+            say({"id": ident, "result": {"content": [block]}})
+            sys.exit(3)
         elif KIND == "error-empty" and new_way:
             say({"id": ident, "result": {"content": [], "isError": True}})
         elif KIND == "half-done" and new_way:
@@ -199,6 +215,14 @@ def _run(
         ("envelope", "same"),
         ("half-done", "inconclusive"),
         ("error-empty", "call_fails"),
+        ("error-junk", "inconclusive"),
+        ("error-half", "inconclusive"),
+        ("hello-no-capabilities", "could_not_run"),
+        ("hello-no-serverInfo", "could_not_run"),
+        ("hello-nameless", "could_not_run"),
+        # Ending badly after the last reply is still ending badly.
+        ("exit-after-old", "could_not_run"),
+        ("exit-after-new", "inconclusive"),
         # A listed tool says what it takes, the same on both ways.
         ("no-schema", "inconclusive"),
         ("no-schema-old", "could_not_run"),
@@ -270,6 +294,35 @@ def test_a_control_must_list_the_tools_it_is_known_by(tmp_path: Path) -> None:
     _, old, new = _run(tmp_path, "both")
     assert compare(old, new, expect=frozenset({"read"})) == "same"
     assert compare(old, new, expect=frozenset({"convert_time"})) == "could_not_run"
+
+
+@pytest.mark.parametrize(
+    ("tail", "verdict"), [('"}', "same"), ('"} and then some', "could_not_run")]
+)
+def test_the_whole_answer_is_judged_not_its_start(tmp_path: Path, tail: str, verdict: str) -> None:
+    server = tmp_path / "server.py"
+    long = '{"pad": "' + "a" * 1500 + tail
+    server.write_text(textwrap.dedent(_SERVER).replace('root = "argv-folder"', f"root = {long!r}"))
+    old, new = (
+        trial(
+            [sys.executable, str(server), "both"],
+            way,
+            root="/tmp/client-root",
+            call="read",
+            arguments={},
+            timeout=10,
+            settle=0.5,
+        )
+        for way in ("old", "new")
+    )
+
+    def parses(text: str) -> bool:
+        try:
+            return "pad" in json.loads(text)
+        except ValueError:
+            return False
+
+    assert compare(old, new, answer_is=parses) == verdict
 
 
 def test_a_call_must_say_what_it_is_known_to_say(tmp_path: Path) -> None:

@@ -303,10 +303,13 @@ def try_server(
             answer_is=server.answer_is,
         )
         for record in records:
-            entry[record["way"]] = {
+            kept = {
                 key: record.get(key)
                 for key in ("status", "tools", "call", "error", "exit_code", "stderr_tail")
             }
+            if kept["call"]:  # the summary keeps the start; the record's own file keeps all
+                kept["call"] = kept["call"] | {"text": kept["call"]["text"][:1000]}
+            entry[record["way"]] = kept
         return entry
     except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
         return entry | {"result": "could_not_run", "why": str(exc)[-1500:]}
