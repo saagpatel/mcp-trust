@@ -11,9 +11,11 @@ run, did not start.
 ## How it was run
 
 Each server's version was fixed. Its dependencies were whatever a fresh install resolved
-that day. Installing happened in a throwaway virtual machine made for the run. The server
-then ran in a container with no network, no shared folders and a read-only disk, and was
-asked both the old way and the 2026-07-28 way. Each run tried the control twice.
+that day. Installing happened in a throwaway virtual machine made for the run. The script
+then asked for a container with no network, no shared folders and a read-only root file
+system with a writable `/tmp`, and asked the server both the old way and the 2026-07-28
+way. Each run tried the control twice. Those are the settings the script requests; no
+record published here shows they were in effect.
 
 The scripts that did this are not part of this project. They are on the unmerged branch
 `third/P9-tried-rulings` (pull request 211, closed without merging). The third run used
