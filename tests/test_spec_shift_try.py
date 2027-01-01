@@ -304,6 +304,67 @@ def test_every_ending_keeps_its_evidence(
     assert len(record["frames"]) <= spec_shift_try.MAX_MESSAGES
 
 
+_NOT_PROTOCOL = {
+    "noise": "starting up",
+    "array": "[1]",
+    "bare": '{"id": 1, "result": {}}',
+    "stray": '{"jsonrpc": "2.0", "id": 999, "result": {}}',
+    "neither": '{"jsonrpc": "2.0", "id": 1}',
+}
+
+
+def _wrapped(tmp_path: Path, way: str, before: str = "", after: str = "") -> dict[str, Any]:
+    """The homemade server, writing *before* ahead of its first answer on *way* and
+    *after* behind its answer to the call."""
+    server = tmp_path / "server.py"
+    source = textwrap.dedent(_SERVER).replace(
+        "def say(message):\n",
+        "said = []\n\n"
+        "def say(message):\n"
+        f"    if not said and {before!r}:\n"
+        f"        print({before!r}, flush=True)\n"
+        "    said.append(1)\n"
+        "    if 'content' in message.get('result', {}):\n"
+        "        print(json.dumps({'jsonrpc': '2.0'} | message), flush=True)\n"
+        f"        print({after!r}, end='', flush=True)\n"
+        "        return\n",
+    )
+    server.write_text(source)
+    return trial(
+        [sys.executable, str(server), "both"],
+        way,
+        root="/tmp/client-root",
+        call="read",
+        arguments={},
+        timeout=10,
+        settle=0.5,
+    )
+
+
+@pytest.mark.parametrize("where", ["before", "after"])
+@pytest.mark.parametrize("line", _NOT_PROTOCOL)
+@pytest.mark.parametrize("way", ["old", "new"])
+def test_one_line_that_is_not_the_protocol_judges_nothing(
+    tmp_path: Path, way: str, line: str, where: str
+) -> None:
+    text = _NOT_PROTOCOL[line]
+    said = {"before": text} if where == "before" else {"after": text + "\n"}
+    record = _wrapped(tmp_path, way, **said)
+    assert record["status"] == "malformed", record
+    good = _wrapped(tmp_path, "old" if way == "new" else "new")
+    pair = (record, good) if way == "old" else (good, record)
+    assert compare(*pair) == ("could_not_run" if way == "old" else "inconclusive")
+
+
+def test_many_short_lines_after_the_last_answer_are_too_many(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(spec_shift_try, "MAX_MESSAGES", 50)
+    note = '{"jsonrpc": "2.0", "method": "note"}\n'
+    record = _wrapped(tmp_path, "new", after=note * 100)
+    assert record["status"] == "resource_limit", record
+
+
 def test_a_control_must_list_the_tools_it_is_known_by(tmp_path: Path) -> None:
     _, old, new = _run(tmp_path, "both")
     assert compare(old, new, expect=frozenset({"read"})) == "same"

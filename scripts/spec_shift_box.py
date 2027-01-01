@@ -45,19 +45,11 @@ from spec_shift_try import compare, trial  # noqa: E402  # pyright: ignore[repor
 
 NODE = "node@sha256:3638d9a6fe4030bd716be989438248074489337ba3275657f93595428be4fc03"
 PYTHON = "python@sha256:2e32f7d302adc1c37428355c1e646897c0c53f4fd60b6a551245fb90ee129f91"
-# The Docker client copies the proxy settings of its configuration, passwords and all,
-# into every build and container. A value given here wins over that, so each is blank.
-PROXY_NAMES = [
-    name
-    for upper in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY")
-    for name in (upper, upper.lower())
-]
-ISOLATION = [f"--env={name}=" for name in PROXY_NAMES] + (
+ISOLATION = (
     "--network none --read-only --cap-drop ALL --security-opt no-new-privileges "
     "--pids-limit 256 --memory 1g --cpus 1 --user 65534:65534 --log-driver none "
     "--tmpfs /tmp:rw,mode=1777,size=256m --env HOME=/tmp --workdir /tmp"
 ).split()
-NO_BUILD_PROXY = [f"--build-arg={name}=" for name in PROXY_NAMES]
 START_FLAGS = (
     "--mount none --cpus 2 --memory 4 --disk 15 --activate=false --ssh-config=false".split()
 )
@@ -136,7 +128,12 @@ STDERR_TAIL = 64_000
 
 
 def bounded_run(
-    command: list[str], *, timeout: float, capture_output: bool = True, text: bool = True
+    command: list[str],
+    *,
+    timeout: float,
+    capture_output: bool = True,
+    text: bool = True,
+    env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """``subprocess.run`` for captured text, holding a bounded amount in memory.
 
@@ -144,7 +141,7 @@ def bounded_run(
     error output is kept.
     """
     del capture_output, text  # always both; the names match subprocess.run
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     out, err = bytearray(), bytearray()
     over = threading.Event()
 
@@ -191,8 +188,36 @@ def day(text: str) -> str:
         raise argparse.ArgumentTypeError("that date does not exist") from exc
 
 
+# Where Homebrew keeps the build plugin, and where the programs used here are.
+PLUGINS = "/opt/homebrew/lib/docker/cli-plugins"
+SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+
+
+def socket_of(profile: str) -> str:
+    return f"unix://{Path.home()}/.colima/{profile}/docker.sock"
+
+
 def docker(profile: str) -> list[str]:
-    return ["docker", "--context", f"colima-{profile}"]
+    return ["docker", "--host", socket_of(profile)]
+
+
+@contextmanager
+def docker_env(profile: str) -> Iterator[dict[str, str]]:
+    """Everything the Docker client is given, in a home of its own.
+
+    Nothing is inherited: a builder, a host or a proxy set up on this Mac must not
+    decide where package code runs or what it is told.
+    """
+    with tempfile.TemporaryDirectory() as home:
+        config = Path(home) / ".docker"
+        config.mkdir()
+        (config / "config.json").write_text(json.dumps({"cliPluginsExtraDirs": [PLUGINS]}))
+        yield {
+            "PATH": SYSTEM_PATH,
+            "HOME": home,
+            "DOCKER_CONFIG": str(config),
+            "DOCKER_HOST": socket_of(profile),
+        }
 
 
 def dockerfile(server: Server, as_of: str | None) -> str:
@@ -232,6 +257,8 @@ def run_command(profile: str, server: Server, image: str, way: str) -> list[str]
     return [
         *docker(profile),
         "run",
+        "--pull",
+        "never",  # only what was built in this box
         "--interactive",
         "--rm",
         "--name",
@@ -242,17 +269,24 @@ def run_command(profile: str, server: Server, image: str, way: str) -> list[str]
     ]
 
 
-def _must(run: Run, command: Sequence[str], timeout: float = 900) -> str:
-    done = run(list(command), capture_output=True, text=True, timeout=timeout)
+def _must(
+    run: Run,
+    command: Sequence[str],
+    timeout: float = 900,
+    env: dict[str, str] | None = None,
+) -> str:
+    given: dict[str, Any] = {} if env is None else {"env": env}
+    done = run(list(command), capture_output=True, text=True, timeout=timeout, **given)
     if done.returncode != 0:
         raise RuntimeError(f"{' '.join(command[:6])} failed: {done.stderr[-1500:]}")
     return done.stdout
 
 
-def _tidy(run: Run, command: Sequence[str]) -> bool:
+def _tidy(run: Run, command: Sequence[str], env: dict[str, str] | None = None) -> bool:
     """A clean-up step whose failure must not cost the results already gathered."""
+    given: dict[str, Any] = {} if env is None else {"env": env}
     try:
-        done = run(list(command), capture_output=True, text=True, timeout=300)
+        done = run(list(command), capture_output=True, text=True, timeout=300, **given)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"clean-up failed: {' '.join(command[:6])}: {exc}", file=sys.stderr)
         return False
@@ -279,53 +313,54 @@ def try_server(
         "tried_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "files": label,
     }
-    try:
-        with tempfile.TemporaryDirectory() as context:  # holds the Dockerfile only
-            (Path(context) / "Dockerfile").write_text(dockerfile(server, as_of))
-            build = [*docker(profile), "build", *NO_BUILD_PROXY, "--tag", image, context]
-            _must(run, build)
-        parts = _must(
-            run, [*docker(profile), "run", "--rm", *ISOLATION, image, *parts_command(server)]
-        )
-        (out / f"{label}.parts.txt").write_text(parts)
-        records = []
-        for way in ("old", "new"):
-            try:
-                record = trial(
-                    run_command(profile, server, image, way),
-                    way,
-                    root="/tmp",
-                    call=server.call,
-                    arguments=server.arguments,
-                    timeout=90,
-                )
-            finally:
-                _tidy(run, [*docker(profile), "rm", "--force", f"{image}-{way}"])
-            # Compact: indenting what a server nested can multiply its size.
-            evidence = json.dumps(record, separators=(",", ":"), allow_nan=False)
-            (out / f"{label}.{way}.json").write_text(evidence)
-            records.append(record)
-        old, new = records
-        entry["result"] = compare(
-            old,
-            new,
-            text_varies=server.text_varies,
-            expect=server.expect,
-            answer_is=server.answer_is,
-        )
-        for record in records:
-            kept = {
-                key: record.get(key)
-                for key in ("status", "tools", "call", "error", "exit_code", "stderr_tail")
-            }
-            if kept["call"]:  # the summary keeps the start; the record's own file keeps all
-                kept["call"] = kept["call"] | {"text": kept["call"]["text"][:1000]}
-            entry[record["way"]] = kept
-        return entry
-    except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
-        return entry | {"result": "could_not_run", "why": str(exc)[-1500:]}
-    finally:
-        _tidy(run, [*docker(profile), "image", "rm", "--force", image])
+    with docker_env(profile) as env:
+        try:
+            with tempfile.TemporaryDirectory() as context:  # holds the Dockerfile only
+                (Path(context) / "Dockerfile").write_text(dockerfile(server, as_of))
+                build = [*docker(profile), "buildx", "build", "--builder", "default", "--load"]
+                _must(run, [*build, "--tag", image, context], env=env)
+            listing = [*docker(profile), "run", "--pull", "never", "--rm", *ISOLATION, image]
+            parts = _must(run, [*listing, *parts_command(server)], env=env)
+            (out / f"{label}.parts.txt").write_text(parts)
+            records = []
+            for way in ("old", "new"):
+                try:
+                    record = trial(
+                        run_command(profile, server, image, way),
+                        way,
+                        root="/tmp",
+                        call=server.call,
+                        arguments=server.arguments,
+                        timeout=90,
+                        env=env,
+                    )
+                finally:
+                    _tidy(run, [*docker(profile), "rm", "--force", f"{image}-{way}"], env)
+                # Compact: indenting what a server nested can multiply its size.
+                evidence = json.dumps(record, separators=(",", ":"), allow_nan=False)
+                (out / f"{label}.{way}.json").write_text(evidence)
+                records.append(record)
+            old, new = records
+            entry["result"] = compare(
+                old,
+                new,
+                text_varies=server.text_varies,
+                expect=server.expect,
+                answer_is=server.answer_is,
+            )
+            for record in records:
+                kept = {
+                    key: record.get(key)
+                    for key in ("status", "tools", "call", "error", "exit_code", "stderr_tail")
+                }
+                if kept["call"]:  # the summary keeps the start; the record's own file keeps all
+                    kept["call"] = kept["call"] | {"text": kept["call"]["text"][:1000]}
+                entry[record["way"]] = kept
+            return entry
+        except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+            return entry | {"result": "could_not_run", "why": str(exc)[-1500:]}
+        finally:
+            _tidy(run, [*docker(profile), "image", "rm", "--force", image], env)
 
 
 def run_all(

@@ -61,6 +61,10 @@ class LimitError(Exception):
 class MalformedError(Exception):
     """The server's answer does not have the shape the protocol requires."""
 
+    def __init__(self, reason: str, line: str = "") -> None:
+        super().__init__(reason)
+        self.line = line  # the start of what the server wrote, where one line is at fault
+
 
 def _no_constant(name: str) -> Any:
     raise MalformedError(f"{name} is not JSON")
@@ -87,19 +91,55 @@ def _too_deep(value: Any) -> bool:
     return False
 
 
-class Session:
-    """One server process, spoken to line by line."""
+def _fault(message: Any, awaited: set[int]) -> str | None:
+    """What keeps *message* from being a protocol message, or None if it is one."""
+    if not isinstance(message, dict) or message.get("jsonrpc") != "2.0":
+        return "not a JSON-RPC 2.0 message"
+    ident = message.get("id")
+    if "method" in message:
+        if not isinstance(message["method"], str) or "result" in message or "error" in message:
+            return "neither a request nor a notification"
+        if "id" in message and type(ident) not in (str, int):
+            return "a request with an unusable id"
+        return None
+    if ("result" in message) == ("error" in message):
+        return "not exactly one of a result and an error"
+    if type(ident) is not int or ident not in awaited:
+        return "an answer to nothing that was asked"
+    awaited.discard(ident)
+    return None
 
-    def __init__(self, command: list[str], *, root: str, timeout: float) -> None:
+
+class Session:
+    """One server process, spoken to line by line.
+
+    Every line it writes is counted and judged where it is read, whether or not
+    anyone is still waiting for it.
+    """
+
+    def __init__(
+        self,
+        command: list[str],
+        *,
+        root: str,
+        timeout: float,
+        env: dict[str, str] | None = None,
+    ) -> None:
         self.root = root
         self.timeout = timeout
         self.frames: list[dict[str, Any]] = []
         self.process = subprocess.Popen(
-            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
         )
-        self.lines: queue.Queue[bytes | None | LimitError] = queue.Queue(maxsize=32)
+        self.lines: queue.Queue[dict[str, Any] | Exception | None] = queue.Queue(maxsize=32)
         self._stderr = bytearray()
         self.flooded = False  # wrote more than a trial allows, on either stream
+        self.broken: str | None = None  # wrote something that is not the protocol
+        self._awaited: set[int] = set()  # requests that have no answer yet
         self._next_id = 0
         self._server_requests = 0
         # Ends a server that stops reading its input, which would block a write.
@@ -112,7 +152,7 @@ class Session:
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
 
-    def _put(self, item: bytes | None | LimitError) -> None:
+    def _put(self, item: dict[str, Any] | Exception | None) -> None:
         """Queue one item; once the session is closed, drop it."""
         while not self._closed.is_set():
             try:
@@ -121,21 +161,44 @@ class Session:
             except queue.Full:
                 pass
 
+    def _stop_flood(self, why: str) -> None:
+        # Noted here as well: nobody may be left to take it off the queue.
+        self.flooded = True
+        self.process.kill()
+        self._put(LimitError(why))
+
     def _read(self) -> None:
         stream = self.process.stdout
         assert stream is not None
-        total = 0
+        total = count = 0
         while line := stream.readline(MAX_LINE + 1):
             total += len(line)
+            count += 1
             if len(line) > MAX_LINE or total > MAX_OUTPUT:
-                # Noted here as well: nobody may be left to take it off the queue.
-                self.flooded = True
-                self.process.kill()
-                self._put(LimitError("the server wrote more than a trial allows"))
-                return
-            # Read on after the last reply, so that what follows is still counted.
-            self._put(line)
+                return self._stop_flood("the server wrote more than a trial allows")
+            if count > MAX_MESSAGES:
+                return self._stop_flood("more messages than a trial allows")
+            # Read on after the last reply, so that what follows is still judged.
+            self._put(self._judge(line))
         self._put(None)
+
+    def _judge(self, line: bytes) -> dict[str, Any] | Exception:
+        """The message on *line*, or what is wrong with it."""
+        try:
+            message = json.loads(line, parse_constant=_no_constant, parse_float=_finite)
+            if _too_deep(message):
+                raise RecursionError
+            fault = _fault(message, self._awaited)
+        except RecursionError:
+            self.flooded = True
+            return LimitError("a message is nested more deeply than a trial allows")
+        except (ValueError, MalformedError) as exc:
+            fault = str(exc) if isinstance(exc, MalformedError) else "not JSON"
+        if fault is None:
+            return message
+        reason = f"the server wrote a line that is not the protocol: {fault}"
+        self.broken = self.broken or reason
+        return MalformedError(reason, line[:500].decode(errors="replace"))
 
     def _read_errors(self) -> None:
         stream = self.process.stderr
@@ -164,33 +227,23 @@ class Session:
             raise NoAnswerError("the server closed its input") from exc
 
     def _receive(self, deadline: float) -> dict[str, Any] | None:
-        """Next message, answering the server's own requests. None at the deadline."""
+        """The next answer, serving the server's own requests. None at the deadline."""
         while (left := deadline - time.monotonic()) > 0:
             try:
-                line = self.lines.get(timeout=left)
+                item = self.lines.get(timeout=left)
             except queue.Empty:
                 break
-            if line is None:
+            if item is None:
                 raise NoAnswerError("the server exited")
-            if isinstance(line, LimitError):
-                raise line
-            try:
-                message = json.loads(line, parse_constant=_no_constant, parse_float=_finite)
-            except RecursionError as exc:
-                raise LimitError("a message is nested more deeply than a trial allows") from exc
-            except ValueError:
-                self._keep({"received_not_json": line[:500].decode(errors="replace")})
-                continue
-            if _too_deep(message):
-                raise LimitError("a message is nested more deeply than a trial allows")
-            if not isinstance(message, dict):
-                self._keep({"received_not_an_object": line[:500].decode(errors="replace")})
-                continue
-            self._keep({"received": message})
-            if "method" in message and "id" in message:
-                self._answer(message)
-                continue
-            return message
+            if isinstance(item, MalformedError):
+                self._keep({"received_not_protocol": item.line})
+            if isinstance(item, Exception):
+                raise item
+            self._keep({"received": item})
+            if "method" not in item:
+                return item
+            if "id" in item:
+                self._answer(item)
         return None
 
     def _answer(self, request: dict[str, Any]) -> None:
@@ -210,11 +263,10 @@ class Session:
         """The server's ``result`` or ``error`` object for one request, checked."""
         self._next_id += 1
         wanted = self._next_id
+        self._awaited.add(wanted)  # before it is sent, so its answer is known on arrival
         self.send({"jsonrpc": "2.0", "id": wanted, "method": method, "params": params})
         deadline = time.monotonic() + self.timeout
-        while (message := self._receive(deadline)) is not None:
-            if type(message.get("id")) is not int or message["id"] != wanted:
-                continue
+        if (message := self._receive(deadline)) is not None:
             return _checked(method, message)
         raise NoAnswerError(f"no answer to {method} in {self.timeout:.0f} s")
 
@@ -243,6 +295,8 @@ class Session:
         self._watchdog.join(timeout=5)
         self._reader.join(timeout=5)
         self._errors.join(timeout=5)
+        if self._reader.is_alive():
+            self.broken = self.broken or "the server's output was not read to its end"
         return {
             "exit_code": self.process.returncode,
             "crashed": not stopped and self.process.returncode != 0,
@@ -448,6 +502,7 @@ def trial(
     arguments: dict[str, Any],
     timeout: float = 30.0,
     settle: float = 2.0,
+    env: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Run one way (``old`` or ``new``) and say what happened.
 
@@ -463,7 +518,7 @@ def trial(
         "call": None,
         "error": None,
     }
-    session = Session(command, root=root, timeout=timeout)
+    session = Session(command, root=root, timeout=timeout, env=env)
     try:
         _converse(session, record, call, arguments, settle)
     except NoAnswerError as exc:
@@ -478,6 +533,8 @@ def trial(
     # Read after close, when all of it has been counted: a good answer does not excuse it.
     if record["crashed"] and record["status"] in ("answered", "refused"):
         record.update(status="crashed", error=f"the server ended with {record['exit_code']}")
+    if session.broken:  # one bad line anywhere, and this trial judges nothing
+        record.update(status="malformed", error=session.broken)
     if session.flooded:
         record.update(status="resource_limit", error="the server wrote more than a trial allows")
     return record

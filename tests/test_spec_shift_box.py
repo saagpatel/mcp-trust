@@ -177,19 +177,42 @@ def test_the_removal_command_is_said_even_when_the_receipt_cannot_be_written(
     )
 
 
-def test_no_proxy_setting_of_this_mac_reaches_a_build_or_a_container(
+def test_every_docker_command_gets_only_what_it_is_given(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
-    stand_in = StandIn()
-    assert box.main(["--out", str(tmp_path)], run=stand_in) == 0
-    builds = [c for c in stand_in.commands if "build" in c]
-    runs = [c for c in stand_in.commands if "run" in c and c[0] == "docker"]
-    runs.append(box.run_command("p", box.SERVERS[0], "p9-everything", "old"))
-    assert builds and len(runs) > 1
-    for name in ("HTTP_PROXY", "https_proxy", "ALL_PROXY", "no_proxy", "ftp_proxy"):
-        assert all(f"--build-arg={name}=" in command for command in builds)
-        assert all(f"--env={name}=" in command for command in runs)
+    for name in ("BUILDX_BUILDER", "DOCKER_CONTEXT", "HTTPS_PROXY", "DOCKER_CONFIG"):
+        monkeypatch.setenv(name, "set-on-this-mac")
+    trials: list[dict[str, Any]] = []
+
+    def trial(command: list[str], way: str, **kwargs: Any) -> dict[str, Any]:
+        trials.append({"command": command, "env": kwargs["env"]})
+        return _answers({"p9-"})(command, way)
+
+    monkeypatch.setattr(box, "trial", trial)
+    seen: list[tuple[list[str], dict[str, str], str]] = []
+
+    class Watching(StandIn):
+        def __call__(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+            if command[0] == "docker":
+                config = Path(kwargs["env"]["DOCKER_CONFIG"], "config.json").read_text()
+                seen.append((command, kwargs["env"], config))
+            return super().__call__(command, **kwargs)
+
+    assert box.main(["--out", str(tmp_path)], run=Watching()) == 0
+    assert seen and trials
+    for command, env, config in seen:
+        assert command[1:3] == ["--host", env["DOCKER_HOST"]]
+        assert set(env) == {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST"}
+        assert env["PATH"] == box.SYSTEM_PATH and env["HOME"] != str(Path.home())
+        assert env["DOCKER_HOST"].endswith("/docker.sock") and "/p9-box-" in env["DOCKER_HOST"]
+        assert set(json.loads(config)) == {"cliPluginsExtraDirs"}
+        if "build" in command:
+            assert command[3:7] == ["buildx", "build", "--builder", "default"]
+        if "run" in command:
+            assert command[command.index("--pull") + 1] == "never"
+    for made in trials:
+        assert set(made["env"]) == {"PATH", "HOME", "DOCKER_CONFIG", "DOCKER_HOST"}
+        assert made["command"][made["command"].index("--pull") + 1] == "never"
 
 
 @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
