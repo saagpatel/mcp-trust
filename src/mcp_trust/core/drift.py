@@ -56,7 +56,7 @@ from mcp_trust.core.models import (
     TransparencyLevel,
     TrustGrade,
 )
-from mcp_trust.core.provenance import is_made_up
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up, observed
 from mcp_trust.rubric import is_uncalibrated_engine
 
 # Float tolerance for "did a 0-10 score move": far below any engine-meaningful
@@ -379,6 +379,7 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift:
         surface_comparison=surface_comparison,
         surface_delta=surface_delta,
         cause=cause,
+        notice=MADE_UP_NOTICE if is_made_up(current) else None,
     )
 
 
@@ -427,6 +428,7 @@ def latest_grade_change(history: Sequence[ScanRecord]) -> GradeChange | None:
     single source of truth. Score-only or transparency-only movement remains
     available to operators, but is never described publicly as a grade change.
     """
+    history = observed(history)  # an invented grade is never a change of grade
     for index in range(len(history) - 1):
         drift = diff_latest(history[index : index + 2])
         if drift is None:

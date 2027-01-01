@@ -566,14 +566,22 @@ def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
     changes = sum(1 for entry in timeline if entry.grade_changed)
     if all(entry.made_up for entry in timeline):
         return f"{len(timeline)} scans on record between {first} and {last}, all {MADE_UP_NOTICE}."
-    if sum(1 for entry in timeline if not entry.made_up) < 2:
+    steps = [entry for entry in timeline if not entry.made_up][1:]
+    skipped = sum(1 for entry in steps if entry.not_compared)
+    if not steps:
         movement = "There are too few observed scans to compare."
-    elif not changes:
+    elif skipped == len(steps):
+        movement = "No two of them are on scales that can be compared."
+    elif not changes and not skipped:
         movement = "The grade has not changed across them."
+    elif not changes:
+        movement = "The grade has not changed where two scans could be compared."
     elif changes == 1:
         movement = "The grade changed once in that time."
     else:
         movement = f"The grade changed {changes} times in that time."
+    if skipped and skipped < len(steps):
+        movement += " Some steps are on different or uncalibrated scales and are not compared."
     if any(entry.made_up for entry in timeline):
         movement += " Made-up scans are listed and not compared."
     return f"{len(timeline)} scans on record between {first} and {last}. {movement}"
@@ -798,7 +806,7 @@ def _made_up_floor(*, engine_name: str, engine_version: str) -> str:
         '<ul style="font-size:0.875rem;color:#24292f;line-height:1.7;padding-left:1.1rem">'
         f"<li><strong>What was scanned:</strong> nothing. This is {escape(MADE_UP_NOTICE)}.</li>"
         f"<li><strong>By what:</strong> {engine_name} {engine_version}, a stand-in that "
-        'derives numbers from a hash of the name. The <a href="/ui/methodology">danger '
+        'derives numbers from a hash of the source reference. The <a href="/ui/methodology">danger '
         "rubric</a> describes real scans only.</li>"
         "<li><strong>What it does not claim:</strong> anything about this server.</li>"
         "<li><strong>Disagree?</strong> "
@@ -1362,7 +1370,7 @@ def render_detail(
             'border-left:3px solid #cf222e;padding-left:0.75rem">'
             f"<strong>Automated danger grade: {escape(MADE_UP_NOTICE)}.</strong> No server "
             "was scanned. The stand-in engine derived this grade, its score and its findings "
-            "from a hash of the name. It is not an endorsement or certification."
+            "from a hash of the source reference. It is not an endorsement or certification."
             "</p>"
         )
     else:

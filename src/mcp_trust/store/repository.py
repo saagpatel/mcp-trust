@@ -19,13 +19,6 @@ _MAX_STORED_JSON_BYTES = 1_048_576
 _MAX_STORED_FINDINGS = 1_024
 _MAX_STORED_TOOLS = 2_048
 
-# Every column, with the engine name as the bytes stored: SQLite cannot hand over
-# text that is not valid UTF-8, and one such name would fail the whole query.
-_SCAN_COLUMNS = (
-    "id, server_slug, CAST(engine_name AS BLOB) AS engine_name, engine_version, grade, "
-    "transparency, risk_json, findings_json, evidence_json, scanned_at, sandbox_image, "
-    "report_ref"
-)
 _IS_MADE_UP = "made_up_engine(CAST(engine_name AS BLOB))"
 # Public names for writers that must check admission before persisting.
 MAX_STORED_JSON_BYTES = _MAX_STORED_JSON_BYTES
@@ -142,9 +135,25 @@ class ScanRepository:
     """Typed access to the ``scans`` table."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
+        # Engine names are read as stored bytes and taken to be UTF-8. In a database
+        # stored another way a stand-in's name would not be recognised, so none is read.
+        if str(conn.execute("PRAGMA encoding").fetchone()[0]).upper() != "UTF-8":
+            raise ValueError("the registry database is not stored as UTF-8")
         self._conn = conn
         self._conn.create_function("scan_time_key", 1, _scan_time_key, deterministic=True)
         self._conn.create_function("made_up_engine", 1, is_made_up_engine, deterministic=True)
+
+    def _columns(self) -> str:
+        """Every column this table has, with the engine name as the bytes stored.
+
+        SQLite cannot hand over text that is not valid UTF-8, and one such name
+        would fail the whole query. An older database may lack the later columns.
+        """
+        names = [row[1] for row in self._conn.execute("PRAGMA table_info(scans)")]
+        return ", ".join(
+            "CAST(engine_name AS BLOB) AS engine_name" if name == "engine_name" else f'"{name}"'
+            for name in names
+        )
 
     def record(self, scan: ScanRecord, *, commit: bool = True) -> None:
         """Persist a scan record; ``commit=False`` keeps the caller's transaction."""
@@ -181,7 +190,7 @@ class ScanRepository:
         highest-id winner ``latest_all()`` resolves ties to.
         """
         row = self._conn.execute(
-            f"SELECT {_SCAN_COLUMNS} FROM scans WHERE server_slug = ? "  # noqa: S608
+            f"SELECT {self._columns()} FROM scans WHERE server_slug = ? "  # noqa: S608
             "ORDER BY scan_time_key(scanned_at) DESC, id DESC LIMIT 1",
             (slug,),
         ).fetchone()
@@ -210,7 +219,7 @@ class ScanRepository:
         if not made_up:  # left out here, so a limit counts only what is shown
             where += f" AND NOT {_IS_MADE_UP}"
         sql = (
-            f"SELECT {_SCAN_COLUMNS} FROM scans WHERE {where} "  # noqa: S608
+            f"SELECT {self._columns()} FROM scans WHERE {where} "  # noqa: S608
             "ORDER BY scan_time_key(scanned_at) DESC, id DESC"
         )
         params: list[object] = [slug]
@@ -223,17 +232,18 @@ class ScanRepository:
     def newest_two(self, slug: str) -> tuple[list[ScanRecord], bool]:
         """The two newest observed scans of *slug*, newest first, from one read.
 
-        Where it has none, the two newest made-up ones, and ``True``. No other row is
-        parsed, so an old unreadable one stands in nobody's way.
+        Where it has none, the two newest made-up ones, and ``True``. No other row's
+        contents are read, so an old unreadable one stands in nobody's way.
         """
         rows = self._conn.execute(
-            f"SELECT {_SCAN_COLUMNS}, {_IS_MADE_UP} AS made_up FROM scans "  # noqa: S608
-            "WHERE server_slug = ? ORDER BY scan_time_key(scanned_at) DESC, id DESC",
-            [slug],
+            f"SELECT {self._columns()}, {_IS_MADE_UP} AS made_up FROM scans "  # noqa: S608
+            f"WHERE server_slug = ? AND {_IS_MADE_UP} = "
+            f"(SELECT MIN({_IS_MADE_UP}) FROM scans WHERE server_slug = ?) "
+            "ORDER BY scan_time_key(scanned_at) DESC, id DESC LIMIT 2",
+            [slug, slug],
         ).fetchall()
-        real = [row for row in rows if not row["made_up"]]
-        chosen = [self._row_to_scan(row) for row in (real or rows)[:2]]
-        return chosen, bool(rows) and not real
+        records = [self._row_to_scan(row) for row in rows]
+        return records, bool(rows) and bool(rows[0]["made_up"])
 
     def latest_all(self) -> dict[str, ScanRecord]:
         """Return a slug → latest ``ScanRecord`` mapping for all servers."""
@@ -244,7 +254,7 @@ class ScanRepository:
         rows = self._conn.execute(
             f"""
             SELECT * FROM (
-                SELECT {_SCAN_COLUMNS}, ROW_NUMBER() OVER (
+                SELECT {self._columns()}, ROW_NUMBER() OVER (
                     PARTITION BY server_slug ORDER BY scan_time_key(scanned_at) DESC, id DESC
                 ) AS scan_rank
                 FROM scans

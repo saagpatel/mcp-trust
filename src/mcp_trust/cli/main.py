@@ -46,7 +46,11 @@ _PLACEHOLDER_BASE_URL = "https://mcp-trust.example"
 def _open_db(db_path: str) -> tuple[sqlite3.Connection, ServerRepository, ScanRepository]:
     conn = connect(db_path)
     init_schema(conn)
-    return conn, ServerRepository(conn), ScanRepository(conn)
+    try:
+        return conn, ServerRepository(conn), ScanRepository(conn)
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}.", err=True)
+        raise typer.Exit(code=1) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -520,10 +524,14 @@ def drift(
         except (ValueError, sqlite3.Error) as exc:
             # One corrupt scan row must not poison the corpus-wide report;
             # surface the slug and keep comparing the rest.
+            # The error can quote what is stored, which is not to be repeated.
             if slug is not None:
-                typer.echo(f"Cannot read scan history for {candidate!r}: {exc}", err=True)
+                typer.echo(
+                    f"Cannot read scan history for {candidate!r}: a stored record is unreadable.",
+                    err=True,
+                )
                 raise typer.Exit(code=1) from exc
-            typer.echo(f"WARN: skipping {candidate!r}: {exc}", err=True)
+            typer.echo(f"WARN: skipping {candidate!r}: a stored record is unreadable.", err=True)
             skipped_invalid += 1
             continue
         pair = comparable_pair(records)
@@ -549,7 +557,6 @@ def drift(
                 skipped_made_up += 1
                 continue
             made_up_slugs.add(candidate)
-            result = result.model_copy(update={"notice": MADE_UP_NOTICE})
         drifts.append(result)
 
     if skipped_made_up and not drifts and not not_compared:

@@ -136,7 +136,7 @@ counts, too.
 ## Made-up grades
 
 The stand-in engine (`stub`) launches nothing and derives its numbers from a hash
-of the server's name. It exists to try the tool out. Without a real engine,
+of the server's source reference. It exists to try the tool out. Without a real engine,
 `mcp-trust scan` prints no grade and exits 2. A real scan needs
 `pip install 'mcp-trust[engine]'` and `--engine mcpaudit` (or
 `MCP_TRUST_ENGINE=mcpaudit`). For a local server you do not trust, also set

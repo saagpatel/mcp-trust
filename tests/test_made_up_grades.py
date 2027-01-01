@@ -1,6 +1,6 @@
 """A stand-in grade must never look like a real one, on any output.
 
-The stub engine derives its numbers from a hash of the server's name. Each test
+The stub engine derives its numbers from a hash of the source reference. Each test
 here covers one place such a grade can come out: the command line refuses it
 unless asked, and every output that carries it says so.
 """
@@ -17,7 +17,7 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from mcp_trust.api.app import create_app
-from mcp_trust.api.web import render_detail
+from mcp_trust.api.web import _history_intro, render_detail
 from mcp_trust.cli import main as cli
 from mcp_trust.cli.main import app
 from mcp_trust.core.drift import (
@@ -447,3 +447,83 @@ def test_an_unreadable_old_name_beside_two_good_scans_stops_nothing(db: str) -> 
     result = _run(db, "drift", "--json")
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["skipped_invalid"] == 1
+
+
+@pytest.mark.parametrize("encoding", ["UTF-16le", "UTF-16be"])
+def test_a_database_stored_as_utf_16_shows_no_grade(tmp_path: Path, encoding: str) -> None:
+    path = str(tmp_path / "wide.db")
+    conn = sqlite3.connect(path)
+    conn.execute(f"PRAGMA encoding = '{encoding}'")
+    conn.execute("CREATE TABLE marker (x)")
+    conn.commit()
+    conn.close()
+    for command in (["check", SLUG], ["history", SLUG], ["drift"], ["scan", SLUG, "--made-up"]):
+        result = _run(path, *command)
+        assert result.exit_code == 1, result.output
+        assert "not stored as UTF-8" in result.output and "Grade:" not in result.output
+
+
+def test_a_database_without_the_later_columns_is_still_read(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 2))
+    for column in ("evidence_json", "sandbox_image"):
+        conn.execute(f"ALTER TABLE scans DROP COLUMN {column}")
+    conn.commit()
+    older = ScanRepository(conn)
+    assert [scan.id for scan in older.history(SLUG)] == ["b", "a"]
+    assert older.latest_all()[SLUG].id == "b"
+    assert [scan.id for scan in older.newest_two(SLUG)[0]] == ["b", "a"]
+
+
+@pytest.mark.parametrize("column", ["engine_name", "risk_json", "grade"])
+def test_an_unreadable_record_is_never_quoted(db: str, column: str) -> None:
+    conn = connect(db)
+    ScanRepository(conn).record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    ScanRepository(conn).record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 2))
+    with conn:
+        conn.execute(
+            f"UPDATE scans SET {column} = CAST(X'7365637265742D6D61726BFF' AS TEXT) WHERE id = 'b'"
+        )
+    for target in ([SLUG], []):
+        result = _run(db, "drift", *target)
+        assert result.exit_code == (1 if target else 0), result.output
+        assert "secret-mark" not in result.output and "unreadable" in result.output
+
+
+def test_an_older_unreadable_column_stands_in_nobodys_way(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    repo.record(_record(SLUG, "old", "mcpaudit", TrustGrade.A, 1))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 2))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 3))
+    with conn:
+        conn.execute("UPDATE scans SET findings_json = CAST(X'ff' AS TEXT) WHERE id = 'old'")
+    result = _run(db, "drift", SLUG, "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["drifts"][0]["current_scan_id"] == "b"
+
+
+def test_the_page_claims_no_stability_across_scales_it_did_not_compare() -> None:
+    card = _record(SLUG, "a", "imported-card", TrustGrade.F, 1)
+    real = _record(SLUG, "b", "mcpaudit", TrustGrade.A, 2)
+    assert "No two of them" in _history_intro(grade_timeline([real, card]))
+    again = _record(SLUG, "c", "mcpaudit", TrustGrade.A, 3)
+    partly = _history_intro(grade_timeline([again, real, card]))
+    assert "where two scans could be compared" in partly and "not compared" in partly
+
+
+def test_no_grade_change_is_ever_read_from_made_up_scans() -> None:
+    stubs = [
+        _record(SLUG, "d", "stub", TrustGrade.B, 4),
+        _record(SLUG, "b", "stub", TrustGrade.A, 2),
+    ]
+    assert latest_grade_change(stubs) is None
+    mixed = [
+        _record(SLUG, "c", "mcpaudit", TrustGrade.D, 3),
+        stubs[1],
+        _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1),
+    ]
+    change = latest_grade_change(mixed)
+    assert change is not None and (change.previous_grade, change.current_grade) == ("F", "D")
