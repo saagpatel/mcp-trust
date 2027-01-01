@@ -33,7 +33,7 @@ from mcp_trust.core.governance import (
     assess_scan_freshness,
 )
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
-from mcp_trust.core.provenance import is_made_up
+from mcp_trust.core.provenance import is_made_up, observed
 from mcp_trust.engine.base import EngineResult, ScanError, ScanTimeoutError
 from mcp_trust.engine.mcpaudit import (
     MCPAuditEngine,
@@ -1751,7 +1751,7 @@ def _persisted_drift_payload(
 ) -> dict[str, object] | None:
     try:
         return _drift_payload(
-            diff_latest(calibrated_history(ScanRepository(conn).history(slug))[:2])
+            diff_latest(observed(calibrated_history(ScanRepository(conn).history(slug)))[:2])
         )
     except (
         MemoryError,
@@ -2250,8 +2250,9 @@ def create_refresh_candidate(
         with _scan_environment(execution_default_image, docker_host):
             for server in servers:
                 previous = scan_repo.latest(server.slug)
-                if previous is not None and is_uncalibrated_engine(
-                    previous.engine_name, previous.engine_version
+                if previous is not None and (
+                    is_made_up(previous)
+                    or is_uncalibrated_engine(previous.engine_name, previous.engine_version)
                 ):
                     previous = None
                 if server.slug in blocked_slugs:
@@ -2463,7 +2464,8 @@ def create_refresh_candidate(
                         if scan.report_ref != receipt_ref:
                             scan = scan.model_copy(update={"report_ref": receipt_ref})
                         scan_repo.record(scan)
-                        drift = diff_latest(calibrated_history(scan_repo.history(server.slug))[:2])
+                        compared = observed(calibrated_history(scan_repo.history(server.slug)))
+                        drift = diff_latest(compared[:2])
                     results.append(
                         {
                             "server_slug": server.slug,

@@ -8,6 +8,7 @@ unless asked, and every output that carries it says so.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,10 @@ from typer.testing import CliRunner
 
 from mcp_trust.api.app import create_app
 from mcp_trust.cli.main import app
+from mcp_trust.core.models import RiskSummary, ScanRecord, TrustGrade
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
+from mcp_trust.store.repository import ScanRepository
 
 NOTICE = "made up, for trying out only"
 SLUG = "mcp-reference-filesystem"
@@ -149,3 +152,53 @@ def test_api_json_and_live_badge(db: str, monkeypatch: pytest.MonkeyPatch) -> No
     assert "notice" not in listed["mcp-reference-time"]  # unscanned: nothing made up
     message = client.get(f"/servers/{SLUG}/badge.json").json()["message"]
     assert message.startswith(f"{NOTICE}: ")
+
+
+def _record(slug: str, ident: str, engine: str, grade: TrustGrade, day: int) -> ScanRecord:
+    return ScanRecord(
+        id=ident,
+        server_slug=slug,
+        engine_name=engine,
+        engine_version="3.0.0",
+        grade=grade,
+        risk=RiskSummary(composite=1.0),
+        scanned_at=datetime(2026, 12, day, tzinfo=UTC),
+    )
+
+
+@pytest.mark.parametrize(
+    ("engines", "changed"),
+    [
+        (("stub", "mcpaudit"), False),
+        (("mcpaudit", "stub"), False),
+        (("stub", "mcpaudit", "mcpaudit"), False),
+        (("mcpaudit", "stub", "mcpaudit"), True),
+    ],
+)
+def test_no_grade_change_is_read_from_a_made_up_scan(
+    db: str, engines: tuple[str, ...], changed: bool
+) -> None:
+    """Oldest first. Stand-in scans are graded A, real ones F then D."""
+    repo = ScanRepository(connect(db))
+    real = iter([TrustGrade.F, TrustGrade.D if changed else TrustGrade.F])
+    for day, engine in enumerate(engines, start=1):
+        grade = TrustGrade.A if engine == "stub" else next(real, TrustGrade.F)
+        repo.record(_record(SLUG, f"s{day}", engine, grade, day))
+    client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
+    change = client.get(f"/servers/{SLUG}").json()["grade_change"]
+    assert (change is None) is not changed
+    if change:
+        assert (change["previous_grade"], change["current_grade"]) == ("F", "D")
+
+
+def test_history_limit_reads_nothing_it_does_not_show(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    repo.record(_record(SLUG, "old", "stub", TrustGrade.A, 1))
+    repo.record(_record(SLUG, "new", "mcpaudit", TrustGrade.B, 2))
+    with conn:
+        conn.execute("UPDATE scans SET risk_json = 'broken' WHERE id = 'old'")
+    for flags in ([], ["--made-up"]):
+        result = _run(db, "history", SLUG, "--limit", "1", *flags)
+        assert result.exit_code == 0, result.output
+        assert "grade=B" in result.output

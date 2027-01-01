@@ -18,6 +18,7 @@ A brand-new engine we have not vetted is treated as demo until it is added here.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from enum import StrEnum
 
 from mcp_trust.core.models import ScanRecord
@@ -65,6 +66,11 @@ def is_made_up(record: ScanRecord | None) -> bool:
     Narrower than ``DEMO``: an imported verdict is demo-classified but was observed.
     """
     return record is not None and record.engine_name.strip().lower() == "stub"
+
+
+def observed(records: Sequence[ScanRecord]) -> list[ScanRecord]:
+    """*records* without the made-up ones, which nothing may be compared against."""
+    return [record for record in records if not is_made_up(record)]
 
 
 def classify(record: ScanRecord | None) -> ScanProvenance:

@@ -182,17 +182,28 @@ class ScanRepository:
             return None
         return self._row_to_scan(row)
 
-    def history(self, slug: str, limit: int | None = None) -> list[ScanRecord]:
+    def count_made_up(self, slug: str) -> int:
+        """How many stand-in scans *slug* has, without reading any of them."""
+        row = self._conn.execute(
+            "SELECT COUNT(*) FROM scans "
+            "WHERE server_slug = ? AND lower(trim(engine_name)) = 'stub'",
+            [slug],
+        ).fetchone()
+        return int(row[0])
+
+    def history(
+        self, slug: str, limit: int | None = None, *, made_up: bool = True
+    ) -> list[ScanRecord]:
         """Return scans for *slug*, newest first (empty list when none).
 
         ``limit=2`` is the drift-comparison shape: latest scan plus the one
         before it. ``id DESC`` breaks ``scanned_at`` ties deterministically,
         consistent with ``latest()`` and ``latest_all()``.
         """
-        sql = (
-            "SELECT * FROM scans WHERE server_slug = ? "
-            "ORDER BY scan_time_key(scanned_at) DESC, id DESC"
-        )
+        where = "server_slug = ?"
+        if not made_up:  # left out here, so a limit counts only what is shown
+            where += " AND lower(trim(engine_name)) != 'stub'"
+        sql = f"SELECT * FROM scans WHERE {where} ORDER BY scan_time_key(scanned_at) DESC, id DESC"  # noqa: S608
         params: list[object] = [slug]
         if limit is not None:
             sql += " LIMIT ?"

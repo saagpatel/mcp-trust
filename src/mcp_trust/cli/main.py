@@ -440,17 +440,16 @@ def history(
     """Print the stored scan timeline for a server, newest first (no new scan)."""
     _, _, scan_repo = _open_db(db)
 
-    on_record = scan_repo.history(slug)
-    if not on_record:
+    records = scan_repo.history(slug, limit=limit, made_up=made_up)
+    hidden = 0 if made_up else scan_repo.count_made_up(slug)
+    if not records:
+        if hidden:
+            _refuse(
+                f"No grade shown: every scan of {slug!r} on record is made up; add --made-up "
+                "to see them."
+            )
         typer.echo(f"No scan on record for {slug!r}. Run 'mcp-trust scan <slug>' to generate one.")
         raise typer.Exit(code=1)
-    shown = [record for record in on_record if made_up or not is_made_up(record)]
-    if not shown:
-        _refuse(
-            f"No grade shown: every scan of {slug!r} on record is made up; add --made-up "
-            "to see them."
-        )
-    records = shown[:limit]
 
     if any(is_made_up(record) for record in records):
         typer.echo(f"{MADE_UP_NOTICE}: rows marked this way came from the stand-in engine")
@@ -463,7 +462,7 @@ def history(
             f"transparency={record.transparency}  danger={danger:.2f}  "
             f"engine={record.engine_name} {record.engine_version}"
         )
-    if hidden := len(on_record) - len(shown):
+    if hidden:
         typer.echo(f"{hidden} made-up scan(s) left out; add --made-up to see them.")
 
 

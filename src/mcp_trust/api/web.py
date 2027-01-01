@@ -523,7 +523,9 @@ def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
         return f"One scan on record, {first}. There is no earlier scan to compare it against."
 
     changes = sum(1 for entry in timeline if entry.grade_changed)
-    if not changes:
+    if any(entry.engine.split(" ")[0].lower() == "stub" for entry in timeline):
+        movement = "Some are made up, so no grade change is counted."
+    elif not changes:
         movement = "The grade has not changed across them."
     elif changes == 1:
         movement = "The grade changed once in that time."
