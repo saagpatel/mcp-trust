@@ -406,6 +406,16 @@ def test_a_ruling_being_rechecked_shows_no_verdict(slug: str) -> None:
     assert '<span class="pill"' not in card  # neither READY nor BREAKS as a verdict
 
 
+def test_the_recorded_run_stays_on_a_card_that_holds_back_its_ruling() -> None:
+    slug = "mcp-reference-time"
+    card = _spec_shift_card(slug, source=_audited_source(slug))
+    assert "Tried on 2027-01-01" in card
+    assert "mcp 2.4.1" in card
+    assert "inconclusive" in card
+    assert "being re-checked" in card
+    assert '<span class="pill"' not in card
+
+
 def test_rechecked_rulings_are_counted_apart() -> None:
     assert {s for s, r in spec_shift.load()["servers"].items() if "recheck" in r} == set(RECHECKING)
     rows = [_row(BREAKING_SLUG), _row(CLEAN_SLUG), *(_row(s) for s in RECHECKING)]
