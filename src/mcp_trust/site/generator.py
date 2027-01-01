@@ -40,6 +40,7 @@ from mcp_trust.api.web import (
     render_not_found,
     render_right_answers,
 )
+from mcp_trust.core import spec_shift
 from mcp_trust.core.drift import corpus_history_totals
 from mcp_trust.core.governance import FreshnessState, assess_scan_freshness
 from mcp_trust.core.models import ScanRecord, TrustGrade
@@ -230,7 +231,7 @@ def generate_site(
                     "grade_withheld": True,
                 }
             )
-        rows.append(row)
+        rows.append(spec_shift.with_source_match(row, srv.source))
 
         page_banner = DEMO_DISCLOSURE if provenance is ScanProvenance.DEMO else None
         detail_path = out_dir / "ui" / "servers" / srv.slug / "index.html"
