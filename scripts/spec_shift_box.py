@@ -165,12 +165,14 @@ def _must(run: Run, command: Sequence[str], timeout: float = 900) -> str:
     return done.stdout
 
 
-def _tidy(run: Run, command: Sequence[str]) -> None:
+def _tidy(run: Run, command: Sequence[str]) -> bool:
     """A clean-up step whose failure must not cost the results already gathered."""
     try:
-        run(list(command), capture_output=True, text=True, timeout=300)
+        done = run(list(command), capture_output=True, text=True, timeout=300)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"clean-up failed: {' '.join(command[:6])}: {exc}", file=sys.stderr)
+        return False
+    return done.returncode == 0
 
 
 def _write_whole(path: Path, text: str) -> None:
@@ -214,7 +216,8 @@ def try_server(
                 )
             finally:
                 _tidy(run, [*docker(profile), "rm", "--force", f"{image}-{way}"])
-            (out / f"{label}.{way}.json").write_text(json.dumps(record, indent=1))
+            # Compact: indenting what a server nested can multiply its size.
+            (out / f"{label}.{way}.json").write_text(json.dumps(record, separators=(",", ":")))
             records.append(record)
         old, new = records
         entry["result"] = compare(
@@ -244,7 +247,7 @@ def run_all(
 
     def keep(entry: dict[str, Any]) -> dict[str, Any]:
         results.append(entry)
-        _write_whole(out / "summary.json", json.dumps(results, indent=1))
+        _write_whole(out / "summary.json", json.dumps(results, separators=(",", ":")))
         return entry
 
     # The control needs today's parts: older ones must refuse the new way.
@@ -288,12 +291,18 @@ def check_closed(profile: str, run: Run) -> None:
 
 
 def delete_box(profile: str, run: Run) -> bool:
-    """Delete this run's box and say whether it is shown to be gone."""
-    _tidy(run, ["colima", "delete", "--profile", profile, "--force", "--data"])
+    """Delete this run's box. True only if the deletion succeeded and it is gone."""
+    removed = _tidy(run, ["colima", "delete", "--profile", profile, "--force", "--data"])
     try:
-        return profile not in profiles(run)
+        return removed and profile not in profiles(run)
     except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError):
         return False
+
+
+def complete(results: list[dict[str, Any]]) -> bool:
+    """True if at least one ruling was tried and every one tried got an answer."""
+    rulings = [entry["result"] for entry in results if entry["server"] != CONTROL.name]
+    return bool(rulings) and not {"could_not_run", "inconclusive"} & set(rulings)
 
 
 def main(argv: Sequence[str] | None = None, run: Run = subprocess.run) -> int:
@@ -333,7 +342,7 @@ def main(argv: Sequence[str] | None = None, run: Run = subprocess.run) -> int:
 
     for entry in results:
         print(f"{entry['server']:14} {entry['package']} {entry['version']}: {entry['result']}")
-    return 0 if gone and results[-1]["server"] != CONTROL.name else 1
+    return 0 if gone and complete(results) else 1
 
 
 if __name__ == "__main__":

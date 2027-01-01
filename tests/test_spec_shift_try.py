@@ -41,6 +41,9 @@ for line in sys.stdin:
     if KIND == "long-line":
         print("x" * 5000, flush=True)
         time.sleep(30)
+    if KIND == "nested":
+        deep = "[" * 200 + "]" * 200
+        print('{"jsonrpc":"2.0","method":"x","params":%s}' % deep, flush=True)
     if KIND == "flood":
         while True:
             print("noise", flush=True)
@@ -79,6 +82,12 @@ for line in sys.stdin:
             say({"id": ident, "result": {}})
         elif KIND == "no-text-new" and new_way:
             say({"id": ident, "result": {"content": [{"type": "text"}]}})
+        elif KIND in ("string-flag", "number-flag") and new_way:
+            flag = "false" if KIND == "string-flag" else 0
+            block = {"type": "text", "text": root}
+            say({"id": ident, "result": {"content": [block], "isError": flag}})
+        elif KIND == "not-a-number" and new_way:
+            print('{"jsonrpc":"2.0","id":%d,"result":{"n":NaN,"content":[]}}' % ident, flush=True)
         elif KIND == "long-text":
             long = "a" * 1000 + str(new_way)
             say({"id": ident, "result": {"content": [{"type": "text", "text": long}]}})
@@ -127,6 +136,10 @@ def _run(
         ("bad-cursor", "inconclusive"),
         ("no-text-new", "inconclusive"),
         ("long-text", "answers_differ"),
+        ("string-flag", "inconclusive"),
+        ("number-flag", "inconclusive"),
+        ("not-a-number", "inconclusive"),
+        ("nested", "could_not_run"),
     ],
 )
 def test_each_homemade_server_gets_its_verdict(tmp_path: Path, kind: str, verdict: str) -> None:

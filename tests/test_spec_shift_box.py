@@ -147,6 +147,25 @@ def test_a_box_that_stays_is_a_failure(tmp_path: Path, monkeypatch: pytest.Monke
     assert json.loads(state.read_text())["deleted"] is False
 
 
+def test_a_failed_deletion_is_not_success_even_if_the_profile_is_unlisted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
+    assert box.main(["--out", str(tmp_path)], run=StandIn(fail="delete")) == 1
+    [state] = tmp_path.glob("*/box.json")
+    assert json.loads(state.read_text())["deleted"] is False
+
+
+@pytest.mark.parametrize("fail", ["ls", "slow:ls"])
+def test_a_ruling_that_could_not_run_is_not_success(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: str
+) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
+    argv = ["--out", str(tmp_path), "--only", "everything"]
+    assert box.main(argv, run=StandIn(fail=fail)) == 1
+    assert _summary(tmp_path)[-1]["result"] == "could_not_run"
+
+
 @pytest.mark.parametrize(("probe", "code"), [("", 0), ("closed\n", 1), ("", 2)])
 def test_nothing_runs_unless_the_box_is_shown_closed(tmp_path: Path, probe: str, code: int) -> None:
     stand_in = StandIn(probe=probe, probe_code=code)

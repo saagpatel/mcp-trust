@@ -39,6 +39,7 @@ CAPABILITIES: dict[str, Any] = {
 MAX_LINE = 1_000_000
 MAX_OUTPUT = 4_000_000
 MAX_MESSAGES = 500
+MAX_DEPTH = 32  # nesting of one message
 MAX_SERVER_REQUESTS = 50
 STDERR_TAIL = 4_000
 
@@ -53,6 +54,24 @@ class LimitError(Exception):
 
 class MalformedError(Exception):
     """The server's answer does not have the shape the protocol requires."""
+
+
+def _no_constant(name: str) -> Any:
+    raise MalformedError(f"{name} is not JSON")
+
+
+def _too_deep(value: Any) -> bool:
+    """Walked without recursion: the value is the server's to choose."""
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if depth > MAX_DEPTH:
+            return True
+        if isinstance(item, dict):
+            stack += [(child, depth + 1) for child in item.values()]
+        elif isinstance(item, list):
+            stack += [(child, depth + 1) for child in item]
+    return False
 
 
 class Session:
@@ -136,10 +155,14 @@ class Session:
             if isinstance(line, LimitError):
                 raise line
             try:
-                message = json.loads(line)
-            except (ValueError, RecursionError):
+                message = json.loads(line, parse_constant=_no_constant)
+            except RecursionError as exc:
+                raise LimitError("a message is nested more deeply than a trial allows") from exc
+            except ValueError:
                 self._keep({"received_not_json": line[:500].decode(errors="replace")})
                 continue
+            if _too_deep(message):
+                raise LimitError("a message is nested more deeply than a trial allows")
             if not isinstance(message, dict):
                 self._keep({"received_not_an_object": line[:500].decode(errors="replace")})
                 continue
@@ -269,7 +292,10 @@ def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]
         # The preview is short; the comparison uses all of it.
         call["text"] = text[:1000]
         call["digest"] = hashlib.sha256(text.encode(errors="replace")).hexdigest()
-        if reply["result"].get("isError"):
+        failed = reply["result"].get("isError", False)
+        if not isinstance(failed, bool):
+            raise MalformedError("isError is neither true nor false")
+        if failed:
             call |= {"outcome": "error", "error": "isError"}
         return call
     except MalformedError as exc:
