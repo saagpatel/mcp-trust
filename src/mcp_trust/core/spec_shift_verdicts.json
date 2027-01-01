@@ -703,7 +703,7 @@
       },
       "tried": {
         "date": "2027-01-01",
-        "summary": "version 2026.7.10, installed that day with mcp 2.4.1, exited before answering either the old or the new way. The run did not record why."
+        "summary": "version 2026.7.10, installed that day with mcp 2.4.1, exited before answering either the old or the new way: it imports McpError, which mcp 2.4.1 does not have. The result is inconclusive."
       },
       "overall": "READY",
       "confidence": "high",
