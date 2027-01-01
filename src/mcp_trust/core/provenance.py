@@ -60,9 +60,15 @@ def is_real_engine(name: str) -> bool:
     return name.strip().lower() in REAL_ENGINE_NAMES
 
 
-def is_made_up_engine(name: str) -> bool:
-    """The one test of an engine name, so no surface can read it differently."""
-    return name.strip().lower() == "stub"
+def is_made_up_engine(name: object) -> bool:
+    """The one test of an engine name, so no surface can read it differently.
+
+    SQL hands over whatever is stored. A name kept as raw bytes reads back as text,
+    so it is judged as that text here too.
+    """
+    if isinstance(name, bytes):
+        name = name.decode("utf-8", errors="replace")
+    return isinstance(name, str) and name.strip().lower() == "stub"
 
 
 def is_made_up(record: ScanRecord | None) -> bool:

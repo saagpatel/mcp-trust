@@ -139,8 +139,9 @@ The stand-in engine (`stub`) launches nothing and derives its numbers from a has
 of the server's name. It exists to try the tool out. Without a real engine,
 `mcp-trust scan` prints no grade and exits 2. A real scan needs
 `pip install 'mcp-trust[engine]'` and `--engine mcpaudit` (or
-`MCP_TRUST_ENGINE=mcpaudit`); a server you do not trust also needs
-`MCP_TRUST_SANDBOX=docker`.
+`MCP_TRUST_ENGINE=mcpaudit`). For a local server you do not trust, also set
+`MCP_TRUST_SANDBOX=docker`. Docker does not isolate a remote endpoint: that scan
+connects over your own network.
 
 Add `--made-up` to `scan`, `check`, `history` or `drift` to see stand-in results.
 `scan --engine stub` also asks for them; setting `MCP_TRUST_ENGINE=stub` does not.

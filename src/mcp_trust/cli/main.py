@@ -107,9 +107,10 @@ def scan(
     if chosen in (None, "", "stub") and not (made_up or engine_name == "stub"):
         _refuse(
             "No grade printed: no real scan engine is selected, so install one with "
-            "pip install 'mcp-trust[engine]' and add --engine mcpaudit (a stranger's "
-            "server also needs MCP_TRUST_SANDBOX=docker), or add --made-up to try the "
-            "tool with invented results."
+            "pip install 'mcp-trust[engine]' and add --engine mcpaudit (for a local "
+            "server you do not trust, also set MCP_TRUST_SANDBOX=docker, which does not "
+            "isolate a remote endpoint), or add --made-up to try the tool with invented "
+            "results."
         )
 
     _, server_repo, scan_repo = _open_db(db)
@@ -482,8 +483,10 @@ def drift(
     ] = False,
     made_up: Annotated[bool, typer.Option("--made-up", help=_MADE_UP_HELP)] = False,
 ) -> None:
-    """Compare each server's latest scan against the one before it and attribute
-    any movement (surface change, engine change, score movement) — no new scan.
+    """Compare each server's latest real scan against the real one before it and
+    attribute any movement (surface change, engine change, score movement) — no
+    new scan. Made-up scans are never compared with real ones; a server that has
+    no real scan shows its made-up pair only with --made-up.
 
     Compares the scans on record: a server whose most recent re-scan failed
     contributes its previously recorded movement (each entry carries both scan
@@ -504,7 +507,13 @@ def drift(
     made_up_slugs: set[str] = set()
     for candidate in slugs:
         try:
-            records = scan_repo.history(candidate, limit=2)
+            # Real scans are picked before the latest two, so a stand-in between or
+            # after them hides nothing. Stand-ins are compared only with each other,
+            # where there is no real scan at all.
+            records = scan_repo.history(candidate, limit=2, made_up=False)
+            stand_ins = not records
+            if stand_ins:
+                records = scan_repo.history(candidate, limit=2)
         except ValueError as exc:
             # One corrupt scan row must not poison the corpus-wide report;
             # surface the slug and keep comparing the rest.
@@ -517,19 +526,22 @@ def drift(
         result = diff_latest(records)
         if result is None:
             if slug is not None:
+                left_out = scan_repo.count_made_up(candidate) if not stand_ins else 0
+                note = f" {left_out} made-up scan(s) are not compared." if left_out else ""
                 typer.echo(
-                    f"Need at least two scans of {candidate!r} to compare (found {len(records)}).",
+                    f"Need at least two scans of {candidate!r} to compare "
+                    f"(found {len(records)}).{note}",
                     err=True,
                 )
                 raise typer.Exit(code=1)
             skipped_single_scan += 1
             continue
-        if any(is_made_up(record) for record in records):
+        if stand_ins:
             if not made_up:
                 if slug is not None:
                     _refuse(
-                        f"No drift shown: a compared scan of {candidate!r} is made up; add "
-                        "--made-up to see it."
+                        f"No drift shown: every scan of {candidate!r} is made up; add "
+                        "--made-up to see them compared."
                     )
                 skipped_made_up += 1
                 continue
@@ -539,7 +551,7 @@ def drift(
 
     if skipped_made_up and not drifts:
         _refuse(
-            "No drift shown: every comparison on record involves a made-up scan; add "
+            "No drift shown: every comparison on record is between made-up scans; add "
             "--made-up to see them."
         )
 

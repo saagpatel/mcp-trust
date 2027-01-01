@@ -269,3 +269,85 @@ def test_one_observed_scan_is_not_called_stable(db: str, engines: tuple[str, str
     page = render_detail(server, history[0], base_url="https://example.invalid", history=history)
     assert "too few observed scans to compare" in page
     assert "has not changed" not in page
+
+
+# ---------------------------------------------------------------------------
+# One place decides which scan is real; every command uses it
+# ---------------------------------------------------------------------------
+
+
+def _mixed(db: str) -> None:
+    """Real F, then a stand-in A, then real D: the only true movement is F to D."""
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    repo.record(_record(SLUG, "c", "mcpaudit", TrustGrade.D, 3))
+
+
+@pytest.mark.parametrize("flags", [[], ["--made-up"]])
+@pytest.mark.parametrize("target", [[SLUG], []])
+def test_drift_compares_the_two_latest_real_scans(
+    db: str, target: list[str], flags: list[str]
+) -> None:
+    _mixed(db)
+    result = _run(db, "drift", *target, "--json", *flags)
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    [entry] = report["drifts"]
+    assert (entry["previous_scan_id"], entry["current_scan_id"]) == ("a", "c")
+    assert "notice" not in report and "notice" not in entry
+    text = _run(db, "drift", *target, *flags)
+    assert "F -> D" in text.output and NOTICE not in text.output
+
+
+def test_one_real_scan_is_never_paired_with_a_made_up_one(db: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    for flags in ([], ["--made-up"]):
+        result = _run(db, "drift", SLUG, "--json", *flags)
+        assert result.exit_code != 0, result.output
+        assert "F -> A" not in result.output and "previous_grade" not in result.output
+
+
+def test_a_newer_made_up_scan_does_not_move_a_real_comparison(db: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 2))
+    repo.record(_record(SLUG, "c", "stub", TrustGrade.A, 3))
+    repo.record(_record(SLUG, "d", "stub", TrustGrade.B, 4))
+    result = _run(db, "drift", SLUG, "--json", "--made-up")
+    assert result.exit_code == 0, result.output
+    [entry] = json.loads(result.output)["drifts"]
+    assert (entry["previous_scan_id"], entry["current_scan_id"]) == ("a", "b")
+    assert NOTICE not in result.output
+
+
+def test_a_server_with_only_made_up_scans_compares_them_only_when_asked(db: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "stub", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    for target in ([SLUG], []):
+        _assert_refused(_run(db, "drift", *target, "--json"))
+        shown = _run(db, "drift", *target, "--json", "--made-up")
+        assert shown.exit_code == 0, shown.output
+        report = json.loads(shown.output)
+        assert report["notice"] == NOTICE and report["drifts"][0]["notice"] == NOTICE
+
+
+def test_an_engine_name_stored_as_bytes_is_still_made_up(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    repo.record(_record(SLUG, "a", "stub", TrustGrade.A, 1))
+    with conn:
+        conn.execute("UPDATE scans SET engine_name = CAST(engine_name AS BLOB)")
+    assert repo.count_made_up(SLUG) == 1
+    assert repo.history(SLUG, made_up=False) == []
+    _assert_refused(_run(db, "history", SLUG))
+    _assert_refused(_run(db, "check", SLUG))
+
+
+def test_the_refusal_promises_no_isolation_for_a_remote_server(db: str) -> None:
+    said = _run(db, "scan", SLUG).output
+    assert "local server you do not trust" in said
+    assert "does not isolate a remote endpoint" in said
