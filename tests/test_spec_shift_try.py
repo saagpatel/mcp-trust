@@ -100,6 +100,16 @@ for line in sys.stdin:
             say({"id": ident, "result": {"content": blocks}})
         elif KIND == "huge-number" and new_way:
             print('{"jsonrpc":"2.0","id":%d,"result":{"n":1e999}}' % ident, flush=True)
+        elif KIND.startswith("odd-block-") and new_way:
+            odd = {
+                "odd-block-list": {"type": []},
+                "odd-block-dict": {"type": {}},
+                "odd-block-resource": {"type": "resource", "resource": {}},
+            }[KIND]
+            say({"id": ident, "result": {"content": [{"type": "text", "text": root}, odd]}})
+        elif KIND == "trailing-flood" and new_way:
+            say({"id": ident, "result": {"content": [{"type": "text", "text": root}]}})
+            print("x" * 5000, flush=True)
         elif KIND == "long-text":
             long = "a" * 1000 + str(new_way)
             say({"id": ident, "result": {"content": [{"type": "text", "text": long}]}})
@@ -155,6 +165,9 @@ def _run(
         ("empty-name-new", "inconclusive"),
         ("bad-image-new", "inconclusive"),
         ("huge-number", "inconclusive"),
+        ("odd-block-list", "inconclusive"),
+        ("odd-block-dict", "inconclusive"),
+        ("odd-block-resource", "inconclusive"),
     ],
 )
 def test_each_homemade_server_gets_its_verdict(tmp_path: Path, kind: str, verdict: str) -> None:
@@ -224,3 +237,12 @@ def test_too_much_error_output_spoils_a_good_answer(
     verdict, old, new = _run(tmp_path, "error-flood")
     assert old["status"] == "answered"
     assert new["status"] == "resource_limit" and verdict == "inconclusive"
+
+
+def test_too_much_output_after_the_last_reply_still_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(spec_shift_try, "MAX_LINE", 1000)
+    for _ in range(3):
+        verdict, _old, new = _run(tmp_path, "trailing-flood")
+        assert new["status"] == "resource_limit" and verdict == "inconclusive"

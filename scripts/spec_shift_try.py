@@ -94,7 +94,7 @@ class Session:
         )
         self.lines: queue.Queue[bytes | None | LimitError] = queue.Queue(maxsize=32)
         self._stderr = bytearray()
-        self.flooded = False  # wrote more error output than a trial allows
+        self.flooded = False  # wrote more than a trial allows, on either stream
         self._next_id = 0
         self._server_requests = 0
         # Ends a server that stops reading its input, which would block a write.
@@ -107,15 +107,14 @@ class Session:
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
 
-    def _put(self, item: bytes | None | LimitError) -> bool:
-        """Queue one item, giving up once the session is closed."""
+    def _put(self, item: bytes | None | LimitError) -> None:
+        """Queue one item; once the session is closed, drop it."""
         while not self._closed.is_set():
             try:
                 self.lines.put(item, timeout=0.1)
-                return True
+                return
             except queue.Full:
                 pass
-        return False
 
     def _read(self) -> None:
         stream = self.process.stdout
@@ -124,11 +123,13 @@ class Session:
         while line := stream.readline(MAX_LINE + 1):
             total += len(line)
             if len(line) > MAX_LINE or total > MAX_OUTPUT:
+                # Noted here as well: nobody may be left to take it off the queue.
+                self.flooded = True
                 self.process.kill()
                 self._put(LimitError("the server wrote more than a trial allows"))
                 return
-            if not self._put(line):
-                return
+            # Read on after the last reply, so that what follows is still counted.
+            self._put(line)
         self._put(None)
 
     def _read_errors(self) -> None:
@@ -225,13 +226,13 @@ class Session:
                 self.process.stdin.close()
             except OSError:
                 pass
+        self._closed.set()  # the reader now discards, so the server can finish writing
         try:
             self.process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
         self._watchdog.cancel()
-        self._closed.set()
         self._reader.join(timeout=5)
         self._errors.join(timeout=5)
         return {
@@ -279,11 +280,19 @@ def _text_of(result: dict[str, Any]) -> str:
         raise MalformedError("the call returned no content")
     texts: list[str] = []
     for part in content:
-        if not isinstance(part, dict) or part.get("type") not in _BLOCK_FIELDS:
+        kind = part.get("type") if isinstance(part, dict) else None
+        if not isinstance(kind, str) or kind not in _BLOCK_FIELDS:
             raise MalformedError("the call returned a block of no known type")
-        if not all(isinstance(part.get(key), kind) for key, kind in _BLOCK_FIELDS[part["type"]]):
-            raise MalformedError(f"the call returned a malformed {part['type']} block")
-        if part["type"] == "text":
+        fields = _BLOCK_FIELDS[kind]
+        if not all(isinstance(part.get(key), wanted) for key, wanted in fields):
+            raise MalformedError(f"the call returned a malformed {kind} block")
+        if kind == "resource":
+            held = part["resource"]
+            if not isinstance(held.get("uri"), str) or not (
+                isinstance(held.get("text"), str) or isinstance(held.get("blob"), str)
+            ):
+                raise MalformedError("the call returned a resource with no uri or content")
+        if kind == "text":
             texts.append(part["text"])
     if not "".join(texts).strip():
         raise MalformedError("the call returned no text")
@@ -415,7 +424,7 @@ def trial(
         record["frames"] = session.frames
     # Read after close, when all of it has been counted: a good answer does not excuse it.
     if session.flooded:
-        record.update(status="resource_limit", error="the server wrote too much error output")
+        record.update(status="resource_limit", error="the server wrote more than a trial allows")
     return record
 
 

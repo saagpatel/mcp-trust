@@ -243,7 +243,8 @@ def test_a_retried_control_keeps_both_sets_of_evidence(
     assert results == ["refuses_new_way", "same"] + ["refuses_new_way"] * 3
 
 
-@pytest.mark.parametrize("fail", ["freeze", "slow:freeze", "build", "slow:build"])
+# "-S" is in the Python inventory command and in no other.
+@pytest.mark.parametrize("fail", ["-S", "slow:-S", "build", "slow:build"])
 def test_a_failed_step_is_recorded_not_raised(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: str
 ) -> None:
