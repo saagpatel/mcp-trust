@@ -156,6 +156,25 @@ def test_a_failed_deletion_is_not_success_even_if_the_profile_is_unlisted(
     assert json.loads(state.read_text())["deleted"] is False
 
 
+def test_the_removal_command_is_said_even_when_the_receipt_cannot_be_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
+    write = box._write_whole
+
+    def full(path: Path, text: str) -> None:
+        if path.name == "box.json":
+            raise OSError("disk full")
+        write(path, text)
+
+    monkeypatch.setattr(box, "_write_whole", full)
+    with pytest.raises(OSError, match="disk full"):
+        box.main(["--out", str(tmp_path)], run=StandIn(fail="delete"))
+    assert (
+        "NOT SHOWN DELETED, remove with: colima delete --profile p9-box-" in capsys.readouterr().out
+    )
+
+
 @pytest.mark.parametrize("fail", ["ls", "slow:ls"])
 def test_a_ruling_that_could_not_run_is_not_success(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fail: str

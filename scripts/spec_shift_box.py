@@ -401,9 +401,10 @@ def main(argv: Sequence[str] | None = None, run: Run = bounded_run) -> int:
         results = run_all(profile, out, args.as_of, run, args.only)
     finally:
         gone = delete_box(profile, run)
-        _write_whole(out / "box.json", json.dumps({"profile": profile, "deleted": gone}))
+        # Said first: writing the receipt can fail, and the command must not be lost.
         state = "deleted" if gone else f"NOT SHOWN DELETED, remove with: {remove}"
         print(f"box {profile}: {state}; output in {out}")
+        _write_whole(out / "box.json", json.dumps({"profile": profile, "deleted": gone}))
 
     for entry in results:
         print(f"{entry['server']:14} {entry['package']} {entry['version']}: {entry['result']}")

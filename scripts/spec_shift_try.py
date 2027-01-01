@@ -19,6 +19,7 @@ import hashlib
 import json
 import math
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -26,6 +27,9 @@ from typing import Any
 
 OLD_VERSION = "2025-11-25"
 NEW_VERSION = "2026-07-28"
+# The revisions that open with a hello. Anything else it answers is not the old way.
+HANDSHAKE_VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", OLD_VERSION)
+_TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)?")
 _META = "io.modelcontextprotocol/"
 CLIENT = {"name": "mcp-trust-spec-shift-trial", "version": "1"}
 # Everything a client can offer, so that no tool is missing for lack of an offer.
@@ -300,6 +304,19 @@ def _text_of(result: dict[str, Any]) -> str:
     return " ".join(texts)
 
 
+def _digests(result: dict[str, Any]) -> tuple[str, str]:
+    """A mark of the whole answer, and one that leaves timestamps out.
+
+    Everything the server returned counts except what only the envelope adds.
+    """
+    kept = {k: v for k, v in result.items() if k not in ("_meta", "resultType", "isError")}
+    whole = json.dumps(kept, sort_keys=True, separators=(",", ":"))
+    return (
+        hashlib.sha256(whole.encode()).hexdigest(),
+        hashlib.sha256(_TIMESTAMP.sub("<time>", whole).encode()).hexdigest(),
+    )
+
+
 def _tool_names(result: dict[str, Any]) -> list[str]:
     tools = result.get("tools")
     if not isinstance(tools, list) or not all(
@@ -317,16 +334,19 @@ def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]
         "outcome": "ok",
         "text": "",
         "digest": None,
+        "steady_digest": None,
         "error": None,
     }
     try:
         reply = session.request("tools/call", params)
         if "error" in reply:
             return call | {"outcome": "error", "error": reply["error"]}
+        if reply["result"].get("resultType", "complete") != "complete":
+            raise MalformedError("the call did not return a complete result")
         text = _text_of(reply["result"])
-        # The preview is short; the comparison uses all of it.
+        # The preview is short; the comparison uses all of the answer.
         call["text"] = text[:1000]
-        call["digest"] = hashlib.sha256(text.encode(errors="replace")).hexdigest()
+        call["digest"], call["steady_digest"] = _digests(reply["result"])
         failed = reply["result"].get("isError", False)
         if not isinstance(failed, bool):
             raise MalformedError("isError is neither true nor false")
@@ -366,8 +386,8 @@ def _converse(
         if "error" in hello:
             record.update(status="refused", error=hello["error"])
             return
-        if not isinstance(hello["result"].get("protocolVersion"), str):
-            raise MalformedError("initialize returned no protocol version")
+        if hello["result"].get("protocolVersion") not in HANDSHAKE_VERSIONS:
+            raise MalformedError("initialize agreed no protocol version that has a hello")
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         session.settle(settle)
     names: list[str] = []
@@ -437,7 +457,7 @@ def compare(
     expect: frozenset[str] = frozenset(),
     must_contain: str = "",
 ) -> str:
-    """One word for the pair.
+    """One word for the pair. ``text_varies`` lets timestamps differ, nothing else.
 
     A server that does not work the old way tells us nothing (``could_not_run``).
     Only a protocol answer counts against the new way; silence, a crash or a
@@ -463,7 +483,8 @@ def compare(
         return "call_fails"
     if new_call.get("outcome") != "ok" or must_contain not in new_call.get("text", ""):
         return "inconclusive"
-    if not text_varies and new_call.get("digest") != old_call.get("digest"):
+    mark = "steady_digest" if text_varies else "digest"
+    if new_call.get(mark) != old_call.get(mark):
         return "answers_differ"
     if set(new["tools"]) - set(old["tools"]):
         return "answers_differ"

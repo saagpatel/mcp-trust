@@ -66,7 +66,9 @@ for line in sys.stdin:
             say({"id": ident, "error": {"code": -32600, "message": "no"}})
             continue
         greeted = True
-        say({"id": ident, "result": {"protocolVersion": "2025-11-25", "capabilities": {}}})
+        agreed = {"hello-empty": "", "hello-new": "2026-07-28", "hello-older": "2024-11-05"}
+        version = agreed.get(KIND, "2025-11-25")
+        say({"id": ident, "result": {"protocolVersion": version, "capabilities": {}}})
     elif method == "notifications/initialized":
         if KIND == "roots":
             say({"id": "s1", "method": "roots/list"})
@@ -81,8 +83,24 @@ for line in sys.stdin:
         else:
             say({"id": ident, "result": {"tools": [{"name": "second-page"}]}})
     elif method == "tools/call":
+        block = {"type": "text", "text": root}
         if KIND == "empty-reply" or (KIND == "empty-new" and new_way):
             say({"id": ident})
+        elif KIND == "structured":
+            say({"id": ident, "result": {"content": [block], "structuredContent": {"n": new_way}}})
+        elif KIND == "extra-block":
+            link = {"type": "resource_link", "uri": "file:///a", "name": str(new_way)}
+            say({"id": ident, "result": {"content": [block, link]}})
+        elif KIND == "envelope":
+            extra = {"resultType": "complete", "_meta": {"x": 1}} if new_way else {}
+            say({"id": ident, "result": {"content": [block]} | extra})
+        elif KIND == "half-done" and new_way:
+            say({"id": ident, "result": {"content": [block], "resultType": "input_required"}})
+        elif KIND.startswith("clock"):
+            now = {"datetime": "2027-01-01T10:00:0%d+00:00" % new_way, "is_dst": False}
+            if KIND == "clock-other":
+                now["is_dst"] = new_way
+            say({"id": ident, "result": {"content": [{"type": "text", "text": json.dumps(now)}]}})
         elif KIND == "no-content":
             say({"id": ident, "result": {}})
         elif KIND == "no-text-new" and new_way:
@@ -158,6 +176,16 @@ def _run(
         ("bad-cursor", "inconclusive"),
         ("no-text-new", "inconclusive"),
         ("long-text", "answers_differ"),
+        # The old way is a hello that agrees a revision which has one.
+        ("hello-empty", "could_not_run"),
+        ("hello-new", "could_not_run"),
+        ("hello-older", "same"),
+        # The whole answer is compared, not only its text.
+        ("structured", "answers_differ"),
+        ("extra-block", "answers_differ"),
+        ("envelope", "same"),
+        ("half-done", "inconclusive"),
+        ("clock", "answers_differ"),
         ("string-flag", "inconclusive"),
         ("number-flag", "inconclusive"),
         ("not-a-number", "inconclusive"),
@@ -172,6 +200,14 @@ def _run(
 )
 def test_each_homemade_server_gets_its_verdict(tmp_path: Path, kind: str, verdict: str) -> None:
     assert _run(tmp_path, kind)[0] == verdict
+
+
+@pytest.mark.parametrize(
+    ("kind", "verdict"), [("clock", "same"), ("clock-other", "answers_differ")]
+)
+def test_a_clock_may_differ_only_in_its_timestamps(tmp_path: Path, kind: str, verdict: str) -> None:
+    _, old, new = _run(tmp_path, kind)
+    assert compare(old, new, text_varies=True) == verdict
 
 
 def test_both_pages_are_read_and_frames_are_kept(tmp_path: Path) -> None:
