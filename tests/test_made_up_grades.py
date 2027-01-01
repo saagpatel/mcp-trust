@@ -8,6 +8,7 @@ unless asked, and every output that carries it says so.
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -17,8 +18,14 @@ from typer.testing import CliRunner
 
 from mcp_trust.api.app import create_app
 from mcp_trust.api.web import render_detail
+from mcp_trust.cli import main as cli
 from mcp_trust.cli.main import app
-from mcp_trust.core.drift import DriftReport, corpus_history_totals, grade_timeline
+from mcp_trust.core.drift import (
+    DriftReport,
+    corpus_history_totals,
+    grade_timeline,
+    latest_grade_change,
+)
 from mcp_trust.core.models import RiskSummary, ScanRecord, TransparencyLevel, TrustGrade
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
@@ -351,3 +358,92 @@ def test_the_refusal_promises_no_isolation_for_a_remote_server(db: str) -> None:
     said = _run(db, "scan", SLUG).output
     assert "local server you do not trust" in said
     assert "does not isolate a remote endpoint" in said
+
+
+# ---------------------------------------------------------------------------
+# One read, one test of whether two scans may be compared
+# ---------------------------------------------------------------------------
+
+
+def _at(version: str, record: ScanRecord) -> ScanRecord:
+    return record.model_copy(update={"engine_version": version})
+
+
+@pytest.mark.parametrize("flags", [[], ["--made-up"]])
+def test_two_scales_are_never_compared(db: str, flags: list[str]) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    repo.record(_at("3.0.0", _record(SLUG, "c", "mcpaudit", TrustGrade.D, 3)))
+    named = _run(db, "drift", SLUG, "--json", *flags)
+    assert named.exit_code == 1, named.output
+    assert "3.0.0" in named.output and "not calibrated" in named.output
+    assert "previous_grade" not in named.output
+    report = json.loads(_run(db, "drift", "--json", *flags).output)
+    assert report["drifts"] == [] and "3.0.0" in report["not_compared"][SLUG]
+    assert "not compared" in _run(db, "drift", *flags).output
+
+
+def test_grade_changes_timelines_and_totals_keep_to_one_scale() -> None:
+    old = _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1)
+    for newer in (
+        _at("3.0.0", _record(SLUG, "c", "mcpaudit", TrustGrade.D, 3)),
+        _record(SLUG, "d", "imported-card", TrustGrade.D, 3),
+    ):
+        history = [newer, old]
+        assert latest_grade_change(history) is None
+        entry = grade_timeline(history)[1]
+        assert entry.not_compared and entry.cause is None and not entry.grade_changed
+        totals = corpus_history_totals([history])
+        assert (totals.scans, totals.compared_pairs, totals.grade_changes) == (2, 0, 0)
+
+
+def test_a_real_scan_saved_mid_command_is_not_labelled_made_up(
+    db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "stub", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    reads: list[str] = []
+    opened = cli.connect
+
+    def watched(path: str) -> sqlite3.Connection:
+        conn = opened(path)
+
+        def on_statement(sql: str) -> None:
+            if sql.lstrip().startswith("SELECT") and "FROM scans" in sql:
+                reads.append(sql)
+                if len(reads) == 2:
+                    late = _record(SLUG, "real", "mcpaudit", TrustGrade.D, 3)
+                    ScanRepository(opened(path)).record(late)
+
+        conn.set_trace_callback(on_statement)
+        return conn
+
+    monkeypatch.setattr(cli, "connect", watched)
+    result = _run(db, "drift", SLUG, "--json", "--made-up")
+    assert result.exit_code == 0, result.output
+    assert len(reads) == 1 and '"real"' not in result.output
+
+
+def test_an_unreadable_old_name_beside_two_good_scans_stops_nothing(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    repo.record(_record(SLUG, "old", "mcpaudit", TrustGrade.A, 1))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 2))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 3))
+    with conn:
+        conn.execute("UPDATE scans SET engine_name = CAST(X'ff' AS TEXT) WHERE id = 'old'")
+    for target in ([SLUG], []):
+        result = _run(db, "drift", *target, "--json")
+        assert result.exit_code == 0, result.output
+        [entry] = json.loads(result.output)["drifts"]
+        assert (entry["previous_scan_id"], entry["current_scan_id"]) == ("a", "b")
+    assert repo.count_made_up(SLUG) == 0
+
+    # Among the two newest it is that server's alone that cannot be read.
+    with conn:
+        conn.execute("UPDATE scans SET engine_name = CAST(X'ff' AS TEXT) WHERE id = 'b'")
+    result = _run(db, "drift", "--json")
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["skipped_invalid"] == 1

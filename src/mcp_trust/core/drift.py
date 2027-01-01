@@ -57,6 +57,7 @@ from mcp_trust.core.models import (
     TrustGrade,
 )
 from mcp_trust.core.provenance import is_made_up
+from mcp_trust.rubric import is_uncalibrated_engine
 
 # Float tolerance for "did a 0-10 score move": far below any engine-meaningful
 # delta, far above JSON round-trip noise.
@@ -193,11 +194,15 @@ class DriftReport(BaseModel):
     notice: str | None = None  # set when a made-up scan is involved
 
     skipped_made_up: int = 0
+    not_compared: dict[str, str] = Field(
+        default_factory=dict,
+        description="Servers whose two latest scans are on scales that cannot be compared.",
+    )
 
     @model_serializer(mode="wrap")
     def _leave_out_unset_notice(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
-        for key in ("notice", "skipped_made_up"):
+        for key in ("notice", "skipped_made_up", "not_compared"):
             if not data.get(key):
                 data.pop(key, None)
         return data
@@ -377,16 +382,39 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift:
     )
 
 
+def comparable_pair(history: Sequence[ScanRecord]) -> tuple[ScanRecord, ScanRecord] | str:
+    """The older and the newer of the two newest scans in a newest-first *history*,
+    or why there is no such pair.
+
+    Every comparison of two stored scans goes through here. Grades are compared
+    only on one scale: one engine, at a version the rubric is calibrated for, and
+    never a made-up scan with an observed one.
+    """
+    if len(history) < 2:
+        return "fewer than two scans to compare"
+    current, previous = history[0], history[1]
+    if is_made_up(current) != is_made_up(previous):
+        return "one scan is made up and the other is not"
+    for scan in (current, previous):
+        if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+            return (
+                f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
+                "is not calibrated for"
+            )
+    if current.engine_name.strip().lower() != previous.engine_name.strip().lower():
+        return f"{previous.engine_name} and {current.engine_name} grade on different scales"
+    return previous, current
+
+
 def diff_latest(history: Sequence[ScanRecord]) -> ScanDrift | None:
     """Compare the newest scan in a newest-first *history* against the one
-    before it, or return ``None`` when there are fewer than two scans.
+    before it, or return ``None`` where :func:`comparable_pair` gives a reason.
 
     This owns the ordering contract between ``ScanRepository.history()``
     (newest first) and :func:`diff` (oldest first), so callers cannot invert it.
     """
-    if len(history) < 2:
-        return None
-    return diff(history[1], history[0])
+    pair = comparable_pair(history)
+    return None if isinstance(pair, str) else diff(*pair)
 
 
 def latest_grade_change(history: Sequence[ScanRecord]) -> GradeChange | None:
@@ -401,7 +429,8 @@ def latest_grade_change(history: Sequence[ScanRecord]) -> GradeChange | None:
     """
     for index in range(len(history) - 1):
         drift = diff_latest(history[index : index + 2])
-        assert drift is not None
+        if drift is None:
+            continue
         if drift.previous_grade != drift.current_grade:
             return GradeChange(
                 changed_at=drift.current_scanned_at,
@@ -428,6 +457,7 @@ class HistoryEntry(BaseModel):
     surface_comparison: SurfaceComparison | None = None
     grade_changed: bool = False
     made_up: bool = False  # listed, and never compared with anything
+    not_compared: bool = False  # on a scale the scan before it cannot be set against
 
 
 def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
@@ -443,7 +473,8 @@ def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
     previous: ScanRecord | None = None  # the last scan that was observed
     for scan in ordered:
         made_up = is_made_up(scan)
-        drift = diff(previous, scan) if previous is not None and not made_up else None
+        earlier = previous if not made_up else None
+        drift = diff_latest([scan, earlier]) if earlier is not None else None
         if not made_up:
             previous = scan
         entries.append(
@@ -455,6 +486,7 @@ def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
                 surface_comparison=drift.surface_comparison if drift else None,
                 grade_changed=bool(drift and drift.previous_grade != drift.current_grade),
                 made_up=made_up,
+                not_compared=earlier is not None and drift is None,
             )
         )
     return entries
@@ -500,6 +532,8 @@ def corpus_history_totals(histories: Iterable[Sequence[ScanRecord]]) -> HistoryT
         totals.servers += 1
         totals.scans += len(timeline)
         for previous, entry in zip(timeline, timeline[1:], strict=False):
+            if entry.not_compared:
+                continue
             totals.compared_pairs += 1
             if entry.surface_comparison is not SurfaceComparison.UNKNOWN:
                 totals.comparable_pairs += 1

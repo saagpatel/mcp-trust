@@ -18,6 +18,15 @@ _log = logging.getLogger(__name__)
 _MAX_STORED_JSON_BYTES = 1_048_576
 _MAX_STORED_FINDINGS = 1_024
 _MAX_STORED_TOOLS = 2_048
+
+# Every column, with the engine name as the bytes stored: SQLite cannot hand over
+# text that is not valid UTF-8, and one such name would fail the whole query.
+_SCAN_COLUMNS = (
+    "id, server_slug, CAST(engine_name AS BLOB) AS engine_name, engine_version, grade, "
+    "transparency, risk_json, findings_json, evidence_json, scanned_at, sandbox_image, "
+    "report_ref"
+)
+_IS_MADE_UP = "made_up_engine(CAST(engine_name AS BLOB))"
 # Public names for writers that must check admission before persisting.
 MAX_STORED_JSON_BYTES = _MAX_STORED_JSON_BYTES
 MAX_STORED_FINDINGS = _MAX_STORED_FINDINGS
@@ -172,12 +181,8 @@ class ScanRepository:
         highest-id winner ``latest_all()`` resolves ties to.
         """
         row = self._conn.execute(
-            """
-            SELECT * FROM scans
-            WHERE server_slug = ?
-            ORDER BY scan_time_key(scanned_at) DESC, id DESC
-            LIMIT 1
-            """,
+            f"SELECT {_SCAN_COLUMNS} FROM scans WHERE server_slug = ? "  # noqa: S608
+            "ORDER BY scan_time_key(scanned_at) DESC, id DESC LIMIT 1",
             (slug,),
         ).fetchone()
         if row is None:
@@ -187,7 +192,7 @@ class ScanRepository:
     def count_made_up(self, slug: str) -> int:
         """How many stand-in scans *slug* has, without reading any of them."""
         row = self._conn.execute(
-            "SELECT COUNT(*) FROM scans WHERE server_slug = ? AND made_up_engine(engine_name)",
+            f"SELECT COUNT(*) FROM scans WHERE server_slug = ? AND {_IS_MADE_UP}",  # noqa: S608
             [slug],
         ).fetchone()
         return int(row[0])
@@ -203,14 +208,32 @@ class ScanRepository:
         """
         where = "server_slug = ?"
         if not made_up:  # left out here, so a limit counts only what is shown
-            where += " AND NOT made_up_engine(engine_name)"
-        sql = f"SELECT * FROM scans WHERE {where} ORDER BY scan_time_key(scanned_at) DESC, id DESC"  # noqa: S608
+            where += f" AND NOT {_IS_MADE_UP}"
+        sql = (
+            f"SELECT {_SCAN_COLUMNS} FROM scans WHERE {where} "  # noqa: S608
+            "ORDER BY scan_time_key(scanned_at) DESC, id DESC"
+        )
         params: list[object] = [slug]
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
         rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_scan(row) for row in rows]
+
+    def newest_two(self, slug: str) -> tuple[list[ScanRecord], bool]:
+        """The two newest observed scans of *slug*, newest first, from one read.
+
+        Where it has none, the two newest made-up ones, and ``True``. No other row is
+        parsed, so an old unreadable one stands in nobody's way.
+        """
+        rows = self._conn.execute(
+            f"SELECT {_SCAN_COLUMNS}, {_IS_MADE_UP} AS made_up FROM scans "  # noqa: S608
+            "WHERE server_slug = ? ORDER BY scan_time_key(scanned_at) DESC, id DESC",
+            [slug],
+        ).fetchall()
+        real = [row for row in rows if not row["made_up"]]
+        chosen = [self._row_to_scan(row) for row in (real or rows)[:2]]
+        return chosen, bool(rows) and not real
 
     def latest_all(self) -> dict[str, ScanRecord]:
         """Return a slug → latest ``ScanRecord`` mapping for all servers."""
@@ -219,14 +242,14 @@ class ScanRepository:
     def latest_all_readback(self) -> LatestScanReadback:
         """Return latest scans without falling back past an unreadable newest row."""
         rows = self._conn.execute(
-            """
+            f"""
             SELECT * FROM (
-                SELECT s.*, ROW_NUMBER() OVER (
+                SELECT {_SCAN_COLUMNS}, ROW_NUMBER() OVER (
                     PARTITION BY server_slug ORDER BY scan_time_key(scanned_at) DESC, id DESC
                 ) AS scan_rank
-                FROM scans s
+                FROM scans
             ) WHERE scan_rank = 1
-            """
+            """  # noqa: S608
         ).fetchall()
         records: dict[str, ScanRecord] = {}
         unreadable: set[str] = set()

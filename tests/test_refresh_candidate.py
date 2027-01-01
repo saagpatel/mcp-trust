@@ -2800,7 +2800,9 @@ def test_candidate_reuses_grade_drift_attribution(tmp_path: Path) -> None:
         masked_path=masked_path,
         output_parent=tmp_path / "candidates",
         default_image="fixture:image",
-        scanner=_stub_scanner,
+        scanner=lambda server: _stub_scanner(server).model_copy(
+            update={"engine_name": "mcpaudit", "engine_version": "2.4.0"}
+        ),
         now=FIXED_NOW,
         candidate_name="candidate",
     )

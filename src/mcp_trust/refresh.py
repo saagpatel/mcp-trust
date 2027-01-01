@@ -33,7 +33,7 @@ from mcp_trust.core.governance import (
     assess_scan_freshness,
 )
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
-from mcp_trust.core.provenance import is_made_up, observed
+from mcp_trust.core.provenance import is_made_up, is_real_engine, observed
 from mcp_trust.engine.base import EngineResult, ScanError, ScanTimeoutError
 from mcp_trust.engine.mcpaudit import (
     MCPAuditEngine,
@@ -2255,7 +2255,7 @@ def create_refresh_candidate(
             for server in servers:
                 previous = scan_repo.latest(server.slug)
                 if previous is not None and (
-                    is_made_up(previous)
+                    not is_real_engine(previous.engine_name)  # not the fresh scan's scale
                     or is_uncalibrated_engine(previous.engine_name, previous.engine_version)
                 ):
                     previous = None

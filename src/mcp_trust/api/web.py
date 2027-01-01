@@ -532,6 +532,8 @@ def _cause_text(entry: HistoryEntry) -> str:
     """
     if entry.made_up:
         return "Made up; not compared"
+    if entry.not_compared:
+        return "Not compared: a different or uncalibrated scale"
     if entry.cause is None:
         return "First scan on record"
     if entry.cause is DriftCause.NO_CHANGE:

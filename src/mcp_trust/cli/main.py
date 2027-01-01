@@ -486,16 +486,22 @@ def drift(
     """Compare each server's latest real scan against the real one before it and
     attribute any movement (surface change, engine change, score movement) — no
     new scan. Made-up scans are never compared with real ones; a server that has
-    no real scan shows its made-up pair only with --made-up.
+    no real scan shows its made-up pair only with --made-up. Two scans on
+    different or uncalibrated scales are never compared; the output says why.
 
     Compares the scans on record: a server whose most recent re-scan failed
     contributes its previously recorded movement (each entry carries both scan
     timestamps, so consumers can see how fresh a comparison is).
 
     A report, not a gate: exits 0 whether or not movement was found. Exits 1
-    only when a named server lacks the two readable scans a comparison needs.
+    only when a named server has no two readable scans that can be compared.
     """
-    from mcp_trust.core.drift import DriftCause, DriftReport, diff_latest  # noqa: PLC0415
+    from mcp_trust.core.drift import (  # noqa: PLC0415
+        DriftCause,
+        DriftReport,
+        comparable_pair,
+        diff,
+    )
 
     _, server_repo, scan_repo = _open_db(db)
 
@@ -505,16 +511,13 @@ def drift(
     skipped_invalid = 0
     skipped_made_up = 0
     made_up_slugs: set[str] = set()
+    not_compared: dict[str, str] = {}
     for candidate in slugs:
         try:
-            # Real scans are picked before the latest two, so a stand-in between or
-            # after them hides nothing. Stand-ins are compared only with each other,
-            # where there is no real scan at all.
-            records = scan_repo.history(candidate, limit=2, made_up=False)
-            stand_ins = not records
-            if stand_ins:
-                records = scan_repo.history(candidate, limit=2)
-        except ValueError as exc:
+            # One read. Real scans are chosen before the latest two; stand-ins are
+            # compared only where there is no real scan at all.
+            records, stand_ins = scan_repo.newest_two(candidate)
+        except (ValueError, sqlite3.Error) as exc:
             # One corrupt scan row must not poison the corpus-wide report;
             # surface the slug and keep comparing the rest.
             if slug is not None:
@@ -523,19 +526,19 @@ def drift(
             typer.echo(f"WARN: skipping {candidate!r}: {exc}", err=True)
             skipped_invalid += 1
             continue
-        result = diff_latest(records)
-        if result is None:
+        pair = comparable_pair(records)
+        if isinstance(pair, str):
+            if len(records) < 2:
+                skipped_single_scan += 1
+                why = f"Need at least two scans of {candidate!r} to compare (found {len(records)})."
+            else:
+                not_compared[candidate] = pair
+                why = f"No drift shown for {candidate!r}: {pair}."
             if slug is not None:
-                left_out = scan_repo.count_made_up(candidate) if not stand_ins else 0
-                note = f" {left_out} made-up scan(s) are not compared." if left_out else ""
-                typer.echo(
-                    f"Need at least two scans of {candidate!r} to compare "
-                    f"(found {len(records)}).{note}",
-                    err=True,
-                )
+                typer.echo(why, err=True)
                 raise typer.Exit(code=1)
-            skipped_single_scan += 1
             continue
+        result = diff(*pair)
         if stand_ins:
             if not made_up:
                 if slug is not None:
@@ -549,7 +552,7 @@ def drift(
             result = result.model_copy(update={"notice": MADE_UP_NOTICE})
         drifts.append(result)
 
-    if skipped_made_up and not drifts:
+    if skipped_made_up and not drifts and not not_compared:
         _refuse(
             "No drift shown: every comparison on record is between made-up scans; add "
             "--made-up to see them."
@@ -562,6 +565,7 @@ def drift(
         skipped_invalid=skipped_invalid,
         drifts=drifts,
         skipped_made_up=skipped_made_up,
+        not_compared=not_compared,
         notice=MADE_UP_NOTICE if made_up_slugs else None,
     )
 
@@ -579,6 +583,8 @@ def drift(
         f"({skipped_single_scan} skipped with fewer than two scans{invalid_note}): "
         f"{len(changed)} with movement."
     )
+    for server, why in not_compared.items():
+        typer.echo(f"  {server}  not compared: {why}")
     for d in report.drifts if slug is not None else changed:
         row_mark = f"{MADE_UP_NOTICE} | " if d.server_slug in made_up_slugs else ""
         typer.echo(
