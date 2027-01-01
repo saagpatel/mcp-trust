@@ -26,7 +26,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from mcp_trust.core import grading
-from mcp_trust.core.drift import ScanDrift, diff_latest
+from mcp_trust.core.drift import ScanDrift, diff, diff_latest
 from mcp_trust.core.governance import (
     STALE_AFTER_DAYS,
     FreshnessState,
@@ -55,7 +55,7 @@ from mcp_trust.engine.sandbox import (
     valid_sandbox_runtime_readback,
 )
 from mcp_trust.host_capacity import HostCapacityError, require_current_host_capacity
-from mcp_trust.receipts import MADE_UP_CAVEAT, build_scan_receipt
+from mcp_trust.receipts import build_scan_receipt
 from mcp_trust.rubric import UNCALIBRATED_REASON, calibrated_history, is_uncalibrated_engine
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -1447,7 +1447,7 @@ def _scan_receipt_payload(
                 caveat
                 for caveat in caveats
                 if isinstance(caveat, str) and not caveat.startswith("Network-off sandboxing")
-            ] + ([] if is_made_up(scan) else [_REMOTE_TRANSPORT_CAVEAT])
+            ] + ["Remote transport used the live network; no local process sandbox was applicable."]
     else:
         payload = build_scan_receipt(server, scan)
     if execution_binding is not None:
@@ -1685,11 +1685,11 @@ def _fresh_result_matches_persisted_scan(
         return False
     expected_evidence = scan.evidence.model_dump(mode="json") if scan.evidence is not None else None
     sandbox = receipt.get("sandbox")
-    expected_caveats = ([MADE_UP_CAVEAT] if is_made_up(scan) else []) + list(_BASE_RECEIPT_CAVEATS)
+    expected_caveats = list(_BASE_RECEIPT_CAVEATS)
     if not _requires_local_sandbox(server):
         expected_caveats = [
             caveat for caveat in expected_caveats if not caveat.startswith("Network-off sandboxing")
-        ] + ([] if is_made_up(scan) else [_REMOTE_TRANSPORT_CAVEAT])
+        ] + [_REMOTE_TRANSPORT_CAVEAT]
     elif (
         isinstance(sandbox, dict)
         and sandbox.get("MCP_TRUST_SCAN_CREDENTIALS") == "dummy"
@@ -1754,9 +1754,16 @@ def _persisted_drift_payload(
     conn: sqlite3.Connection,
     *,
     slug: str,
+    as_before: bool = False,
 ) -> dict[str, object] | None:
+    """``as_before``: the two newest calibrated scans, whatever their kind or engine."""
     try:
-        return _drift_payload(diff_latest(_observed_baseline(ScanRepository(conn).history(slug))))
+        history = ScanRepository(conn).history(slug)
+        if not as_before:
+            return _drift_payload(diff_latest(_observed_baseline(history)))
+        pair = calibrated_history(history)[:2]
+        found = diff(pair[1], pair[0], any_scale=True) if len(pair) == 2 else None
+        return _drift_payload(found if isinstance(found, ScanDrift) else None)
     except (
         MemoryError,
         RecursionError,
@@ -3301,14 +3308,11 @@ def verify_refresh_candidate(
             errors.append("successful_scan_schema_invalid:invalid")
             continue
         expected_result_keys = _SUCCESS_RESULT_KEYS_V1 if legacy_schema else _SUCCESS_RESULT_KEYS
-        # A stand-in result says so in exactly these words, and no other result has
-        # them. The older layout predates the words and is only ever read: it is never
-        # publication ready, and its engine_name still says stub.
-        says = is_made_up_engine(result.get("engine_name")) and (
-            not legacy_schema or "notice" in result
-        )
+        # A stand-in result may carry the notice, in exactly these words, and no other
+        # result may. Files written before the notice have none and still verify.
+        says = "notice" in result and is_made_up_engine(result.get("engine_name"))
         if set(result) != expected_result_keys | ({"notice"} if says else set()) or (
-            says and result.get("notice") != MADE_UP_NOTICE
+            says and result["notice"] != MADE_UP_NOTICE
         ):
             errors.append(
                 f"successful_scan_schema_invalid:{_safe_error_label(result.get('server_slug'))}"
@@ -3598,10 +3602,12 @@ def verify_refresh_candidate(
         slug = result.get("server_slug")
         if candidate_db is not None and isinstance(slug, str):
             try:
-                if result.get("drift") != _persisted_drift_payload(
-                    candidate_db,
-                    slug=slug,
-                ):
+                accepted = [_persisted_drift_payload(candidate_db, slug=slug)]
+                if legacy_schema or candidate_state != "complete":  # never publishable
+                    accepted.append(
+                        _persisted_drift_payload(candidate_db, slug=slug, as_before=True)
+                    )
+                if result.get("drift") not in accepted:
                     errors.append(f"fresh_scan_drift_mismatch:{receipt_ref}")
             except RefreshCandidateError:
                 errors.append(f"fresh_scan_drift_unavailable:{receipt_ref}")

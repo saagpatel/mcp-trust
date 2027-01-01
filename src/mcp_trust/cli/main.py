@@ -113,6 +113,12 @@ def scan(
             "results."
         )
 
+    try:  # before the database, so a mistyped name leaves no file behind
+        engine = select_engine(chosen)
+    except ValueError:
+        typer.echo("Error: unknown engine; use mcpaudit, or --made-up.", err=True)
+        raise typer.Exit(code=2) from None
+
     _, server_repo, scan_repo = _open_db(db)
 
     server = server_repo.get(slug)
@@ -120,7 +126,6 @@ def scan(
         typer.echo(f"Error: server {slug!r} not found. Run 'mcp-trust seed' first.", err=True)
         raise typer.Exit(code=1)
 
-    engine = select_engine(chosen)
     try:
         result = engine.scan(server.source)
     except Exception as exc:

@@ -323,7 +323,7 @@ def _summarize(d: ScanDrift) -> str:
     )
 
 
-def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift | str:
+def diff(previous: ScanRecord, current: ScanRecord, *, any_scale: bool = False) -> ScanDrift | str:
     """Compare two scans of the same server and attribute any movement, or say why
     the two may not be compared.
 
@@ -342,16 +342,18 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift | str:
             f"{previous.server_slug!r} vs {current.server_slug!r}"
         )
 
-    if is_made_up(previous) != is_made_up(current):
-        return "one scan is made up and the other is not"
-    for scan in (current, previous):
-        if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
-            return (
-                f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
-                "is not calibrated for"
-            )
-    if engine_key(previous.engine_name) != engine_key(current.engine_name):
-        return f"{previous.engine_name} and {current.engine_name} grade on different scales"
+    # ``any_scale`` is only for rereading files written before this rule.
+    if not any_scale:
+        if is_made_up(previous) != is_made_up(current):
+            return "one scan is made up and the other is not"
+        for scan in (current, previous):
+            if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+                return (
+                    f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
+                    "is not calibrated for"
+                )
+        if engine_key(previous.engine_name) != engine_key(current.engine_name):
+            return f"{previous.engine_name} and {current.engine_name} grade on different scales"
 
     surface_comparison, surface_delta = _compare_surfaces(previous.evidence, current.evidence)
 
@@ -362,7 +364,9 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift | str:
         for dim in grading.DANGER_DIMENSIONS
     }
 
-    engine_changed = engine_key(previous.engine_version) != engine_key(current.engine_version)
+    engine_changed = engine_key(f"{previous.engine_name} {previous.engine_version}") != engine_key(
+        f"{current.engine_name} {current.engine_version}"
+    )
     moved = (
         previous.grade != current.grade
         or previous.transparency != current.transparency

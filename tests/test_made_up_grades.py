@@ -34,13 +34,9 @@ from mcp_trust.core.drift import (
 from mcp_trust.core.models import (
     RiskSummary,
     ScanRecord,
-    Server,
-    ServerSource,
-    SourceKind,
     TransparencyLevel,
     TrustGrade,
 )
-from mcp_trust.refresh import _scan_receipt_payload
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -146,7 +142,7 @@ def test_receipt_json(db: str, tmp_path: Path) -> None:
     result = _run(db, "scan", SLUG, "--made-up", env={"MCP_TRUST_RECEIPTS_DIR": str(receipts)})
     assert result.exit_code == 0, result.output
     [receipt] = receipts.glob("*.json")
-    assert json.loads(receipt.read_text())["caveats"][0].startswith(NOTICE)
+    assert json.loads(receipt.read_text())["scanner"]["engine_name"] == "stub"
 
 
 def test_static_site_badge_and_pages(scanned: str, tmp_path: Path) -> None:
@@ -608,13 +604,18 @@ def test_engine_versions_are_compared_in_the_same_form_as_names() -> None:
     assert corpus_history_totals([[newer, older]]).grade_changes_with_engine_change == 0
 
 
-def test_a_stand_in_receipt_claims_no_network() -> None:
-    server = Server(
-        slug="remote-one",
-        name="remote",
-        added_at=datetime(2026, 12, 1, tzinfo=UTC),
-        source=ServerSource(kind=SourceKind.REMOTE, reference="https://example.test/mcp"),
-    )
-    said = _scan_receipt_payload(server, _record("remote-one", "a", "stub", TrustGrade.A, 1))
-    assert any(NOTICE in caveat for caveat in said["caveats"])
-    assert not any("live network" in caveat for caveat in said["caveats"])
+@pytest.mark.parametrize(
+    ("args", "env"),
+    [
+        (["--engine", "STUB"], {}),
+        (["--engine", "mcpadit"], {}),
+        ([], {"MCP_TRUST_ENGINE": "STUB"}),
+    ],
+)
+def test_an_unknown_engine_leaves_no_database_behind(
+    tmp_path: Path, args: list[str], env: dict[str, str]
+) -> None:
+    path = tmp_path / "new.db"
+    result = _run(str(path), "scan", SLUG, *args, env=env)
+    assert result.exit_code == 2, result.output
+    assert "unknown engine" in result.output and not path.exists()

@@ -169,7 +169,8 @@ sandbox metadata, risk dimensions, findings, and caveats.
 CLI does not run or show it unasked: with no real engine selected `scan` exits 2
 without a grade, and `check`, `history` and `drift` withhold stored stand-in
 results. `--made-up` (on `scan`, also `--engine stub`) asks for them. Every output
-that carries one says `made up, for trying out only`.
+that carries one says `made up, for trying out only`, except a scan receipt file, whose
+wording is unchanged (it names the `stub` engine).
 Selecting `MCPAuditEngine` is config-gated (`MCP_TRUST_ENGINE=mcpaudit` env or a
 `--engine` flag). The stub path is fully built + tested; the real-scan path is
 built but integration-gated (requires `pip install 'mcp-trust[engine]'` and a

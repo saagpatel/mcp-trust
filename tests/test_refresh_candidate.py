@@ -10,6 +10,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1746,10 +1747,7 @@ def test_local_execution_binding_rejects_claim_ceiling_rewrite() -> None:
         )
 
 
-def test_legacy_v1_candidate_is_structurally_inspectable_but_ineligible(
-    tmp_path: Path,
-) -> None:
-    candidate = _candidate(tmp_path)
+def _as_v1(candidate: Path) -> None:
     candidate.chmod(0o700)
     results_path = candidate / "scan_results.json"
     snapshot_path = candidate / "static_snapshot.json"
@@ -1815,6 +1813,13 @@ def test_legacy_v1_candidate_is_structurally_inspectable_but_ineligible(
     manifest_path.chmod(0o400)
     digest_path.chmod(0o400)
     candidate.chmod(0o500)
+
+
+def test_legacy_v1_candidate_is_structurally_inspectable_but_ineligible(
+    tmp_path: Path,
+) -> None:
+    candidate = _candidate(tmp_path)
+    _as_v1(candidate)
 
     verification = verify_refresh_candidate(candidate, now=FIXED_NOW)
 
@@ -4662,3 +4667,50 @@ def test_a_stand_in_result_says_so_in_exactly_these_words(
     refused = any(error.startswith("successful_scan_schema_invalid:") for error in errors)
     assert refused is not accepted
     assert bool(errors) is not accepted
+
+
+@pytest.mark.parametrize("remote", [False, True])
+def test_an_original_v1_file_still_verifies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remote: bool
+) -> None:
+    original = _inputs
+
+    def remote_inputs(root: Path, **kwargs: Any) -> tuple[Path, Path, Path]:
+        db, seed, masked = original(root, **kwargs)
+        source = {"kind": "remote", "reference": "https://example.test/mcp"}
+        conn = connect(db)
+        server = _server("alpha").model_copy(update={"source": ServerSource(**source)})
+        ServerRepository(conn).upsert(server)
+        conn.close()
+        entry = {"slug": "alpha", "name": "alpha", "source": source}
+        seed.write_text(json.dumps([entry]), encoding="utf-8")
+        _write_refresh_policy(seed, masked)
+        return db, seed, masked
+
+    if remote:
+        monkeypatch.setattr(sys.modules[__name__], "_inputs", remote_inputs)
+    prior = ScanRecord(
+        id="old-alpha",
+        server_slug="alpha",
+        engine_name="mcpaudit",
+        engine_version="2.3.0",
+        grade=TrustGrade.D,
+        risk=RiskSummary(composite=6.0),
+        scanned_at=FIXED_NOW - timedelta(days=7),
+    )
+    candidate = _candidate(tmp_path, prior_scans=(prior,))
+    conn = sqlite3.connect(f"file:{candidate / 'registry.db'}?mode=ro&immutable=1", uri=True)
+    conn.row_factory = sqlite3.Row
+    drift = refresh_module._persisted_drift_payload(conn, slug="alpha", as_before=True)
+    conn.close()
+    assert drift is not None  # a stand-in was set against the real scan back then
+    results_path = candidate / "scan_results.json"
+    candidate.chmod(0o700)
+    results_path.chmod(0o600)
+    payload = json.loads(results_path.read_text(encoding="utf-8"))
+    del payload["results"][0]["notice"]
+    payload["results"][0]["drift"] = drift
+    results_path.write_text(json.dumps(payload), encoding="utf-8")
+    _as_v1(candidate)
+
+    assert verify_refresh_candidate(candidate, now=FIXED_NOW)["errors"] == []
