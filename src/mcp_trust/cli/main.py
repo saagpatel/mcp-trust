@@ -553,6 +553,7 @@ def drift(
                 skipped_made_up += 1
                 continue
             made_up_slugs.add(candidate)
+            result = result.model_copy(update={"notice": MADE_UP_NOTICE})
         drifts.append(result)
 
     if skipped_made_up and not drifts and not not_compared:

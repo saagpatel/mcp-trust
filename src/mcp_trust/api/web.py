@@ -532,8 +532,6 @@ def _cause_text(entry: HistoryEntry) -> str:
     """
     if entry.made_up:
         return "Made up; not compared"
-    if entry.not_compared:
-        return "Not compared: a different or uncalibrated scale"
     if entry.cause is None:
         return "First scan on record"
     if entry.cause is DriftCause.NO_CHANGE:
@@ -549,19 +547,6 @@ def _cause_text(entry: HistoryEntry) -> str:
     return "Cause undetermined; no comparable surface evidence"
 
 
-def _masked_cause_text(entry: HistoryEntry, engine_before: str | None) -> str:
-    """What can be said about a step without saying whether or how the grade moved."""
-    if entry.made_up or entry.not_compared or entry.cause is None:
-        return _cause_text(entry)
-    if entry.surface_comparison is SurfaceComparison.CHANGED:
-        return "Tool surface changed"
-    if entry.engine == engine_before:
-        return "Withheld"
-    if entry.surface_comparison is SurfaceComparison.UNKNOWN:
-        return "Scanner engine changed; surface not comparable"
-    return "Scanner engine changed"
-
-
 def _made_up_note(made_up: bool) -> str:
     """Beside a grade the stand-in engine invented, so a row reads right on its own."""
     if not made_up:
@@ -569,34 +554,24 @@ def _made_up_note(made_up: bool) -> str:
     return f'<br><small style="color:#cf222e">{escape(MADE_UP_NOTICE)}</small>'
 
 
-def _history_intro(timeline: Sequence[HistoryEntry], *, masked: bool = False) -> str:
+def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
     """One plain line stating what the record below shows."""
     first = timeline[0].scanned_at.date().isoformat()
     last = timeline[-1].scanned_at.date().isoformat()
     if len(timeline) == 1:
         return f"One scan on record, {first}. There is no earlier scan to compare it against."
 
-    if masked:  # how often a withheld grade changed is part of the grade
-        return f"{len(timeline)} scans on record between {first} and {last}."
     changes = sum(1 for entry in timeline if entry.grade_changed)
     if all(entry.made_up for entry in timeline):
         return f"{len(timeline)} scans on record between {first} and {last}, all {MADE_UP_NOTICE}."
-    steps = [entry for entry in timeline if not entry.made_up][1:]
-    skipped = sum(1 for entry in steps if entry.not_compared)
-    if not steps:
+    if sum(1 for entry in timeline if not entry.made_up) < 2:
         movement = "There are too few observed scans to compare."
-    elif skipped == len(steps):
-        movement = "No scan is on a scale that compares with the scan before it."
-    elif not changes and not skipped:
-        movement = "The grade has not changed across them."
     elif not changes:
-        movement = "The grade has not changed where two scans could be compared."
+        movement = "The grade has not changed across them."
     elif changes == 1:
         movement = "The grade changed once in that time."
     else:
         movement = f"The grade changed {changes} times in that time."
-    if skipped and skipped < len(steps):
-        movement += " Some steps are on different or uncalibrated scales and are not compared."
     if any(entry.made_up for entry in timeline):
         movement += " Made-up scans are listed and not compared."
     return f"{len(timeline)} scans on record between {first} and {last}. {movement}"
@@ -616,19 +591,14 @@ def _history_section(
         return ""
 
     rows: list[str] = []
-    engine_before: str | None = None
     for entry in timeline:
         if masked:
             grade_cell = '<td class="hist-withheld">withheld</td>'
-            cause = _masked_cause_text(entry, engine_before)
-            quiet = ""
         else:
             made_up = _made_up_note(entry.made_up)
             grade_cell = f"<td>{_grade_pill(str(entry.grade))}{made_up}</td>"
-            cause = _cause_text(entry)
-            quiet = ' class="hist-quiet"' if entry.cause is DriftCause.NO_CHANGE else ""
-        if not entry.made_up:
-            engine_before = entry.engine
+        cause = _cause_text(entry)
+        quiet = ' class="hist-quiet"' if entry.cause is DriftCause.NO_CHANGE else ""
         # Minute precision, not day: the corpus is re-scanned in same-day
         # batches, and a column of repeated dates reads as duplicated rows
         # rather than as the distinct scans they are.
@@ -649,7 +619,7 @@ def _history_section(
         '<div class="card">'
         '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.5rem">Grade history</h2>'
         f'<p style="font-size:0.875rem;color:#24292f;margin-bottom:0.75rem">'
-        f"{escape(_history_intro(timeline, masked=masked))}</p>"
+        f"{escape(_history_intro(timeline))}</p>"
         '<table><thead><tr><th scope="col">Scanned (UTC)</th><th scope="col">Grade</th>'
         '<th scope="col">Engine</th><th scope="col">Attributed cause</th></tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table>"
@@ -1616,21 +1586,12 @@ def _grade_movement_sentences(totals: HistoryTotals) -> str:
     first = totals.first_scanned_at.date().isoformat()
     last = totals.last_scanned_at.date().isoformat()
     changes = totals.grade_changes
-    if totals.skipped_pairs and not totals.compared_pairs:
-        return (
-            f"Across {totals.scans} scans of {totals.servers} servers recorded between "
-            f"{first} and {last}, no scan was on a scale that compares with the one before it."
-        )
     noun = "grade change" if changes == 1 else "grade changes"
     counted = "no grade change" if not changes else f"{changes} {noun}"
     sentences = [
         f"Across {totals.scans} scans of {totals.servers} servers recorded between "
         f"{first} and {last}, this registry has recorded {counted}."
     ]
-    if totals.skipped_pairs:
-        sentences.append(
-            f"{totals.skipped_pairs} step(s) on different or uncalibrated scales were not compared."
-        )
 
     with_engine = totals.grade_changes_with_engine_change
     if changes == 1:

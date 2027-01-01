@@ -191,8 +191,7 @@ def generate_site(
             except (TypeError, ValueError):
                 history = []
                 unknown_history = True
-        if srv.slug not in masked_slugs:  # masked grades are in no total
-            histories.append(history)
+        histories.append(history)
         provenance = ScanProvenance.UNKNOWN if unknown_scan else classify(scan)
         server_count += 1
         masked_scan_succeeded = srv.slug in masked_scan_succeeded_slugs
