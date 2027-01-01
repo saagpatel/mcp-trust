@@ -318,15 +318,28 @@ def _digests(result: dict[str, Any]) -> tuple[str, str]:
     )
 
 
+def _object_schema(schema: Any) -> bool:
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        return False
+    properties, required = schema.get("properties", {}), schema.get("required", [])
+    return (
+        isinstance(properties, dict)
+        and all(isinstance(value, (dict, bool)) for value in properties.values())
+        and isinstance(required, list)
+        and all(isinstance(name, str) for name in required)
+    )
+
+
 def _declared(result: dict[str, Any]) -> list[tuple[str, str]]:
     """Each listed tool's name and input schema; both are required."""
+    if result.get("resultType", "complete") != "complete":
+        raise MalformedError("tools/list did not return a complete result")
     tools = result.get("tools")
     if not isinstance(tools, list) or not all(
         isinstance(tool, dict)
         and isinstance(tool.get("name"), str)
         and tool["name"]
-        and isinstance(tool.get("inputSchema"), dict)
-        and tool["inputSchema"].get("type") == "object"
+        and _object_schema(tool.get("inputSchema"))
         for tool in tools
     ):
         raise MalformedError("tools/list did not return named tools with an input schema")
@@ -419,6 +432,8 @@ def _converse(
             break
     else:
         raise MalformedError("the tool list did not end")
+    if len({name for name, _ in listed}) != len(listed):
+        raise MalformedError("tools/list named a tool twice")
     schemas = hashlib.sha256(json.dumps(sorted(listed)).encode()).hexdigest()
     record.update(status="answered", tools=sorted(name for name, _ in listed), schemas=schemas)
     record["call"] = _call(session, call, meta | {"name": call, "arguments": arguments})

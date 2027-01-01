@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -174,6 +175,40 @@ def test_the_removal_command_is_said_even_when_the_receipt_cannot_be_written(
     assert (
         "NOT SHOWN DELETED, remove with: colima delete --profile p9-box-" in capsys.readouterr().out
     )
+
+
+def test_no_proxy_setting_of_this_mac_reaches_a_build_or_a_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
+    stand_in = StandIn()
+    assert box.main(["--out", str(tmp_path)], run=stand_in) == 0
+    builds = [c for c in stand_in.commands if "build" in c]
+    runs = [c for c in stand_in.commands if "run" in c and c[0] == "docker"]
+    runs.append(box.run_command("p", box.SERVERS[0], "p9-everything", "old"))
+    assert builds and len(runs) > 1
+    for name in ("HTTP_PROXY", "https_proxy", "ALL_PROXY", "no_proxy", "ftp_proxy"):
+        assert all(f"--build-arg={name}=" in command for command in builds)
+        assert all(f"--env={name}=" in command for command in runs)
+
+
+@pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGHUP])
+def test_a_run_that_is_told_to_end_still_deletes_its_box(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signum: signal.Signals
+) -> None:
+    def ended(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        signal.raise_signal(signum)
+        raise AssertionError("the signal did not end the run")
+
+    monkeypatch.setattr(box, "trial", ended)
+    before = signal.getsignal(signum)
+    stand_in = StandIn()
+    with pytest.raises(SystemExit):
+        box.main(["--out", str(tmp_path)], run=stand_in)
+    assert len(stand_in.deleted()) == 1
+    [state] = tmp_path.glob("*/box.json")
+    assert json.loads(state.read_text())["deleted"] is True
+    assert signal.getsignal(signum) == before
 
 
 @pytest.mark.parametrize("fail", ["ls", "slow:ls"])

@@ -91,7 +91,13 @@ for line in sys.stdin:
     elif method == "tools/list":
         names = ["read", "late"] if KIND == "late" and greeted else ["read"]
         listed = [tool(n) for n in names]
-        if KIND == "no-schema" and new_way or KIND == "no-schema-old":
+        if KIND == "bad-required" and new_way:
+            wrong = {"type": "object", "required": "x"}
+            listed = [{"name": n, "inputSchema": wrong} for n in names]
+        elif KIND == "bad-properties" and new_way:
+            wrong = {"type": "object", "properties": []}
+            listed = [{"name": n, "inputSchema": wrong} for n in names]
+        elif KIND == "no-schema" and new_way or KIND == "no-schema-old":
             listed = [{"name": n} for n in names]
         elif KIND == "string-schema" and new_way:
             listed = [{"name": n, "inputSchema": "invalid"} for n in names]
@@ -99,9 +105,13 @@ for line in sys.stdin:
             wants = {"type": "object", "required": ["x"]}
             listed = [{"name": n, "inputSchema": wants} for n in names]
         if "cursor" not in params:
-            say({"id": ident, "result": {"tools": listed, "nextCursor": "2"}})
+            page = {"tools": listed, "nextCursor": "2"}
+            if KIND == "half-list" and new_way:
+                page["resultType"] = "input_required"
+            say({"id": ident, "result": page})
         else:
-            say({"id": ident, "result": {"tools": [tool("second-page")]}})
+            again = "read" if KIND == "twice-new" and new_way else "second-page"
+            say({"id": ident, "result": {"tools": [tool(again)]}})
     elif method == "tools/call":
         block = {"type": "text", "text": root}
         if KIND == "empty-reply" or (KIND == "empty-new" and new_way):
@@ -225,6 +235,10 @@ def _run(
         ("exit-after-new", "inconclusive"),
         # A listed tool says what it takes, the same on both ways.
         ("no-schema", "inconclusive"),
+        ("bad-required", "inconclusive"),
+        ("bad-properties", "inconclusive"),
+        ("half-list", "inconclusive"),
+        ("twice-new", "inconclusive"),
         ("no-schema-old", "could_not_run"),
         ("string-schema", "inconclusive"),
         ("other-schema", "answers_differ"),

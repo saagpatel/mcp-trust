@@ -27,11 +27,13 @@ import json
 import os
 import re
 import secrets
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -43,11 +45,19 @@ from spec_shift_try import compare, trial  # noqa: E402  # pyright: ignore[repor
 
 NODE = "node@sha256:3638d9a6fe4030bd716be989438248074489337ba3275657f93595428be4fc03"
 PYTHON = "python@sha256:2e32f7d302adc1c37428355c1e646897c0c53f4fd60b6a551245fb90ee129f91"
-ISOLATION = (
+# The Docker client copies the proxy settings of its configuration, passwords and all,
+# into every build and container. A value given here wins over that, so each is blank.
+PROXY_NAMES = [
+    name
+    for upper in ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "NO_PROXY", "ALL_PROXY")
+    for name in (upper, upper.lower())
+]
+ISOLATION = [f"--env={name}=" for name in PROXY_NAMES] + (
     "--network none --read-only --cap-drop ALL --security-opt no-new-privileges "
     "--pids-limit 256 --memory 1g --cpus 1 --user 65534:65534 --log-driver none "
     "--tmpfs /tmp:rw,mode=1777,size=256m --env HOME=/tmp --workdir /tmp"
 ).split()
+NO_BUILD_PROXY = [f"--build-arg={name}=" for name in PROXY_NAMES]
 START_FLAGS = (
     "--mount none --cpus 2 --memory 4 --disk 15 --activate=false --ssh-config=false".split()
 )
@@ -272,7 +282,8 @@ def try_server(
     try:
         with tempfile.TemporaryDirectory() as context:  # holds the Dockerfile only
             (Path(context) / "Dockerfile").write_text(dockerfile(server, as_of))
-            _must(run, [*docker(profile), "build", "--tag", image, context])
+            build = [*docker(profile), "build", *NO_BUILD_PROXY, "--tag", image, context]
+            _must(run, build)
         parts = _must(
             run, [*docker(profile), "run", "--rm", *ISOLATION, image, *parts_command(server)]
         )
@@ -391,6 +402,26 @@ def complete(results: list[dict[str, Any]]) -> bool:
     return bool(rulings) and not {"could_not_run", "inconclusive"} & set(rulings)
 
 
+_ENDINGS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def _stop(signum: int, _frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
+@contextmanager
+def _unwinding() -> Iterator[None]:
+    """Let SIGTERM and SIGHUP end a run by way of its clean-up."""
+    before = {s: signal.getsignal(s) for s in (signal.SIGINT, *_ENDINGS)}
+    try:
+        for signum in _ENDINGS:
+            signal.signal(signum, _stop)
+        yield
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+
+
 def main(argv: Sequence[str] | None = None, run: Run = bounded_run) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--out", type=Path, required=True)
@@ -405,27 +436,33 @@ def main(argv: Sequence[str] | None = None, run: Run = bounded_run) -> int:
     out.mkdir(parents=True)
     remove = f"colima delete --profile {profile} --data"
 
-    try:
-        _must(run, ["colima", "start", "--profile", profile, *START_FLAGS], timeout=1200)
-    except BaseException:
-        # A start that failed does not show the profile is ours, so nothing is deleted.
-        print(
-            f"box {profile} did not start. Look at `colima list`; if it is there, "
-            f"remove it with: {remove}",
-            file=sys.stderr,
-        )
-        raise
+    with _unwinding():
+        try:
+            _must(run, ["colima", "start", "--profile", profile, *START_FLAGS], timeout=1200)
+        except BaseException:
+            # A start that failed does not show the profile is ours, so nothing is deleted.
+            print(
+                f"box {profile} did not start. Look at `colima list`; if it is there, "
+                f"remove it with: {remove}",
+                file=sys.stderr,
+            )
+            raise
 
-    gone = False
-    try:
-        check_closed(profile, run)
-        results = run_all(profile, out, args.as_of, run, args.only)
-    finally:
-        gone = delete_box(profile, run)
-        # Said first: writing the receipt can fail, and the command must not be lost.
-        state = "deleted" if gone else f"NOT SHOWN DELETED, remove with: {remove}"
-        print(f"box {profile}: {state}; output in {out}")
-        _write_whole(out / "box.json", json.dumps({"profile": profile, "deleted": gone}))
+        gone = False
+        try:
+            # On record before anything runs, in case this process is killed outright.
+            print(f"box {profile} started; if this run dies, remove it with: {remove}", flush=True)
+            _write_whole(out / "box.json", json.dumps({"profile": profile, "deleted": False}))
+            check_closed(profile, run)
+            results = run_all(profile, out, args.as_of, run, args.only)
+        finally:
+            for signum in (signal.SIGINT, *_ENDINGS):  # the clean-up is not interrupted
+                signal.signal(signum, signal.SIG_IGN)
+            gone = delete_box(profile, run)
+            # Said first: writing the receipt can fail, and the command must not be lost.
+            state = "deleted" if gone else f"NOT SHOWN DELETED, remove with: {remove}"
+            print(f"box {profile}: {state}; output in {out}")
+            _write_whole(out / "box.json", json.dumps({"profile": profile, "deleted": gone}))
 
     for entry in results:
         print(f"{entry['server']:14} {entry['package']} {entry['version']}: {entry['result']}")
