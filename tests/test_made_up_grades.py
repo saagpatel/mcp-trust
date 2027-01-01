@@ -137,8 +137,8 @@ def test_static_site_badge_and_pages(scanned: str, tmp_path: Path) -> None:
     row = (out / "index.html").read_text().split(f"/ui/servers/{SLUG}")[1]
     assert NOTICE in row.split("</tr>")[0]
     detail = (out / "ui" / "servers" / SLUG / "index.html").read_text()
-    history = detail.split("Grade history")[1].split("</table>")[0]
-    assert history.count(NOTICE) == 2  # one per made-up scan
+    rows = detail.split("Grade history")[1].split("<tbody>")[1].split("</tbody>")[0]
+    assert rows.count(NOTICE) == 2  # one per made-up scan
 
 
 def test_api_json_and_live_badge(db: str, monkeypatch: pytest.MonkeyPatch) -> None:

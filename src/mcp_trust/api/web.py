@@ -1319,8 +1319,9 @@ def render_detail(
         hero += (
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
             'border-left:3px solid #cf222e;padding-left:0.75rem">'
-            f"<strong>{escape(MADE_UP_NOTICE)}:</strong> no server was scanned. The stand-in "
-            "engine derived this grade, its score and its findings from a hash of the name."
+            f"<strong>Automated danger grade: {escape(MADE_UP_NOTICE)}.</strong> No server "
+            "was scanned. The stand-in engine derived this grade, its score and its findings "
+            "from a hash of the name. It is not an endorsement or certification."
             "</p>"
         )
     else:
