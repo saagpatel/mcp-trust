@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -46,7 +47,13 @@ for line in sys.stdin:
     if method is None:  # the client's answer to our roots/list
         root = m["result"]["roots"][0]["uri"]
         continue
-    if method == "initialize":
+    if method == "tools/list" and new_way and KIND == "bare-error":
+        say({"id": ident, "error": {"code": -32602}})
+    elif method == "tools/list" and new_way and KIND == "no-version":
+        print(json.dumps({"id": ident, "result": {"tools": []}}), flush=True)
+    elif method == "tools/list" and new_way and KIND == "bad-cursor":
+        say({"id": ident, "result": {"tools": [{"name": "read"}], "nextCursor": False}})
+    elif method == "initialize":
         if KIND == "no-hello":
             say({"id": ident, "error": {"code": -32600, "message": "no"}})
             continue
@@ -70,6 +77,11 @@ for line in sys.stdin:
             say({"id": ident})
         elif KIND == "no-content":
             say({"id": ident, "result": {}})
+        elif KIND == "no-text-new" and new_way:
+            say({"id": ident, "result": {"content": [{"type": "text"}]}})
+        elif KIND == "long-text":
+            long = "a" * 1000 + str(new_way)
+            say({"id": ident, "result": {"content": [{"type": "text", "text": long}]}})
         else:
             say({"id": ident, "result": {"content": [{"type": "text", "text": root}]}})
 """
@@ -110,6 +122,11 @@ def _run(
         # A reply with no result is not a working call, on either path.
         ("empty-reply", "could_not_run"),
         ("no-content", "could_not_run"),
+        ("bare-error", "inconclusive"),
+        ("no-version", "inconclusive"),
+        ("bad-cursor", "inconclusive"),
+        ("no-text-new", "inconclusive"),
+        ("long-text", "answers_differ"),
     ],
 )
 def test_each_homemade_server_gets_its_verdict(tmp_path: Path, kind: str, verdict: str) -> None:
@@ -157,3 +174,16 @@ def test_a_control_must_list_the_tools_it_is_known_by(tmp_path: Path) -> None:
     _, old, new = _run(tmp_path, "both")
     assert compare(old, new, expect=frozenset({"read"})) == "same"
     assert compare(old, new, expect=frozenset({"convert_time"})) == "could_not_run"
+
+
+def test_a_call_must_say_what_it_is_known_to_say(tmp_path: Path) -> None:
+    _, old, new = _run(tmp_path, "both")
+    assert compare(old, new, must_contain="client-root") == "could_not_run"
+    assert compare(old, new, must_contain="argv-folder") == "same"
+
+
+def test_a_finished_trial_leaves_no_reader_behind(tmp_path: Path) -> None:
+    before = threading.active_count()
+    for _ in range(3):
+        _run(tmp_path, "flood", timeout=2)
+    assert threading.active_count() <= before

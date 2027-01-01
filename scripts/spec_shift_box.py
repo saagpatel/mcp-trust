@@ -4,8 +4,10 @@
 For each server: build an image that only installs it (npm with install scripts
 off, Python from wheels only), save the list of installed parts, then talk to it
 in a container with no network, no shared folders, a read-only disk and no rights.
-The box is a colima profile made for this run, with no folder of this Mac shared
-into it. Only that profile is deleted afterwards.
+The box is a colima profile made for this run under a random name, with no folder
+of this Mac shared into it. Only a box this run started is deleted; if starting it
+fails, the command to remove what is left is printed instead. Colima's image cache
+is shared with other profiles and is left where it is.
 
 This downloads and runs other people's packages. Run it only when the operator
 has said so. Each run writes a folder of its own under ``--out``.
@@ -18,9 +20,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -44,8 +46,6 @@ ISOLATION = (
 START_FLAGS = (
     "--mount none --cpus 2 --memory 4 --disk 15 --activate=false --ssh-config=false".split()
 )
-# Colima's downloaded VM image. Removed afterwards only if this run filled it.
-CACHE = Path.home() / "Library" / "Caches" / "colima"
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,7 @@ class Server:
     arguments: dict[str, Any] = field(default_factory=dict)
     text_varies: bool = False
     expect: frozenset[str] = frozenset()
+    must_contain: str = ""  # text the call's answer has on both paths
 
 
 CONTROL = Server(
@@ -71,6 +72,7 @@ CONTROL = Server(
     {"timezone": "UTC"},
     text_varies=True,
     expect=frozenset({"get_current_time", "convert_time"}),
+    must_contain='"datetime"',
 )
 SERVERS = (
     Server(
@@ -171,6 +173,13 @@ def _tidy(run: Run, command: Sequence[str]) -> None:
         print(f"clean-up failed: {' '.join(command[:6])}: {exc}", file=sys.stderr)
 
 
+def _write_whole(path: Path, text: str) -> None:
+    """Replace *path* in one step, so an interrupted write leaves the old file."""
+    draft = path.with_name(path.name + ".new")
+    draft.write_text(text)
+    os.replace(draft, path)
+
+
 def try_server(
     profile: str, server: Server, out: Path, label: str, as_of: str | None, run: Run
 ) -> dict[str, Any]:
@@ -208,7 +217,13 @@ def try_server(
             (out / f"{label}.{way}.json").write_text(json.dumps(record, indent=1))
             records.append(record)
         old, new = records
-        entry["result"] = compare(old, new, text_varies=server.text_varies, expect=server.expect)
+        entry["result"] = compare(
+            old,
+            new,
+            text_varies=server.text_varies,
+            expect=server.expect,
+            must_contain=server.must_contain,
+        )
         for record in records:
             entry[record["way"]] = {
                 key: record.get(key)
@@ -229,7 +244,7 @@ def run_all(
 
     def keep(entry: dict[str, Any]) -> dict[str, Any]:
         results.append(entry)
-        (out / "summary.json").write_text(json.dumps(results, indent=1))
+        _write_whole(out / "summary.json", json.dumps(results, indent=1))
         return entry
 
     # The control needs today's parts: older ones must refuse the new way.
@@ -252,10 +267,15 @@ def profiles(run: Run) -> set[str]:
 
 
 def check_closed(profile: str, run: Run) -> None:
-    """Refuse to go on if the box can see the home folder or has any shared folder."""
+    """Refuse to go on unless the box is shown to share nothing with this Mac.
+
+    ``grep`` must say it found no shared mount (exit 1). A match, or a mount list
+    it could not read, refuses.
+    """
     probe = (
-        f'test ! -e "{Path.home()}" && '
-        "! grep -q -E ' (virtiofs|9p|fuse[.]sshfs) ' /proc/mounts && echo closed"
+        f'test ! -e "{Path.home()}" || exit 1; '
+        "grep -q -E ' (virtiofs|9p|fuse[.]sshfs) ' /proc/mounts; "
+        '[ "$?" -eq 1 ] && echo closed'
     )
     done = run(
         ["colima", "ssh", "--profile", profile, "--", "sh", "-c", probe],
@@ -263,12 +283,17 @@ def check_closed(profile: str, run: Run) -> None:
         text=True,
         timeout=120,
     )
-    if done.stdout.strip() != "closed":
+    if done.returncode != 0 or done.stdout.strip() != "closed":
         raise SystemExit("REFUSED: could not show that the box shares nothing with this Mac")
 
 
-def _cache_is_empty() -> bool:
-    return not CACHE.exists() or not any(path.is_file() for path in CACHE.rglob("*"))
+def delete_box(profile: str, run: Run) -> bool:
+    """Delete this run's box and say whether it is shown to be gone."""
+    _tidy(run, ["colima", "delete", "--profile", profile, "--force", "--data"])
+    try:
+        return profile not in profiles(run)
+    except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError):
+        return False
 
 
 def main(argv: Sequence[str] | None = None, run: Run = subprocess.run) -> int:
@@ -276,31 +301,39 @@ def main(argv: Sequence[str] | None = None, run: Run = subprocess.run) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--as-of", type=day, help="install parts as of this date (YYYY-MM-DD)")
     parser.add_argument("--only", choices=[s.name for s in SERVERS])
-    parser.add_argument("--profile", help="colima profile to create; must not exist yet")
     args = parser.parse_args(argv)
-    profile = args.profile or f"p9-box-{secrets.token_hex(4)}"
+    profile = f"p9-box-{secrets.token_hex(8)}"
     if profile in profiles(run):
         raise SystemExit(f"REFUSED: the colima profile {profile!r} already exists")
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     out = args.out / f"{stamp}-{profile}"
     out.mkdir(parents=True)
-    cache_was_empty = _cache_is_empty()
+    remove = f"colima delete --profile {profile} --data"
 
-    # From here the profile is this run's: it did not exist a moment ago.
     try:
         _must(run, ["colima", "start", "--profile", profile, *START_FLAGS], timeout=1200)
+    except BaseException:
+        # A start that failed does not show the profile is ours, so nothing is deleted.
+        print(
+            f"box {profile} did not start. Look at `colima list`; if it is there, "
+            f"remove it with: {remove}",
+            file=sys.stderr,
+        )
+        raise
+
+    gone = False
+    try:
         check_closed(profile, run)
         results = run_all(profile, out, args.as_of, run, args.only)
     finally:
-        _tidy(run, ["colima", "delete", "--profile", profile, "--force", "--data"])
-        if cache_was_empty and CACHE.exists():
-            shutil.rmtree(CACHE / "caches", ignore_errors=True)
-        left = profile in profiles(run)
-        print(f"box {profile}: {'STILL THERE' if left else 'deleted'}; output in {out}")
+        gone = delete_box(profile, run)
+        _write_whole(out / "box.json", json.dumps({"profile": profile, "deleted": gone}))
+        state = "deleted" if gone else f"NOT SHOWN DELETED, remove with: {remove}"
+        print(f"box {profile}: {state}; output in {out}")
 
     for entry in results:
         print(f"{entry['server']:14} {entry['package']} {entry['version']}: {entry['result']}")
-    return 0 if results[-1]["server"] != CONTROL.name else 1
+    return 0 if gone and results[-1]["server"] != CONTROL.name else 1
 
 
 if __name__ == "__main__":

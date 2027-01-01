@@ -15,14 +15,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import spec_shift_box as box  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 
-@pytest.fixture(autouse=True)
-def cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The real image cache is never touched by a test."""
-    path = tmp_path / "cache"
-    monkeypatch.setattr(box, "CACHE", path)
-    return path
-
-
 class StandIn:
     def __init__(
         self,
@@ -30,11 +22,13 @@ class StandIn:
         probe: str = "closed\n",
         existing: tuple[str, ...] = (),
         fail: str | None = None,
+        probe_code: int = 0,
     ) -> None:
         self.commands: list[list[str]] = []
         self.probe = probe
         self.profiles = set(existing)
         self.fail = fail  # a word: commands containing it exit 1 ("slow:" times out)
+        self.probe_code = probe_code
 
     def __call__(self, command: list[str], **_kwargs: Any) -> subprocess.CompletedProcess[str]:
         self.commands.append(command)
@@ -43,12 +37,10 @@ class StandIn:
             out = "".join(json.dumps({"name": name}) + "\n" for name in sorted(self.profiles))
         elif command[:2] == ["colima", "start"]:
             self.profiles.add(command[command.index("--profile") + 1])
-            (box.CACHE / "caches").mkdir(parents=True, exist_ok=True)
-            (box.CACHE / "caches" / "image").write_text("downloaded")
         elif command[:2] == ["colima", "delete"]:
             self.profiles.discard(command[command.index("--profile") + 1])
         elif command[:2] == ["colima", "ssh"]:
-            out = self.probe
+            out, code = self.probe, self.probe_code
         if self.fail and self.fail.removeprefix("slow:") in command:
             if self.fail.startswith("slow:"):
                 raise subprocess.TimeoutExpired(command, 1)
@@ -66,7 +58,9 @@ def _answers(ok_for: set[str]):
             "way": way,
             "status": "answered" if answered else "refused",
             "tools": ["a", "convert_time", "get_current_time"] if answered else [],
-            "call": {"outcome": "ok", "text": "x"} if answered else None,
+            "call": {"outcome": "ok", "text": '{"datetime": "x"}', "digest": "d"}
+            if answered
+            else None,
             "error": None,
         }
 
@@ -103,11 +97,26 @@ def test_only_a_plain_date_reaches_a_build_command(tmp_path: Path, text: str) ->
     assert stand_in.commands == []
 
 
-def test_an_existing_profile_is_refused_and_never_deleted(tmp_path: Path) -> None:
-    stand_in = StandIn(existing=("mine",))
+def test_an_existing_profile_is_refused_and_never_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(box.secrets, "token_hex", lambda _n: "taken")
+    stand_in = StandIn(existing=("p9-box-taken",))
     with pytest.raises(SystemExit, match="already exists"):
-        box.main(["--out", str(tmp_path), "--profile", "mine"], run=stand_in)
+        box.main(["--out", str(tmp_path)], run=stand_in)
     assert [c[:2] for c in stand_in.commands] == [["colima", "list"]]
+
+
+def test_a_box_that_failed_to_start_is_left_and_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Someone else may have taken the name between the listing and the start."""
+    monkeypatch.setattr(box.secrets, "token_hex", lambda _n: "raced")
+    stand_in = StandIn(fail="start")
+    with pytest.raises(RuntimeError):
+        box.main(["--out", str(tmp_path)], run=stand_in)
+    assert stand_in.deleted() == []
+    assert "colima delete --profile p9-box-raced" in capsys.readouterr().err
 
 
 def test_each_run_makes_its_own_profile_and_deletes_only_that(
@@ -124,24 +133,70 @@ def test_each_run_makes_its_own_profile_and_deletes_only_that(
     assert len(list(tmp_path.glob("*/summary.json"))) == 2
 
 
-def test_nothing_runs_if_the_box_shares_anything(tmp_path: Path) -> None:
-    stand_in = StandIn(probe="")
+def test_a_box_that_stays_is_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
+    stuck = StandIn()
+
+    def keep(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command[:2] == ["colima", "delete"]:
+            return subprocess.CompletedProcess(command, 1, stdout="", stderr="in use")
+        return stuck(command, **kwargs)
+
+    assert box.main(["--out", str(tmp_path / "stuck")], run=keep) == 1
+    [state] = (tmp_path / "stuck").glob("*/box.json")
+    assert json.loads(state.read_text())["deleted"] is False
+
+
+@pytest.mark.parametrize(("probe", "code"), [("", 0), ("closed\n", 1), ("", 2)])
+def test_nothing_runs_unless_the_box_is_shown_closed(tmp_path: Path, probe: str, code: int) -> None:
+    stand_in = StandIn(probe=probe, probe_code=code)
     with pytest.raises(SystemExit, match="REFUSED"):
         box.main(["--out", str(tmp_path)], run=stand_in)
     assert not any(command[:1] == ["docker"] for command in stand_in.commands)
     assert stand_in.profiles == set()
 
 
-def test_a_cache_that_was_already_there_is_kept(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cache: Path
+@pytest.mark.parametrize(
+    ("mounts", "closed"),
+    [
+        ("/dev/vda1 / ext4 rw 0 0\n", True),
+        ("share /x virtiofs rw 0 0\n", False),
+        (None, False),  # a mount list that cannot be read
+    ],
+)
+def test_the_probe_tells_no_match_from_an_error(
+    tmp_path: Path, mounts: str | None, closed: bool
 ) -> None:
-    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
-    box.main(["--out", str(tmp_path / "a")], run=StandIn())
-    assert not (cache / "caches").exists()  # this run filled it, so this run removed it
-    (cache / "caches").mkdir(parents=True)
-    (cache / "caches" / "older").write_text("someone else's")
-    box.main(["--out", str(tmp_path / "b")], run=StandIn())
-    assert (cache / "caches" / "older").exists()
+    """The real shell line, with this Mac's paths swapped for ones in *tmp_path*."""
+    stand_in = StandIn()
+    box.check_closed("p", stand_in)
+    probe = stand_in.commands[0][-1]
+    table = tmp_path / "mounts"
+    if mounts is not None:
+        table.write_text(mounts)
+    probe = probe.replace(str(Path.home()), str(tmp_path / "no-home"))
+    done = subprocess.run(
+        ["sh", "-c", probe.replace("/proc/mounts", str(table))],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert (done.returncode == 0 and done.stdout.strip() == "closed") is closed
+
+
+def test_an_interrupted_write_leaves_the_earlier_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "summary.json"
+    box._write_whole(path, "first")
+
+    def fail(*_args: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(box.os, "replace", fail)
+    with pytest.raises(OSError):
+        box._write_whole(path, "second")
+    assert path.read_text() == "first"
 
 
 def test_a_control_that_fails_twice_stops_every_other_run(

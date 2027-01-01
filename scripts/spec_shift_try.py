@@ -15,6 +15,7 @@ This runs whatever command it is given. Give it an isolated command (see
 
 from __future__ import annotations
 
+import hashlib
 import json
 import queue
 import subprocess
@@ -72,9 +73,21 @@ class Session:
         self._watchdog = threading.Timer(timeout * 4, self.process.kill)
         self._watchdog.daemon = True
         self._watchdog.start()
+        self._closed = threading.Event()
         self._errors = threading.Thread(target=self._read_errors, daemon=True)
         self._errors.start()
-        threading.Thread(target=self._read, daemon=True).start()
+        self._reader = threading.Thread(target=self._read, daemon=True)
+        self._reader.start()
+
+    def _put(self, item: bytes | None | LimitError) -> bool:
+        """Queue one item, giving up once the session is closed."""
+        while not self._closed.is_set():
+            try:
+                self.lines.put(item, timeout=0.1)
+                return True
+            except queue.Full:
+                pass
+        return False
 
     def _read(self) -> None:
         stream = self.process.stdout
@@ -84,10 +97,11 @@ class Session:
             total += len(line)
             if len(line) > MAX_LINE or total > MAX_OUTPUT:
                 self.process.kill()
-                self.lines.put(LimitError("the server wrote more than a trial allows"))
+                self._put(LimitError("the server wrote more than a trial allows"))
                 return
-            self.lines.put(line)
-        self.lines.put(None)
+            if not self._put(line):
+                return
+        self._put(None)
 
     def _read_errors(self) -> None:
         stream = self.process.stderr
@@ -156,14 +170,9 @@ class Session:
         self.send({"jsonrpc": "2.0", "id": wanted, "method": method, "params": params})
         deadline = time.monotonic() + self.timeout
         while (message := self._receive(deadline)) is not None:
-            if message.get("id") != wanted:
+            if type(message.get("id")) is not int or message["id"] != wanted:
                 continue
-            parts = [key for key in ("result", "error") if isinstance(message.get(key), dict)]
-            if len(parts) != 1:
-                raise MalformedError(f"the answer to {method} has no single result or error")
-            if parts == ["error"] and not isinstance(message["error"].get("code"), int):
-                raise MalformedError(f"the error for {method} has no code")
-            return {parts[0]: message[parts[0]]}
+            return _checked(method, message)
         raise NoAnswerError(f"no answer to {method} in {self.timeout:.0f} s")
 
     def settle(self, seconds: float) -> None:
@@ -185,11 +194,53 @@ class Session:
             self.process.kill()
             self.process.wait()
         self._watchdog.cancel()
+        self._closed.set()
+        self._reader.join(timeout=5)
         self._errors.join(timeout=5)
         return {
             "exit_code": self.process.returncode,
             "stderr_tail": bytes(self._stderr).decode(errors="replace"),
         }
+
+
+def _checked(method: str, message: dict[str, Any]) -> dict[str, Any]:
+    """The ``result`` or ``error`` of a well-formed JSON-RPC 2.0 answer."""
+    parts = [key for key in ("result", "error") if key in message]
+    if message.get("jsonrpc") != "2.0" or len(parts) != 1:
+        raise MalformedError(f"the answer to {method} is not a JSON-RPC result or error")
+    value = message[parts[0]]
+    if not isinstance(value, dict):
+        raise MalformedError(f"the {parts[0]} for {method} is not an object")
+    if parts == ["error"] and (
+        type(value.get("code")) is not int or not isinstance(value.get("message"), str)
+    ):
+        raise MalformedError(f"the error for {method} has no code and message")
+    return {parts[0]: value}
+
+
+def _next_cursor(result: dict[str, Any]) -> str | None:
+    cursor = result.get("nextCursor")
+    if cursor is not None and not isinstance(cursor, str):
+        raise MalformedError("tools/list returned a cursor that is not text")
+    return cursor
+
+
+def _text_of(result: dict[str, Any]) -> str:
+    """All the text of a tool result; every block must be what it says it is."""
+    content = result.get("content")
+    if not isinstance(content, list) or not content:
+        raise MalformedError("the call returned no content")
+    texts: list[str] = []
+    for part in content:
+        if not isinstance(part, dict) or not isinstance(part.get("type"), str):
+            raise MalformedError("the call returned a block with no type")
+        if part["type"] == "text":
+            if not isinstance(part.get("text"), str):
+                raise MalformedError("the call returned a text block with no text")
+            texts.append(part["text"])
+    if not "".join(texts).strip():
+        raise MalformedError("the call returned no text")
+    return " ".join(texts)
 
 
 def _tool_names(result: dict[str, Any]) -> list[str]:
@@ -203,19 +254,21 @@ def _tool_names(result: dict[str, Any]) -> list[str]:
 
 def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]:
     """One tool call, as ``ok``, ``error``, ``malformed``, ``no_answer`` or ``limit``."""
-    call: dict[str, Any] = {"name": name, "outcome": "ok", "text": "", "error": None}
+    call: dict[str, Any] = {
+        "name": name,
+        "outcome": "ok",
+        "text": "",
+        "digest": None,
+        "error": None,
+    }
     try:
         reply = session.request("tools/call", params)
         if "error" in reply:
             return call | {"outcome": "error", "error": reply["error"]}
-        content = reply["result"].get("content")
-        if (
-            not isinstance(content, list)
-            or not content
-            or not all(isinstance(part, dict) and "type" in part for part in content)
-        ):
-            raise MalformedError("the call returned no content")
-        call["text"] = " ".join(str(part.get("text", "")) for part in content)[:1000]
+        text = _text_of(reply["result"])
+        # The preview is short; the comparison uses all of it.
+        call["text"] = text[:1000]
+        call["digest"] = hashlib.sha256(text.encode(errors="replace")).hexdigest()
         if reply["result"].get("isError"):
             call |= {"outcome": "error", "error": "isError"}
         return call
@@ -259,13 +312,14 @@ def _converse(
     names: list[str] = []
     cursor: str | None = None
     for _page in range(20):
-        reply = session.request("tools/list", meta | ({"cursor": cursor} if cursor else {}))
+        page = {} if cursor is None else {"cursor": cursor}
+        reply = session.request("tools/list", meta | page)
         if "error" in reply:
             record.update(status="refused", error=reply["error"])
             return
         names += _tool_names(reply["result"])
-        cursor = reply["result"].get("nextCursor")
-        if not cursor:
+        cursor = _next_cursor(reply["result"])
+        if cursor is None:
             break
     else:
         raise MalformedError("the tool list did not end")
@@ -317,6 +371,7 @@ def compare(
     *,
     text_varies: bool = False,
     expect: frozenset[str] = frozenset(),
+    must_contain: str = "",
 ) -> str:
     """One word for the pair.
 
@@ -330,6 +385,7 @@ def compare(
         or not old["tools"]
         or old_call.get("outcome") != "ok"
         or expect - set(old["tools"])
+        or must_contain not in old_call.get("text", "")
     ):
         return "could_not_run"
     if new["status"] == "refused":
@@ -341,9 +397,9 @@ def compare(
     new_call = new.get("call") or {}
     if new_call.get("outcome") == "error":
         return "call_fails"
-    if new_call.get("outcome") != "ok":
+    if new_call.get("outcome") != "ok" or must_contain not in new_call.get("text", ""):
         return "inconclusive"
-    if not text_varies and new_call.get("text") != old_call.get("text"):
+    if not text_varies and new_call.get("digest") != old_call.get("digest"):
         return "answers_differ"
     if set(new["tools"]) - set(old["tools"]):
         return "answers_differ"
