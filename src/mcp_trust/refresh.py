@@ -3301,13 +3301,15 @@ def verify_refresh_candidate(
             errors.append("successful_scan_schema_invalid:invalid")
             continue
         expected_result_keys = _SUCCESS_RESULT_KEYS_V1 if legacy_schema else _SUCCESS_RESULT_KEYS
-        # A stand-in result says so; an older layout may lack the words.
+        # A stand-in result says so in exactly these words, and no other result has
+        # them. The older layout predates the words and is only ever read: it is never
+        # publication ready, and its engine_name still says stub.
         says = is_made_up_engine(result.get("engine_name")) and (
             not legacy_schema or "notice" in result
         )
-        if set(result) != expected_result_keys | ({"notice"} if says else set()) or result.get(
-            "notice"
-        ) not in (None, MADE_UP_NOTICE):
+        if set(result) != expected_result_keys | ({"notice"} if says else set()) or (
+            says and result.get("notice") != MADE_UP_NOTICE
+        ):
             errors.append(
                 f"successful_scan_schema_invalid:{_safe_error_label(result.get('server_slug'))}"
             )

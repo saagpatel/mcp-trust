@@ -4637,3 +4637,28 @@ def test_engine_name_spelling_does_not_bypass_candidate_admission(
     candidate = _candidate(tmp_path, scanner=scanner)
 
     assert _results(candidate)[0]["state"] == "engine-rubric-uncalibrated"
+
+
+@pytest.mark.parametrize(
+    ("notice", "accepted"),
+    [(None, False), ("demo", False), ("made up, for trying out only", True)],
+)
+def test_a_stand_in_result_says_so_in_exactly_these_words(
+    tmp_path: Path, notice: str | None, accepted: bool
+) -> None:
+    candidate = _candidate(tmp_path)
+    results_path = candidate / "scan_results.json"
+    candidate.chmod(0o700)
+    results_path.chmod(0o600)
+    payload = json.loads(results_path.read_text())
+    assert payload["results"][0]["engine_name"] == "stub"
+    payload["results"][0]["notice"] = notice
+    # Written as the tool writes it, so the right words leave the file as it was.
+    results_path.write_bytes(refresh_module._json_bytes(payload))
+    _rebind_candidate_artifacts(candidate, "scan_results.json")
+
+    errors = verify_refresh_candidate(candidate, now=FIXED_NOW)["errors"]
+
+    refused = any(error.startswith("successful_scan_schema_invalid:") for error in errors)
+    assert refused is not accepted
+    assert bool(errors) is not accepted
