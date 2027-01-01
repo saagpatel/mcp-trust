@@ -43,7 +43,7 @@ from mcp_trust.core.governance import (
 )
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
-from mcp_trust.core.provenance import ScanProvenance, classify
+from mcp_trust.core.provenance import MADE_UP_NOTICE, ScanProvenance, classify, is_made_up
 from mcp_trust.core.right_answers import REPOSITORY, RightAnswers, ShownResult
 from mcp_trust.rubric import is_uncalibrated_engine
 
@@ -508,6 +508,13 @@ def _cause_text(entry: HistoryEntry) -> str:
     return "Cause undetermined; no comparable surface evidence"
 
 
+def _made_up_note(made_up: bool) -> str:
+    """Beside a grade the stand-in engine invented, so a row reads right on its own."""
+    if not made_up:
+        return ""
+    return f'<br><small style="color:#cf222e">{escape(MADE_UP_NOTICE)}</small>'
+
+
 def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
     """One plain line stating what the record below shows."""
     first = timeline[0].scanned_at.date().isoformat()
@@ -543,7 +550,8 @@ def _history_section(
         if masked:
             grade_cell = '<td class="hist-withheld">withheld</td>'
         else:
-            grade_cell = f"<td>{_grade_pill(str(entry.grade))}</td>"
+            made_up = _made_up_note(entry.engine.split(" ")[0].lower() == "stub")
+            grade_cell = f"<td>{_grade_pill(str(entry.grade))}{made_up}</td>"
         cause = _cause_text(entry)
         quiet = ' class="hist-quiet"' if entry.cause is DriftCause.NO_CHANGE else ""
         # Minute precision, not day: the corpus is re-scanned in same-day
@@ -1025,7 +1033,8 @@ def render_catalog(
                 "<tr>"
                 f'<td><a href="/ui/servers/{slug}">{name}</a>'
                 f'<br><small style="color:#57606a;font-size:0.78rem">{slug}</small></td>'
-                f"<td>{_grade_pill(grade, stale=stale, masked=grade_withheld)}</td>"
+                f"<td>{_grade_pill(grade, stale=stale, masked=grade_withheld)}"
+                f"{_made_up_note(bool(row.get('notice')))}</td>"
                 f"<td>{_transparency_chip(transparency)}</td>"
                 f'<td style="font-variant-numeric:tabular-nums">{escape(composite_str)}</td>'
                 f'<td style="font-size:0.82rem;color:#57606a">{escape(scanned_str)}</td>'
@@ -1206,6 +1215,7 @@ def render_detail(
         f"{_transparency_chip(transparency)}"
         '<span class="chip" style="background:#57606a">automated scan</span>'
         f"{status_chip}"
+        f"{_made_up_note(is_made_up(record))}"
         "</div>"
         "</div>"
         "</div>"

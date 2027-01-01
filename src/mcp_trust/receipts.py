@@ -14,6 +14,7 @@ from typing import Any
 
 from mcp_trust.core import grading
 from mcp_trust.core.models import ScanRecord, Server
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up
 
 _RECEIPTS_DIR_ENV = "MCP_TRUST_RECEIPTS_DIR"
 _SCAN_APPROVAL_REF_ENV = "MCP_TRUST_SCAN_APPROVAL_REF"
@@ -27,6 +28,9 @@ _SANDBOX_ENV_KEYS = (
     # dummy credential VALUES live only in the container and are never recorded.
     _CREDENTIALS_MODE_ENV,
 )
+
+
+MADE_UP_CAVEAT = f"{MADE_UP_NOTICE}: the stand-in engine scanned nothing."
 
 
 def receipts_dir_from_env() -> Path | None:
@@ -47,6 +51,9 @@ def build_scan_receipt(server: Server, scan: ScanRecord) -> dict[str, Any]:
         "Low transparency means cannot verify safe, not known dangerous.",
         "Network-off sandboxing may suppress behavior that requires live egress.",
     ]
+    # In the existing list, not a new key: the receipt format has fixed keys.
+    if is_made_up(scan):
+        caveats.insert(0, MADE_UP_CAVEAT)
     # Gate the caveat on ACTUAL injection, not just the global mode: credentials
     # are only injected for a server that declares env_keys, scanned by the real
     # engine (the stub never launches a sandbox). Without this, a no-credential

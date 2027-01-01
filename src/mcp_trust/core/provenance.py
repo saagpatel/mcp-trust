@@ -35,6 +35,10 @@ DEMO_DISCLOSURE = (
 )
 
 
+# Said next to every grade the stand-in engine invented, on every output.
+MADE_UP_NOTICE = "made up, for trying out only"
+
+
 class ScanProvenance(StrEnum):
     """How much confidence a stored grade deserves.
 
@@ -53,6 +57,14 @@ class ScanProvenance(StrEnum):
 def is_real_engine(name: str) -> bool:
     """Return ``True`` if *name* identifies a recognised real scan engine."""
     return name.strip().lower() in REAL_ENGINE_NAMES
+
+
+def is_made_up(record: ScanRecord | None) -> bool:
+    """True when *record* came from the stand-in engine, which invents its numbers.
+
+    Narrower than ``DEMO``: an imported verdict is demo-classified but was observed.
+    """
+    return record is not None and record.engine_name.strip().lower() == "stub"
 
 
 def classify(record: ScanRecord | None) -> ScanProvenance:

@@ -33,6 +33,7 @@ from mcp_trust.core.governance import (
     assess_scan_freshness,
 )
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
+from mcp_trust.core.provenance import is_made_up
 from mcp_trust.engine.base import EngineResult, ScanError, ScanTimeoutError
 from mcp_trust.engine.mcpaudit import (
     MCPAuditEngine,
@@ -54,7 +55,7 @@ from mcp_trust.engine.sandbox import (
     valid_sandbox_runtime_readback,
 )
 from mcp_trust.host_capacity import HostCapacityError, require_current_host_capacity
-from mcp_trust.receipts import build_scan_receipt
+from mcp_trust.receipts import MADE_UP_CAVEAT, build_scan_receipt
 from mcp_trust.rubric import UNCALIBRATED_REASON, calibrated_history, is_uncalibrated_engine
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -1684,7 +1685,7 @@ def _fresh_result_matches_persisted_scan(
         return False
     expected_evidence = scan.evidence.model_dump(mode="json") if scan.evidence is not None else None
     sandbox = receipt.get("sandbox")
-    expected_caveats = list(_BASE_RECEIPT_CAVEATS)
+    expected_caveats = ([MADE_UP_CAVEAT] if is_made_up(scan) else []) + list(_BASE_RECEIPT_CAVEATS)
     if not _requires_local_sandbox(server):
         expected_caveats = [
             caveat for caveat in expected_caveats if not caveat.startswith("Network-off sandboxing")

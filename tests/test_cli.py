@@ -56,7 +56,7 @@ def test_seed_idempotent(db_path) -> None:
 
 def test_scan_after_seed(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    result = runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 0, result.output
     # Output must mention the slug and a grade letter.
     output = result.output
@@ -68,7 +68,7 @@ def test_scan_after_seed(db_path) -> None:
 
 def test_scan_persists_computed_transparency(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    result = runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 0, result.output
 
     from mcp_trust.core.models import TransparencyLevel
@@ -86,7 +86,7 @@ def test_scan_writes_receipt_when_configured(db_path, tmp_path) -> None:
 
     result = runner.invoke(
         app,
-        ["scan", "mcp-reference-time", "--db", db_path],
+        ["scan", "--made-up", "mcp-reference-time", "--db", db_path],
         env={
             "MCP_TRUST_RECEIPTS_DIR": str(receipts_dir),
             "MCP_TRUST_SANDBOX": "docker",
@@ -119,12 +119,12 @@ def test_scan_writes_receipt_when_configured(db_path, tmp_path) -> None:
 
 def test_scan_unknown_slug_exits_nonzero(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    result = runner.invoke(app, ["scan", "no-such-slug", "--db", db_path])
+    result = runner.invoke(app, ["scan", "--made-up", "no-such-slug", "--db", db_path])
     assert result.exit_code != 0
 
 
 def test_scan_without_seed_exits_nonzero(db_path) -> None:
-    result = runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code != 0
 
 
@@ -136,7 +136,7 @@ def test_scan_engine_failure_is_concise_and_nonzero(db_path) -> None:
             raise RuntimeError("sentinel-secret-from-engine")
 
     with patch("mcp_trust.engine.factory.select_engine", return_value=SecretErrorEngine()):
-        result = runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+        result = runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
 
     assert result.exit_code != 0
     assert "scan failed" in result.output.lower()
@@ -151,8 +151,8 @@ def test_scan_engine_failure_is_concise_and_nonzero(db_path) -> None:
 
 def test_check_after_scan(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    result = runner.invoke(app, ["check", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["check", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 0, result.output
     import re
 
@@ -161,7 +161,7 @@ def test_check_after_scan(db_path) -> None:
 
 def test_check_no_scan_on_record(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    result = runner.invoke(app, ["check", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["check", "--made-up", "mcp-reference-time", "--db", db_path])
     # Non-zero exit so CI gates can distinguish "no record" from "found".
     assert result.exit_code == 1
     assert "No scan" in result.output or "no scan" in result.output.lower()
@@ -172,10 +172,10 @@ def test_check_seed_scan_check_full_loop(db_path) -> None:
     r1 = runner.invoke(app, ["seed", "--db", db_path])
     assert r1.exit_code == 0
 
-    r2 = runner.invoke(app, ["scan", "mcp-reference-git", "--db", db_path])
+    r2 = runner.invoke(app, ["scan", "--made-up", "mcp-reference-git", "--db", db_path])
     assert r2.exit_code == 0
 
-    r3 = runner.invoke(app, ["check", "mcp-reference-git", "--db", db_path])
+    r3 = runner.invoke(app, ["check", "--made-up", "mcp-reference-git", "--db", db_path])
     assert r3.exit_code == 0
 
     # Grade in check output must match grade in scan output.
@@ -195,10 +195,10 @@ def test_check_seed_scan_check_full_loop(db_path) -> None:
 
 def test_history_after_scans(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
 
-    result = runner.invoke(app, ["history", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["history", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 0, result.output
     assert "2 scan(s)" in result.output
     assert "grade=" in result.output
@@ -207,17 +207,19 @@ def test_history_after_scans(db_path) -> None:
 
 def test_history_respects_limit(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
 
-    result = runner.invoke(app, ["history", "mcp-reference-time", "--db", db_path, "--limit", "1"])
+    result = runner.invoke(
+        app, ["history", "--made-up", "mcp-reference-time", "--db", db_path, "--limit", "1"]
+    )
     assert result.exit_code == 0, result.output
     assert "1 scan(s)" in result.output
 
 
 def test_history_no_scans_exits_nonzero(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    result = runner.invoke(app, ["history", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["history", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 1
     assert "No scan" in result.output
 
@@ -225,8 +227,10 @@ def test_history_no_scans_exits_nonzero(db_path) -> None:
 def test_history_rejects_nonpositive_limit(db_path) -> None:
     """--limit 0 must be a usage error, not a false 'No scan on record'."""
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    result = runner.invoke(app, ["history", "mcp-reference-time", "--db", db_path, "--limit", "0"])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(
+        app, ["history", "--made-up", "mcp-reference-time", "--db", db_path, "--limit", "0"]
+    )
     assert result.exit_code != 0
     assert "No scan" not in result.output
 
@@ -238,39 +242,39 @@ def test_history_rejects_nonpositive_limit(db_path) -> None:
 
 def test_drift_single_server_reports_no_change_on_identical_stub_scans(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
 
-    result = runner.invoke(app, ["drift", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["drift", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 0, result.output
     assert "no-change" in result.output
 
 
 def test_drift_single_server_needs_two_scans(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    result = runner.invoke(app, ["drift", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    result = runner.invoke(app, ["drift", "--made-up", "mcp-reference-time", "--db", db_path])
     assert result.exit_code == 1
     assert "two scans" in result.output
 
 
 def test_drift_corpus_wide_skips_single_scan_servers(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-git", "--db", db_path])  # only one scan
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-git", "--db", db_path])  # only one scan
 
-    result = runner.invoke(app, ["drift", "--db", db_path])
+    result = runner.invoke(app, ["drift", "--made-up", "--db", db_path])
     assert result.exit_code == 0, result.output
     assert "Compared 1 server(s)" in result.output
 
 
 def test_drift_json_report_shape(db_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
 
-    result = runner.invoke(app, ["drift", "--db", db_path, "--json"])
+    result = runner.invoke(app, ["drift", "--made-up", "--db", db_path, "--json"])
     assert result.exit_code == 0, result.output
 
     report = json.loads(result.output)
@@ -290,8 +294,8 @@ def test_drift_json_report_shape(db_path) -> None:
 def test_drift_corpus_skips_unreadable_history_and_reports_it(db_path) -> None:
     """One corrupt scan row must not poison the corpus-wide report."""
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
 
     from mcp_trust.store.db import connect
 
@@ -311,7 +315,7 @@ def test_drift_corpus_skips_unreadable_history_and_reports_it(db_path) -> None:
     conn.commit()
     conn.close()
 
-    result = runner.invoke(app, ["drift", "--db", db_path, "--json"])
+    result = runner.invoke(app, ["drift", "--made-up", "--db", db_path, "--json"])
     assert result.exit_code == 0, result.output
 
     # WARN goes to stderr; stdout must stay pure JSON.
@@ -331,7 +335,7 @@ def test_drift_corpus_skips_unreadable_history_and_reports_it(db_path) -> None:
 
 def test_build_site_after_seed_and_scan(db_path, tmp_path) -> None:
     runner.invoke(app, ["seed", "--db", db_path])
-    runner.invoke(app, ["scan", "mcp-reference-time", "--db", db_path])
+    runner.invoke(app, ["scan", "--made-up", "mcp-reference-time", "--db", db_path])
     out = tmp_path / "site"
 
     result = runner.invoke(

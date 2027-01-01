@@ -23,7 +23,13 @@ from mcp_trust.core import grading
 from mcp_trust.core.drift import latest_grade_change
 from mcp_trust.core.governance import FreshnessState
 from mcp_trust.core.models import ScanRecord, Server, TrustGrade
-from mcp_trust.core.provenance import DEMO_DISCLOSURE, ScanProvenance, classify, is_real_engine
+from mcp_trust.core.provenance import (
+    DEMO_DISCLOSURE,
+    ScanProvenance,
+    classify,
+    is_made_up,
+    is_real_engine,
+)
 from mcp_trust.core.public_projection import (
     project_public_scan,
     project_public_server,
@@ -66,6 +72,7 @@ class ServerSummary(BaseModel):
     freshness_reason: str
     scan_age_days: float | None
     stale_after: datetime | None
+    notice: str | None = None  # present only on made-up results
 
 
 def _is_real_scan_engine(engine: ScanEngine) -> bool:
@@ -265,7 +272,9 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @application.get("/servers", response_model=list[ServerSummary])
+    @application.get(
+        "/servers", response_model=list[ServerSummary], response_model_exclude_unset=True
+    )
     async def list_servers() -> list[dict[str, Any]]:
         db = _get_conn()
         server_repo = ServerRepository(db)
@@ -420,7 +429,9 @@ def create_app(
         stale = bool(projected and projected.get("stale") is True)
         masked = bool(projected and projected.get("grade_withheld") and slug in _masked)
         grade_str = str(scan.grade) if scan else str(TrustGrade.UNSCANNED)
-        return badge_payload(grade_str, classify(scan), stale=stale, masked=masked)
+        return badge_payload(
+            grade_str, classify(scan), stale=stale, masked=masked, made_up=is_made_up(scan)
+        )
 
     # -----------------------------------------------------------------------
     # HTML routes

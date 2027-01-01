@@ -43,7 +43,12 @@ from mcp_trust.api.web import (
 from mcp_trust.core.drift import corpus_history_totals
 from mcp_trust.core.governance import FreshnessState, assess_scan_freshness
 from mcp_trust.core.models import ScanRecord, TrustGrade
-from mcp_trust.core.provenance import DEMO_DISCLOSURE, ScanProvenance, classify
+from mcp_trust.core.provenance import (
+    DEMO_DISCLOSURE,
+    ScanProvenance,
+    classify,
+    is_made_up,
+)
 from mcp_trust.core.public_projection import project_public_summary
 from mcp_trust.core.right_answers import RightAnswers, shown_results
 from mcp_trust.rubric import is_uncalibrated_engine
@@ -255,6 +260,7 @@ def generate_site(
                     "unknown" if freshness_unknown else grade,
                     ScanProvenance.UNKNOWN if freshness_unknown else provenance,
                     stale=stale,
+                    made_up=is_made_up(scan),
                     masked=scan_masked,
                     masked_scan_succeeded=masked_scan_succeeded,
                     historical_at=(

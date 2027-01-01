@@ -165,13 +165,17 @@ Receipts are the public proof packet behind a grade: source spec, scan metadata,
 sandbox metadata, risk dimensions, findings, and caveats.
 
 ## Engine default
-The API and CLI default to `StubEngine` so the system runs out of the box.
+`select_engine()` still resolves to `StubEngine`, whose numbers are invented. The
+CLI does not run or show it unasked: with no real engine selected `scan` exits 2
+without a grade, and `check`, `history` and `drift` withhold stored stand-in
+results. `--made-up` (on `scan`, also `--engine stub`) asks for them. Every output
+that carries one says `made up, for trying out only`.
 Selecting `MCPAuditEngine` is config-gated (`MCP_TRUST_ENGINE=mcpaudit` env or a
 `--engine` flag). The stub path is fully built + tested; the real-scan path is
 built but integration-gated (requires `pip install 'mcp-trust[engine]'` and a
 launchable server).
 
-The CLI can use the stub freely for deterministic local checks. The HTTP scan
+The CLI uses the stub only when asked, for deterministic local checks. The HTTP scan
 route is stricter: unauthenticated stub scans are disabled unless
 `MCP_TRUST_ALLOW_UNAUTHENTICATED_STUB_SCANS=1` is explicitly set.
 

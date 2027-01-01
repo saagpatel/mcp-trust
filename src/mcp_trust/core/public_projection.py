@@ -14,7 +14,7 @@ from mcp_trust.core.governance import (
     assess_scan_freshness,
 )
 from mcp_trust.core.models import ScanRecord, Server
-from mcp_trust.core.provenance import ScanProvenance, classify
+from mcp_trust.core.provenance import MADE_UP_NOTICE, ScanProvenance, classify, is_made_up
 from mcp_trust.rubric import is_uncalibrated_engine
 
 
@@ -32,6 +32,7 @@ class PublicScanProjection(TypedDict, total=False):
     masked: bool
     operator_masked: bool
     grade_withheld: bool
+    notice: str
 
 
 class PublicServerProjection(TypedDict, total=False):
@@ -141,6 +142,8 @@ def project_public_scan(
                 ),
             }
         )
+    if is_made_up(scan):
+        payload["notice"] = MADE_UP_NOTICE
     return cast(PublicScanProjection, payload)
 
 
@@ -178,7 +181,8 @@ def project_public_summary(
             "grade_withheld": operator_masked,
         }
     risk = projected_scan.get("risk")
-    return {
+    made_up = {"notice": MADE_UP_NOTICE} if "notice" in projected_scan else {}
+    return made_up | {
         "slug": server.slug,
         "name": server.name,
         "grade": projected_scan.get("grade", "unknown"),

@@ -1,0 +1,151 @@
+"""A stand-in grade must never look like a real one, on any output.
+
+The stub engine derives its numbers from a hash of the server's name. Each test
+here covers one place such a grade can come out: the command line refuses it
+unless asked, and every output that carries it says so.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from typer.testing import CliRunner
+
+from mcp_trust.api.app import create_app
+from mcp_trust.cli.main import app
+from mcp_trust.site.generator import generate_site
+from mcp_trust.store.db import connect
+
+NOTICE = "made up, for trying out only"
+SLUG = "mcp-reference-filesystem"
+runner = CliRunner()
+
+
+def _run(db: str, *args: str, env: dict[str, str] | None = None):
+    env = {"MCP_TRUST_ENGINE": "", "MCP_TRUST_RECEIPTS_DIR": ""} | (env or {})
+    return runner.invoke(app, [*args, "--db", db], env=env)
+
+
+@pytest.fixture()
+def db(tmp_path: Path) -> str:
+    path = str(tmp_path / "test.db")
+    assert _run(path, "seed").exit_code == 0
+    return path
+
+
+@pytest.fixture()
+def scanned(db: str) -> str:
+    """Two made-up scans on record, the least ``drift`` can compare."""
+    for _ in range(2):
+        result = _run(db, "scan", SLUG, "--made-up")
+        assert result.exit_code == 0, result.output
+    return db
+
+
+def _rows(output: str) -> list[str]:
+    return [line for line in output.splitlines() if line.strip()]
+
+
+def _assert_refused(result) -> None:
+    assert result.exit_code == 2, result.output
+    assert "--made-up" in result.output
+    assert "Grade" not in result.output and "grade=" not in result.output
+
+
+def test_scan_refuses_without_a_real_engine(db: str) -> None:
+    result = _run(db, "scan", SLUG)
+    _assert_refused(result)
+    assert "pip install 'mcp-trust[engine]'" in result.output
+    assert len(_rows(result.output)) == 1
+    assert _run(db, "check", SLUG).exit_code == 1  # nothing was stored
+
+
+def test_an_environment_variable_is_not_asking(db: str) -> None:
+    _assert_refused(_run(db, "scan", SLUG, env={"MCP_TRUST_ENGINE": "stub"}))
+
+
+@pytest.mark.parametrize("flags", [["--made-up"], ["--engine", "stub"]])
+def test_scan_text_says_made_up_on_every_row(db: str, flags: list[str]) -> None:
+    result = _run(db, "scan", SLUG, *flags)
+    assert result.exit_code == 0, result.output
+    rows = _rows(result.output)
+    assert len(rows) >= 2
+    assert all(NOTICE in row for row in rows), result.output
+
+
+def test_made_up_cannot_be_combined_with_the_real_engine(db: str) -> None:
+    assert _run(db, "scan", SLUG, "--made-up", "--engine", "mcpaudit").exit_code != 0
+
+
+def test_check_text(scanned: str) -> None:
+    _assert_refused(_run(scanned, "check", SLUG))
+    result = _run(scanned, "check", SLUG, "--made-up")
+    assert result.exit_code == 0, result.output
+    assert all(NOTICE in row for row in _rows(result.output)), result.output
+
+
+def test_history_text(scanned: str) -> None:
+    _assert_refused(_run(scanned, "history", SLUG))
+    result = _run(scanned, "history", SLUG, "--made-up")
+    assert result.exit_code == 0, result.output
+    rows = _rows(result.output)
+    assert len(rows) == 4  # notice, title, two scans
+    assert NOTICE in rows[0]
+    assert all(NOTICE in row for row in rows if "grade=" in row), result.output
+
+
+def test_drift_text(scanned: str) -> None:
+    _assert_refused(_run(scanned, "drift", SLUG))
+    _assert_refused(_run(scanned, "drift"))
+    result = _run(scanned, "drift", SLUG, "--made-up")
+    assert result.exit_code == 0, result.output
+    assert all(NOTICE in row for row in _rows(result.output)), result.output
+
+
+def test_drift_json(scanned: str) -> None:
+    _assert_refused(_run(scanned, "drift", "--json"))
+    result = _run(scanned, "drift", "--json", "--made-up")
+    assert result.exit_code == 0, result.output
+    assert NOTICE in result.output.splitlines()[1]  # the line after "{"
+    report = json.loads(result.output)
+    assert report["notice"] == NOTICE
+    assert [entry["notice"] for entry in report["drifts"]] == [NOTICE]
+
+
+def test_receipt_json(db: str, tmp_path: Path) -> None:
+    receipts = tmp_path / "receipts"
+    result = _run(db, "scan", SLUG, "--made-up", env={"MCP_TRUST_RECEIPTS_DIR": str(receipts)})
+    assert result.exit_code == 0, result.output
+    [receipt] = receipts.glob("*.json")
+    assert json.loads(receipt.read_text())["caveats"][0].startswith(NOTICE)
+
+
+def test_static_site_badge_and_pages(scanned: str, tmp_path: Path) -> None:
+    out = tmp_path / "site"
+    generate_site(connect(scanned), out, base_url="https://example.invalid")
+    badge = json.loads((out / "servers" / SLUG / "badge.json").read_text())
+    assert badge["message"].startswith(f"{NOTICE}: ")
+    assert badge["message"].endswith("(demo)")  # the release readback forbids this
+    row = (out / "index.html").read_text().split(f"/ui/servers/{SLUG}")[1]
+    assert NOTICE in row.split("</tr>")[0]
+    detail = (out / "ui" / "servers" / SLUG / "index.html").read_text()
+    history = detail.split("Grade history")[1].split("</table>")[0]
+    assert history.count(NOTICE) == 2  # one per made-up scan
+
+
+def test_api_json_and_live_badge(db: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MCP_TRUST_ALLOW_UNAUTHENTICATED_STUB_SCANS", "1")
+    monkeypatch.delenv("MCP_TRUST_ENGINE", raising=False)
+    monkeypatch.delenv("MCP_TRUST_PUBLIC_READONLY", raising=False)
+    client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
+
+    assert client.post(f"/servers/{SLUG}/scan").json()["notice"] == NOTICE
+    assert client.get(f"/servers/{SLUG}").json()["latest_scan"]["notice"] == NOTICE
+    listed = {row["slug"]: row for row in client.get("/servers").json()}
+    assert listed[SLUG]["notice"] == NOTICE
+    assert "notice" not in listed["mcp-reference-time"]  # unscanned: nothing made up
+    message = client.get(f"/servers/{SLUG}/badge.json").json()["message"]
+    assert message.startswith(f"{NOTICE}: ")

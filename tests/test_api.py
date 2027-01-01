@@ -438,7 +438,9 @@ def test_badge_after_scan(seeded_client) -> None:
     # The seeded client scans with the stub engine, so the live badge must
     # carry the (demo) provenance label — same honesty gate as the static
     # badge files (the live route now shares site.badges.badge_payload).
-    grade, suffix = body["message"].split(" ", 1)
+    notice, grade_text = body["message"].split(": ", 1)
+    assert notice == "made up, for trying out only"
+    grade, suffix = grade_text.split(" ", 1)
     assert grade in {"A", "B", "C", "D", "F"}
     assert suffix == "(demo)"
     assert body["color"] in {"brightgreen", "green", "yellow", "orange", "red"}
