@@ -12,9 +12,9 @@ is shared with other profiles and is left where it is.
 This downloads and runs other people's packages. Run it only when the operator
 has said so. Each run writes a folder of its own under ``--out``.
 
-As of 2027-01-01 the control cannot pass (docs/spec-shift-trial/RESULTS.md), so
-this runner stops before any ruling is tried. Choosing another control is the
-operator's decision.
+As of 2027-01-01 the control does not start with today's parts
+(docs/spec-shift-trial/RESULTS.md), so this runner stops before any ruling is tried.
+Choosing another control is the operator's decision.
 
     python3 scripts/spec_shift_box.py --out /some/private/folder
     python3 scripts/spec_shift_box.py --out /some/folder --only basic-memory --as-of 2026-07-18
@@ -33,7 +33,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -64,7 +64,17 @@ class Server:
     arguments: dict[str, Any] = field(default_factory=dict)
     text_varies: bool = False
     expect: frozenset[str] = frozenset()
-    must_contain: str = ""  # text the call's answer has on both paths
+    answer_is: Callable[[str], bool] | None = None  # what the answer must be on both paths
+
+
+def utc_time(text: str) -> bool:
+    """True if *text* is the time server's answer for UTC: a real, zoned moment."""
+    try:
+        answer = json.loads(text)
+        moment = datetime.fromisoformat(answer["datetime"])
+        return answer["timezone"] == "UTC" and moment.utcoffset() == timedelta(0)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        return False
 
 
 CONTROL = Server(
@@ -77,7 +87,7 @@ CONTROL = Server(
     {"timezone": "UTC"},
     text_varies=True,
     expect=frozenset({"get_current_time", "convert_time"}),
-    must_contain='"datetime"',
+    answer_is=utc_time,
 )
 SERVERS = (
     Server(
@@ -290,7 +300,7 @@ def try_server(
             new,
             text_varies=server.text_varies,
             expect=server.expect,
-            must_contain=server.must_contain,
+            answer_is=server.answer_is,
         )
         for record in records:
             entry[record["way"]] = {
@@ -331,7 +341,15 @@ def run_all(
 def profiles(run: Run) -> set[str]:
     """Names of the colima profiles that exist now."""
     listed = _must(run, ["colima", "list", "--json"], timeout=60)
-    return {json.loads(line)["name"] for line in listed.splitlines() if line.strip()}
+    names: set[str] = set()
+    for line in listed.splitlines():
+        if line.strip():
+            record = json.loads(line)
+            name = record.get("name") if isinstance(record, dict) else None
+            if not isinstance(name, str) or not name:
+                raise ValueError("colima list returned a record with no name")
+            names.add(name)
+    return names
 
 
 def check_closed(profile: str, run: Run) -> None:

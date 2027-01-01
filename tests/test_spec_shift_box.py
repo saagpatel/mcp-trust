@@ -51,16 +51,17 @@ class StandIn:
         return [c[c.index("--profile") + 1] for c in self.commands if c[:2] == ["colima", "delete"]]
 
 
-def _answers(ok_for: set[str]):
+_UTC_NOW = '{"timezone": "UTC", "datetime": "2027-01-01T18:00:00+00:00"}'
+
+
+def _answers(ok_for: set[str], text: str = _UTC_NOW):
     def fake_trial(command: list[str], way: str, **_kwargs: Any) -> dict[str, Any]:
         answered = way == "old" or any(name in " ".join(command) for name in ok_for)
         return {
             "way": way,
             "status": "answered" if answered else "refused",
             "tools": ["a", "convert_time", "get_current_time"] if answered else [],
-            "call": {"outcome": "ok", "text": '{"datetime": "x"}', "digest": "d"}
-            if answered
-            else None,
+            "call": {"outcome": "ok", "text": text, "digest": "d"} if answered else None,
             "error": None,
         }
 
@@ -243,6 +244,60 @@ def test_a_control_that_fails_twice_stops_every_other_run(
     monkeypatch.setattr(box, "trial", _answers(set()))
     assert box.main(["--out", str(tmp_path)], run=StandIn()) == 1
     assert [entry["server"] for entry in _summary(tmp_path)] == ["control-time"] * 2
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'missing field "datetime"',
+        '{"datetime":"x"}',
+        '{"timezone": "UTC", "datetime": "2027-01-01T18:00:00"}',
+        '{"timezone": "Asia/Tokyo", "datetime": "2027-01-02T03:00:00+09:00"}',
+        '["datetime"]',
+    ],
+)
+def test_a_control_that_gives_no_utc_time_stops_every_ruling(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}, text))
+    assert box.main(["--out", str(tmp_path)], run=StandIn()) == 1
+    assert [entry["server"] for entry in _summary(tmp_path)] == ["control-time"] * 2
+    assert {entry["result"] for entry in _summary(tmp_path)} == {"could_not_run"}
+
+
+class BadList(StandIn):
+    """Lists profiles badly, from the start or only once a box has been deleted."""
+
+    def __init__(self, record: str, *, after_delete: bool) -> None:
+        super().__init__()
+        self.record, self.after_delete = record, after_delete
+
+    def __call__(self, command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        done = super().__call__(command, **kwargs)
+        broken = not self.after_delete or bool(self.deleted())
+        if command[:3] == ["colima", "list", "--json"] and broken:
+            return subprocess.CompletedProcess(command, 0, stdout=self.record + "\n", stderr="")
+        return done
+
+
+@pytest.mark.parametrize("record", ["null", "[]", "{}", '{"name": null}', '{"name": 7}'])
+def test_a_profile_list_that_cannot_be_read_shows_nothing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    record: str,
+) -> None:
+    monkeypatch.setattr(box, "trial", _answers({"p9-"}))
+    before = BadList(record, after_delete=False)
+    with pytest.raises(ValueError, match="no name"):
+        box.main(["--out", str(tmp_path / "a")], run=before)
+    assert not any(command[:2] == ["colima", "start"] for command in before.commands)
+
+    after = BadList(record, after_delete=True)
+    assert box.main(["--out", str(tmp_path / "b")], run=after) == 1
+    assert "NOT SHOWN DELETED" in capsys.readouterr().out
+    [state] = (tmp_path / "b").glob("*/box.json")
+    assert json.loads(state.read_text())["deleted"] is False
 
 
 def test_a_retried_control_keeps_both_sets_of_evidence(

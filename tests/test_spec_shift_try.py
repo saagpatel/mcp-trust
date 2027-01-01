@@ -28,6 +28,9 @@ root = "argv-folder"
 def say(message):
     print(json.dumps({"jsonrpc": "2.0"} | message), flush=True)
 
+def tool(name):
+    return {"name": name, "inputSchema": {"type": "object"}}
+
 sys.stderr.write("server says why\\n")
 sys.stderr.flush()
 for line in sys.stdin:
@@ -60,7 +63,7 @@ for line in sys.stdin:
     elif method == "tools/list" and new_way and KIND == "empty-name-new":
         say({"id": ident, "result": {"tools": [{"name": ""}]}})
     elif method == "tools/list" and new_way and KIND == "bad-cursor":
-        say({"id": ident, "result": {"tools": [{"name": "read"}], "nextCursor": False}})
+        say({"id": ident, "result": {"tools": [tool("read")], "nextCursor": False}})
     elif method == "initialize":
         if KIND == "no-hello":
             say({"id": ident, "error": {"code": -32600, "message": "no"}})
@@ -78,10 +81,18 @@ for line in sys.stdin:
         say({"id": ident, "error": {"code": -32602, "message": "no envelope"}})
     elif method == "tools/list":
         names = ["read", "late"] if KIND == "late" and greeted else ["read"]
+        listed = [tool(n) for n in names]
+        if KIND == "no-schema" and new_way or KIND == "no-schema-old":
+            listed = [{"name": n} for n in names]
+        elif KIND == "string-schema" and new_way:
+            listed = [{"name": n, "inputSchema": "invalid"} for n in names]
+        elif KIND == "other-schema" and new_way:
+            wants = {"type": "object", "required": ["x"]}
+            listed = [{"name": n, "inputSchema": wants} for n in names]
         if "cursor" not in params:
-            say({"id": ident, "result": {"tools": [{"name": n} for n in names], "nextCursor": "2"}})
+            say({"id": ident, "result": {"tools": listed, "nextCursor": "2"}})
         else:
-            say({"id": ident, "result": {"tools": [{"name": "second-page"}]}})
+            say({"id": ident, "result": {"tools": [tool("second-page")]}})
     elif method == "tools/call":
         block = {"type": "text", "text": root}
         if KIND == "empty-reply" or (KIND == "empty-new" and new_way):
@@ -94,6 +105,8 @@ for line in sys.stdin:
         elif KIND == "envelope":
             extra = {"resultType": "complete", "_meta": {"x": 1}} if new_way else {}
             say({"id": ident, "result": {"content": [block]} | extra})
+        elif KIND == "error-empty" and new_way:
+            say({"id": ident, "result": {"content": [], "isError": True}})
         elif KIND == "half-done" and new_way:
             say({"id": ident, "result": {"content": [block], "resultType": "input_required"}})
         elif KIND.startswith("clock"):
@@ -185,6 +198,12 @@ def _run(
         ("extra-block", "answers_differ"),
         ("envelope", "same"),
         ("half-done", "inconclusive"),
+        ("error-empty", "call_fails"),
+        # A listed tool says what it takes, the same on both ways.
+        ("no-schema", "inconclusive"),
+        ("no-schema-old", "could_not_run"),
+        ("string-schema", "inconclusive"),
+        ("other-schema", "answers_differ"),
         ("clock", "answers_differ"),
         ("string-flag", "inconclusive"),
         ("number-flag", "inconclusive"),
@@ -255,8 +274,8 @@ def test_a_control_must_list_the_tools_it_is_known_by(tmp_path: Path) -> None:
 
 def test_a_call_must_say_what_it_is_known_to_say(tmp_path: Path) -> None:
     _, old, new = _run(tmp_path, "both")
-    assert compare(old, new, must_contain="client-root") == "could_not_run"
-    assert compare(old, new, must_contain="argv-folder") == "same"
+    assert compare(old, new, answer_is=lambda text: text == "client-root") == "could_not_run"
+    assert compare(old, new, answer_is=lambda text: text == "argv-folder") == "same"
 
 
 def test_a_finished_trial_leaves_no_reader_behind(tmp_path: Path) -> None:

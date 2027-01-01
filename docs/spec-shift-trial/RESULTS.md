@@ -36,6 +36,7 @@ the code; the run stops at the import, before reaching it). Its dependency is
 `mcp>=1.23.0`, unbounded, so a fresh install takes 2.x and stops at import.
 
 So the prediction "`same`, provided the install brings `mcp` 2.x" had it backwards: with
-2.x this server does not start, and with 1.x it refuses the new way. It cannot pass as a
-control with any set of parts. A different control is a new decision; the three rulings
-stay untried until one is made. Until then the runner stops at its control, by design.
+2.x this server does not start. It was not run on 1.x. There it is expected to refuse the
+new way, as the homemade server did on 1.29.0 (PREDICTIONS.md), which would not pass a
+control either. A different control is a new decision; the three rulings stay untried
+until one is made. Until then the runner stops at its control, by design.

@@ -23,6 +23,7 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from typing import Any
 
 OLD_VERSION = "2025-11-25"
@@ -317,14 +318,19 @@ def _digests(result: dict[str, Any]) -> tuple[str, str]:
     )
 
 
-def _tool_names(result: dict[str, Any]) -> list[str]:
+def _declared(result: dict[str, Any]) -> list[tuple[str, str]]:
+    """Each listed tool's name and input schema; both are required."""
     tools = result.get("tools")
     if not isinstance(tools, list) or not all(
-        isinstance(tool, dict) and isinstance(tool.get("name"), str) and tool["name"]
+        isinstance(tool, dict)
+        and isinstance(tool.get("name"), str)
+        and tool["name"]
+        and isinstance(tool.get("inputSchema"), dict)
+        and tool["inputSchema"].get("type") == "object"
         for tool in tools
     ):
-        raise MalformedError("tools/list did not return named tools")
-    return [tool["name"] for tool in tools]
+        raise MalformedError("tools/list did not return named tools with an input schema")
+    return [(tool["name"], json.dumps(tool["inputSchema"], sort_keys=True)) for tool in tools]
 
 
 def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]:
@@ -341,17 +347,22 @@ def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]
         reply = session.request("tools/call", params)
         if "error" in reply:
             return call | {"outcome": "error", "error": reply["error"]}
-        if reply["result"].get("resultType", "complete") != "complete":
+        result = reply["result"]
+        if result.get("resultType", "complete") != "complete":
             raise MalformedError("the call did not return a complete result")
-        text = _text_of(reply["result"])
-        # The preview is short; the comparison uses all of the answer.
-        call["text"] = text[:1000]
-        call["digest"], call["steady_digest"] = _digests(reply["result"])
-        failed = reply["result"].get("isError", False)
+        failed = result.get("isError", False)
         if not isinstance(failed, bool):
             raise MalformedError("isError is neither true nor false")
-        if failed:
-            call |= {"outcome": "error", "error": "isError"}
+        content = result.get("content")
+        if failed and isinstance(content, list):
+            # A failure the server states stays one, with or without words.
+            said = [p.get("text") for p in content if isinstance(p, dict)]
+            call["text"] = " ".join(s for s in said if isinstance(s, str))[:1000]
+            return call | {"outcome": "error", "error": "isError"}
+        text = _text_of(result)
+        # The preview is short; the comparison uses all of the answer.
+        call["text"] = text[:1000]
+        call["digest"], call["steady_digest"] = _digests(result)
         return call
     except MalformedError as exc:
         return call | {"outcome": "malformed", "error": str(exc)}
@@ -390,7 +401,7 @@ def _converse(
             raise MalformedError("initialize agreed no protocol version that has a hello")
         session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         session.settle(settle)
-    names: list[str] = []
+    listed: list[tuple[str, str]] = []
     cursor: str | None = None
     for _page in range(20):
         page = {} if cursor is None else {"cursor": cursor}
@@ -398,13 +409,14 @@ def _converse(
         if "error" in reply:
             record.update(status="refused", error=reply["error"])
             return
-        names += _tool_names(reply["result"])
+        listed += _declared(reply["result"])
         cursor = _next_cursor(reply["result"])
         if cursor is None:
             break
     else:
         raise MalformedError("the tool list did not end")
-    record.update(status="answered", tools=sorted(names))
+    schemas = hashlib.sha256(json.dumps(sorted(listed)).encode()).hexdigest()
+    record.update(status="answered", tools=sorted(name for name, _ in listed), schemas=schemas)
     record["call"] = _call(session, call, meta | {"name": call, "arguments": arguments})
 
 
@@ -455,7 +467,7 @@ def compare(
     *,
     text_varies: bool = False,
     expect: frozenset[str] = frozenset(),
-    must_contain: str = "",
+    answer_is: Callable[[str], bool] | None = None,
 ) -> str:
     """One word for the pair. ``text_varies`` lets timestamps differ, nothing else.
 
@@ -469,7 +481,7 @@ def compare(
         or not old["tools"]
         or old_call.get("outcome") != "ok"
         or expect - set(old["tools"])
-        or must_contain not in old_call.get("text", "")
+        or (answer_is is not None and not answer_is(old_call.get("text", "")))
     ):
         return "could_not_run"
     if new["status"] == "refused":
@@ -481,11 +493,13 @@ def compare(
     new_call = new.get("call") or {}
     if new_call.get("outcome") == "error":
         return "call_fails"
-    if new_call.get("outcome") != "ok" or must_contain not in new_call.get("text", ""):
+    if new_call.get("outcome") != "ok" or (
+        answer_is is not None and not answer_is(new_call.get("text", ""))
+    ):
         return "inconclusive"
     mark = "steady_digest" if text_varies else "digest"
     if new_call.get(mark) != old_call.get(mark):
         return "answers_differ"
-    if set(new["tools"]) - set(old["tools"]):
+    if set(new["tools"]) - set(old["tools"]) or new.get("schemas") != old.get("schemas"):
         return "answers_differ"
     return "same"
