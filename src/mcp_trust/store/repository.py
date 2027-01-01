@@ -8,6 +8,7 @@ import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import ValidationError
 
@@ -135,13 +136,23 @@ class ScanRepository:
     """Typed access to the ``scans`` table."""
 
     def __init__(self, conn: sqlite3.Connection) -> None:
-        # Engine names are read as stored bytes and taken to be UTF-8. In a database
-        # stored another way a stand-in's name would not be recognised, so none is read.
-        if str(conn.execute("PRAGMA encoding").fetchone()[0]).upper() != "UTF-8":
-            raise ValueError("the registry database is not stored as UTF-8")
         self._conn = conn
+        # Engine names are read as stored bytes, which are in the database's encoding.
+        self._encoding = str(conn.execute("PRAGMA encoding").fetchone()[0])
         self._conn.create_function("scan_time_key", 1, _scan_time_key, deterministic=True)
-        self._conn.create_function("made_up_engine", 1, is_made_up_engine, deterministic=True)
+        self._conn.create_function("made_up_engine", 1, self._is_made_up, deterministic=True)
+
+    def _name(self, stored: object) -> Any:
+        """A stored engine name as text, or as it is where it is not text."""
+        if isinstance(stored, bytes):
+            try:
+                return stored.decode(self._encoding)
+            except UnicodeDecodeError:
+                return stored
+        return stored
+
+    def _is_made_up(self, stored: object) -> bool:
+        return is_made_up_engine(self._name(stored))
 
     def _columns(self) -> str:
         """Every column this table has, with the engine name as the bytes stored.
@@ -150,9 +161,11 @@ class ScanRepository:
         would fail the whole query. An older database may lack the later columns.
         """
         names = [row[1] for row in self._conn.execute("PRAGMA table_info(scans)")]
+        raw = "CAST(engine_name AS BLOB)"
+        if self._encoding != "UTF-8":  # a blob there is not text in any known encoding
+            raw = f"CASE typeof(engine_name) WHEN 'text' THEN {raw} END"
         return ", ".join(
-            "CAST(engine_name AS BLOB) AS engine_name" if name == "engine_name" else f'"{name}"'
-            for name in names
+            f"{raw} AS engine_name" if name == "engine_name" else f'"{name}"' for name in names
         )
 
     def record(self, scan: ScanRecord, *, commit: bool = True) -> None:
@@ -277,8 +290,7 @@ class ScanRepository:
                 unreadable.add(slug)
         return LatestScanReadback(records=records, unreadable_slugs=frozenset(unreadable))
 
-    @staticmethod
-    def _row_to_scan(row: sqlite3.Row) -> ScanRecord:
+    def _row_to_scan(self, row: sqlite3.Row) -> ScanRecord:
         from pydantic import ValidationError  # noqa: PLC0415
 
         from mcp_trust.core.models import (  # noqa: PLC0415
@@ -332,7 +344,7 @@ class ScanRepository:
         return ScanRecord(
             id=row["id"],
             server_slug=row["server_slug"],
-            engine_name=row["engine_name"],
+            engine_name=self._name(row["engine_name"]),
             engine_version=row["engine_version"],
             grade=TrustGrade(row["grade"]),
             transparency=transparency,

@@ -571,7 +571,7 @@ def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
     if not steps:
         movement = "There are too few observed scans to compare."
     elif skipped == len(steps):
-        movement = "No two of them are on scales that can be compared."
+        movement = "No scan is on a scale that compares with the scan before it."
     elif not changes and not skipped:
         movement = "The grade has not changed across them."
     elif not changes:

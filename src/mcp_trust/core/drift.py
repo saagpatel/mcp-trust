@@ -330,6 +330,9 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift:
             f"{previous.server_slug!r} vs {current.server_slug!r}"
         )
 
+    if is_made_up(previous) != is_made_up(current):
+        raise ValueError("a made-up scan is never compared with an observed one")
+
     surface_comparison, surface_delta = _compare_surfaces(previous.evidence, current.evidence)
 
     previous_danger = grading.danger_score(previous.risk)
@@ -428,11 +431,13 @@ def latest_grade_change(history: Sequence[ScanRecord]) -> GradeChange | None:
     single source of truth. Score-only or transparency-only movement remains
     available to operators, but is never described publicly as a grade change.
     """
-    history = observed(history)  # an invented grade is never a change of grade
+    if history and is_made_up(history[0]):
+        return None  # the current grade is invented: no change leads to it
+    history = observed(history)
     for index in range(len(history) - 1):
         drift = diff_latest(history[index : index + 2])
         if drift is None:
-            continue
+            break  # nothing older is on the current grade's scale
         if drift.previous_grade != drift.current_grade:
             return GradeChange(
                 changed_at=drift.current_scanned_at,

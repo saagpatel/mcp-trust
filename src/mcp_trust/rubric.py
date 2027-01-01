@@ -25,7 +25,8 @@ UNCALIBRATED_REASON = (
     "rubric is recalibrated"
 )
 
-_CLEAN_RELEASE = re.compile(r"(\d+)(?:\.\d+){0,2}")
+# Bounded: a number longer than Python will convert is no release number either.
+_CLEAN_RELEASE = re.compile(r"(\d{1,9})(?:\.\d+){0,2}")
 
 
 def is_uncalibrated_engine(engine_name: object, version: object) -> bool:

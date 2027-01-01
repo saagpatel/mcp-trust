@@ -23,6 +23,7 @@ from mcp_trust.cli.main import app
 from mcp_trust.core.drift import (
     DriftReport,
     corpus_history_totals,
+    diff,
     grade_timeline,
     latest_grade_change,
 )
@@ -450,17 +451,23 @@ def test_an_unreadable_old_name_beside_two_good_scans_stops_nothing(db: str) -> 
 
 
 @pytest.mark.parametrize("encoding", ["UTF-16le", "UTF-16be"])
-def test_a_database_stored_as_utf_16_shows_no_grade(tmp_path: Path, encoding: str) -> None:
+def test_a_database_stored_as_utf_16_still_says_what_is_made_up(
+    tmp_path: Path, encoding: str
+) -> None:
     path = str(tmp_path / "wide.db")
     conn = sqlite3.connect(path)
     conn.execute(f"PRAGMA encoding = '{encoding}'")
     conn.execute("CREATE TABLE marker (x)")
     conn.commit()
     conn.close()
-    for command in (["check", SLUG], ["history", SLUG], ["drift"], ["scan", SLUG, "--made-up"]):
-        result = _run(path, *command)
-        assert result.exit_code == 1, result.output
-        assert "not stored as UTF-8" in result.output and "Grade:" not in result.output
+    assert _run(path, "seed").exit_code == 0
+    assert _run(path, "scan", SLUG, "--made-up").exit_code == 0
+    for command in (["check", SLUG], ["history", SLUG], ["drift", SLUG]):
+        _assert_refused(_run(path, *command))
+    client = TestClient(create_app(conn=connect(path), masked_slugs=set()))
+    assert client.get(f"/servers/{SLUG}").json()["latest_scan"]["notice"] == NOTICE
+    assert NOTICE in client.get(f"/servers/{SLUG}/badge.json").json()["message"]
+    assert client.get("/servers").status_code == 200
 
 
 def test_a_database_without_the_later_columns_is_still_read(db: str) -> None:
@@ -508,7 +515,7 @@ def test_an_older_unreadable_column_stands_in_nobodys_way(db: str) -> None:
 def test_the_page_claims_no_stability_across_scales_it_did_not_compare() -> None:
     card = _record(SLUG, "a", "imported-card", TrustGrade.F, 1)
     real = _record(SLUG, "b", "mcpaudit", TrustGrade.A, 2)
-    assert "No two of them" in _history_intro(grade_timeline([real, card]))
+    assert "No scan is on a scale" in _history_intro(grade_timeline([real, card]))
     again = _record(SLUG, "c", "mcpaudit", TrustGrade.A, 3)
     partly = _history_intro(grade_timeline([again, real, card]))
     assert "where two scans could be compared" in partly and "not compared" in partly
@@ -527,3 +534,45 @@ def test_no_grade_change_is_ever_read_from_made_up_scans() -> None:
     ]
     change = latest_grade_change(mixed)
     assert change is not None and (change.previous_grade, change.current_grade) == ("F", "D")
+
+
+@pytest.mark.parametrize(
+    "newest_first",
+    [
+        # A stand-in after a real change must not carry that change.
+        [("stub", "A"), ("mcpaudit", "F"), ("mcpaudit", "D")],
+        # Nor may a change on another scale be laid on the current grade.
+        [("mcpaudit", "F"), ("imported-card", "B"), ("imported-card", "D")],
+    ],
+)
+def test_no_earlier_change_is_laid_on_a_grade_it_did_not_lead_to(
+    db: str, newest_first: list[tuple[str, str]]
+) -> None:
+    repo = ScanRepository(connect(db))
+    for day, (engine, grade) in zip((3, 2, 1), newest_first, strict=True):
+        repo.record(_record(SLUG, str(day), engine, TrustGrade(grade), day))
+    assert latest_grade_change(repo.history(SLUG)) is None
+    client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
+    assert client.get(f"/servers/{SLUG}").json()["grade_change"] is None
+
+
+def test_a_made_up_scan_is_never_set_against_a_real_one_directly() -> None:
+    real = _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1)
+    stub = _record(SLUG, "b", "stub", TrustGrade.A, 2)
+    for pair in ((real, stub), (stub, real)):
+        with pytest.raises(ValueError, match="never compared"):
+            diff(*pair)
+    assert diff(stub, stub).notice == NOTICE
+
+
+def test_an_endless_version_number_costs_no_other_server_its_result(db: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 2))
+    other = "mcp-reference-time"
+    repo.record(_record(other, "c", "mcpaudit", TrustGrade.A, 1))
+    repo.record(_at("9" * 4301, _record(other, "d", "mcpaudit", TrustGrade.A, 2)))
+    result = _run(db, "drift", "--json")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.output)
+    assert report["compared"] == 1 and other in report["not_compared"]

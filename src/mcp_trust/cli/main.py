@@ -46,11 +46,7 @@ _PLACEHOLDER_BASE_URL = "https://mcp-trust.example"
 def _open_db(db_path: str) -> tuple[sqlite3.Connection, ServerRepository, ScanRepository]:
     conn = connect(db_path)
     init_schema(conn)
-    try:
-        return conn, ServerRepository(conn), ScanRepository(conn)
-    except ValueError as exc:
-        typer.echo(f"Error: {exc}.", err=True)
-        raise typer.Exit(code=1) from exc
+    return conn, ServerRepository(conn), ScanRepository(conn)
 
 
 # ---------------------------------------------------------------------------
