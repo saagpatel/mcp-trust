@@ -530,6 +530,11 @@ def drift(
             typer.echo(f"WARN: skipping {candidate!r}: a stored record is unreadable.", err=True)
             skipped_invalid += 1
             continue
+        if stand_ins and not made_up and slug is not None:
+            _refuse(
+                f"No drift shown: every scan of {candidate!r} is made up; add --made-up to "
+                "see them compared."
+            )
         pair = comparable_pair(records)
         if isinstance(pair, str):
             if len(records) < 2:
@@ -545,11 +550,6 @@ def drift(
         result = diff(*pair)
         if stand_ins:
             if not made_up:
-                if slug is not None:
-                    _refuse(
-                        f"No drift shown: every scan of {candidate!r} is made up; add "
-                        "--made-up to see them compared."
-                    )
                 skipped_made_up += 1
                 continue
             made_up_slugs.add(candidate)

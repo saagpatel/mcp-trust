@@ -40,6 +40,16 @@ def _row_digest(value: object) -> str:
     return hashlib.sha256(text[:1_024].encode("utf-8", errors="replace")).hexdigest()[:12]
 
 
+def _as_text(stored: object, encoding: str) -> Any:
+    """A stored engine name as text, or as it is where it is not text."""
+    if isinstance(stored, bytes):
+        try:
+            return stored.decode(encoding)
+        except UnicodeDecodeError:
+            return stored
+    return stored
+
+
 def _scan_time_key(value: object) -> str:
     """Order instants at microsecond precision; unknown timestamps sort first.
 
@@ -140,19 +150,15 @@ class ScanRepository:
         # Engine names are read as stored bytes, which are in the database's encoding.
         self._encoding = str(conn.execute("PRAGMA encoding").fetchone()[0])
         self._conn.create_function("scan_time_key", 1, _scan_time_key, deterministic=True)
-        self._conn.create_function("made_up_engine", 1, self._is_made_up, deterministic=True)
-
-    def _name(self, stored: object) -> Any:
-        """A stored engine name as text, or as it is where it is not text."""
-        if isinstance(stored, bytes):
-            try:
-                return stored.decode(self._encoding)
-            except UnicodeDecodeError:
-                return stored
-        return stored
-
-    def _is_made_up(self, stored: object) -> bool:
-        return is_made_up_engine(self._name(stored))
+        # The function holds the encoding alone: holding this object would keep the
+        # connection alive through its own function table.
+        encoding = self._encoding
+        self._conn.create_function(
+            "made_up_engine",
+            1,
+            lambda stored: is_made_up_engine(_as_text(stored, encoding)),
+            deterministic=True,
+        )
 
     def _columns(self) -> str:
         """Every column this table has, with the engine name as the bytes stored.
@@ -344,7 +350,7 @@ class ScanRepository:
         return ScanRecord(
             id=row["id"],
             server_slug=row["server_slug"],
-            engine_name=self._name(row["engine_name"]),
+            engine_name=_as_text(row["engine_name"], self._encoding),
             engine_version=row["engine_version"],
             grade=TrustGrade(row["grade"]),
             transparency=transparency,

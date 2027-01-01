@@ -556,13 +556,15 @@ def _made_up_note(made_up: bool) -> str:
     return f'<br><small style="color:#cf222e">{escape(MADE_UP_NOTICE)}</small>'
 
 
-def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
+def _history_intro(timeline: Sequence[HistoryEntry], *, masked: bool = False) -> str:
     """One plain line stating what the record below shows."""
     first = timeline[0].scanned_at.date().isoformat()
     last = timeline[-1].scanned_at.date().isoformat()
     if len(timeline) == 1:
         return f"One scan on record, {first}. There is no earlier scan to compare it against."
 
+    if masked:  # how often a withheld grade changed is part of the grade
+        return f"{len(timeline)} scans on record between {first} and {last}."
     changes = sum(1 for entry in timeline if entry.grade_changed)
     if all(entry.made_up for entry in timeline):
         return f"{len(timeline)} scans on record between {first} and {last}, all {MADE_UP_NOTICE}."
@@ -629,7 +631,7 @@ def _history_section(
         '<div class="card">'
         '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.5rem">Grade history</h2>'
         f'<p style="font-size:0.875rem;color:#24292f;margin-bottom:0.75rem">'
-        f"{escape(_history_intro(timeline))}</p>"
+        f"{escape(_history_intro(timeline, masked=masked))}</p>"
         '<table><thead><tr><th scope="col">Scanned (UTC)</th><th scope="col">Grade</th>'
         '<th scope="col">Engine</th><th scope="col">Attributed cause</th></tr></thead>'
         f"<tbody>{''.join(rows)}</tbody></table>"

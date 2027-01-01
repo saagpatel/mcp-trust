@@ -7,8 +7,10 @@ unless asked, and every output that carries it says so.
 
 from __future__ import annotations
 
+import gc
 import json
 import sqlite3
+import weakref
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -576,3 +578,37 @@ def test_an_endless_version_number_costs_no_other_server_its_result(db: str) -> 
     assert result.exit_code == 0, result.output
     report = json.loads(result.output)
     assert report["compared"] == 1 and other in report["not_compared"]
+
+
+def test_a_masked_history_says_nothing_about_how_the_grade_moved(db: str, tmp_path: Path) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 2))
+    history = grade_timeline(repo.history(SLUG))
+    assert _history_intro(history, masked=True) == (
+        "2 scans on record between 2026-07-01 and 2026-07-02."
+    )
+    pages = {}
+    for name, masked in (("shown", set()), ("masked", {SLUG})):
+        out = tmp_path / name
+        generate_site(connect(db), out, base_url="https://example.test", masked_slugs=masked)
+        pages[name] = (out / "ui" / "methodology" / "index.html").read_text()
+        detail = (out / "ui" / "servers" / SLUG / "index.html").read_text()
+        assert ("changed once" in detail) is (name == "shown")
+    assert pages["shown"] != pages["masked"]
+
+
+def test_engine_names_that_differ_at_all_are_not_compared() -> None:
+    older = _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1)
+    newer = _record(SLUG, "b", " MCPAudit ", TrustGrade.D, 2)
+    assert latest_grade_change([newer, older]) is None
+    assert grade_timeline([newer, older])[1].not_compared
+
+
+def test_a_repository_does_not_keep_its_connection_alive(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    held = weakref.ref(repo)
+    del repo
+    gc.collect()
+    assert held() is None

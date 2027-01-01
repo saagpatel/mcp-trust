@@ -405,7 +405,7 @@ def comparable_pair(history: Sequence[ScanRecord]) -> tuple[ScanRecord, ScanReco
                 f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
                 "is not calibrated for"
             )
-    if current.engine_name.strip().lower() != previous.engine_name.strip().lower():
+    if current.engine_name != previous.engine_name:  # as the attribution reads it
         return f"{previous.engine_name} and {current.engine_name} grade on different scales"
     return previous, current
 
