@@ -549,6 +549,19 @@ def _cause_text(entry: HistoryEntry) -> str:
     return "Cause undetermined; no comparable surface evidence"
 
 
+def _masked_cause_text(entry: HistoryEntry, engine_before: str | None) -> str:
+    """What can be said about a step without saying whether or how the grade moved."""
+    if entry.made_up or entry.not_compared or entry.cause is None:
+        return _cause_text(entry)
+    if entry.surface_comparison is SurfaceComparison.CHANGED:
+        return "Tool surface changed"
+    if entry.engine == engine_before:
+        return "Withheld"
+    if entry.surface_comparison is SurfaceComparison.UNKNOWN:
+        return "Scanner engine changed; surface not comparable"
+    return "Scanner engine changed"
+
+
 def _made_up_note(made_up: bool) -> str:
     """Beside a grade the stand-in engine invented, so a row reads right on its own."""
     if not made_up:
@@ -603,14 +616,19 @@ def _history_section(
         return ""
 
     rows: list[str] = []
+    engine_before: str | None = None
     for entry in timeline:
         if masked:
             grade_cell = '<td class="hist-withheld">withheld</td>'
+            cause = _masked_cause_text(entry, engine_before)
+            quiet = ""
         else:
             made_up = _made_up_note(entry.made_up)
             grade_cell = f"<td>{_grade_pill(str(entry.grade))}{made_up}</td>"
-        cause = _cause_text(entry)
-        quiet = ' class="hist-quiet"' if entry.cause is DriftCause.NO_CHANGE else ""
+            cause = _cause_text(entry)
+            quiet = ' class="hist-quiet"' if entry.cause is DriftCause.NO_CHANGE else ""
+        if not entry.made_up:
+            engine_before = entry.engine
         # Minute precision, not day: the corpus is re-scanned in same-day
         # batches, and a column of repeated dates reads as duplicated rows
         # rather than as the distinct scans they are.
@@ -1598,12 +1616,21 @@ def _grade_movement_sentences(totals: HistoryTotals) -> str:
     first = totals.first_scanned_at.date().isoformat()
     last = totals.last_scanned_at.date().isoformat()
     changes = totals.grade_changes
+    if totals.skipped_pairs and not totals.compared_pairs:
+        return (
+            f"Across {totals.scans} scans of {totals.servers} servers recorded between "
+            f"{first} and {last}, no scan was on a scale that compares with the one before it."
+        )
     noun = "grade change" if changes == 1 else "grade changes"
     counted = "no grade change" if not changes else f"{changes} {noun}"
     sentences = [
         f"Across {totals.scans} scans of {totals.servers} servers recorded between "
         f"{first} and {last}, this registry has recorded {counted}."
     ]
+    if totals.skipped_pairs:
+        sentences.append(
+            f"{totals.skipped_pairs} step(s) on different or uncalibrated scales were not compared."
+        )
 
     with_engine = totals.grade_changes_with_engine_change
     if changes == 1:

@@ -1447,7 +1447,7 @@ def _scan_receipt_payload(
                 caveat
                 for caveat in caveats
                 if isinstance(caveat, str) and not caveat.startswith("Network-off sandboxing")
-            ] + ["Remote transport used the live network; no local process sandbox was applicable."]
+            ] + ([] if is_made_up(scan) else [_REMOTE_TRANSPORT_CAVEAT])
     else:
         payload = build_scan_receipt(server, scan)
     if execution_binding is not None:
@@ -1689,7 +1689,7 @@ def _fresh_result_matches_persisted_scan(
     if not _requires_local_sandbox(server):
         expected_caveats = [
             caveat for caveat in expected_caveats if not caveat.startswith("Network-off sandboxing")
-        ] + [_REMOTE_TRANSPORT_CAVEAT]
+        ] + ([] if is_made_up(scan) else [_REMOTE_TRANSPORT_CAVEAT])
     elif (
         isinstance(sandbox, dict)
         and sandbox.get("MCP_TRUST_SCAN_CREDENTIALS") == "dummy"

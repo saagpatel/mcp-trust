@@ -513,6 +513,7 @@ class HistoryTotals(BaseModel):
     servers: int = 0
     scans: int = 0
     compared_pairs: int = 0
+    skipped_pairs: int = 0  # steps on scales that cannot be compared
     comparable_pairs: int = Field(
         default=0, description="Pairs with declared-surface evidence recorded on both sides."
     )
@@ -540,6 +541,7 @@ def corpus_history_totals(histories: Iterable[Sequence[ScanRecord]]) -> HistoryT
         totals.scans += len(timeline)
         for previous, entry in zip(timeline, timeline[1:], strict=False):
             if entry.not_compared:
+                totals.skipped_pairs += 1
                 continue
             totals.compared_pairs += 1
             if entry.surface_comparison is not SurfaceComparison.UNKNOWN:

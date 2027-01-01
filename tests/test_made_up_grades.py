@@ -19,7 +19,12 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from mcp_trust.api.app import create_app
-from mcp_trust.api.web import _history_intro, render_detail
+from mcp_trust.api.web import (
+    _grade_movement_sentences,
+    _history_intro,
+    _history_section,
+    render_detail,
+)
 from mcp_trust.cli import main as cli
 from mcp_trust.cli.main import app
 from mcp_trust.core.drift import (
@@ -29,7 +34,16 @@ from mcp_trust.core.drift import (
     grade_timeline,
     latest_grade_change,
 )
-from mcp_trust.core.models import RiskSummary, ScanRecord, TransparencyLevel, TrustGrade
+from mcp_trust.core.models import (
+    RiskSummary,
+    ScanRecord,
+    Server,
+    ServerSource,
+    SourceKind,
+    TransparencyLevel,
+    TrustGrade,
+)
+from mcp_trust.refresh import _scan_receipt_payload
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -586,7 +600,7 @@ def test_a_masked_history_says_nothing_about_how_the_grade_moved(db: str, tmp_pa
     repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.D, 2))
     history = grade_timeline(repo.history(SLUG))
     assert _history_intro(history, masked=True) == (
-        "2 scans on record between 2026-07-01 and 2026-07-02."
+        "2 scans on record between 2026-12-01 and 2026-12-02."
     )
     pages = {}
     for name, masked in (("shown", set()), ("masked", {SLUG})):
@@ -612,3 +626,39 @@ def test_a_repository_does_not_keep_its_connection_alive(db: str) -> None:
     del repo
     gc.collect()
     assert held() is None
+
+
+def test_masked_pages_of_a_moved_and_a_steady_grade_read_the_same() -> None:
+    first = _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1)
+    sections = []
+    for grade, composite in ((TrustGrade.F, 1.0), (TrustGrade.D, 9.0)):
+        later = _record(SLUG, "b", "mcpaudit", grade, 2).model_copy(
+            update={"risk": RiskSummary(composite=composite)}
+        )
+        history = grade_timeline([later, first])
+        sections.append(_history_section(history, masked=True, generated_at=None))
+    assert sections[0] == sections[1]
+    assert "No change" not in sections[0] and "hist-quiet" not in sections[0]
+
+
+def test_a_stand_in_receipt_claims_no_network() -> None:
+    server = Server(
+        slug="remote-one",
+        name="remote",
+        added_at=datetime(2026, 12, 1, tzinfo=UTC),
+        source=ServerSource(kind=SourceKind.REMOTE, reference="https://example.test/mcp"),
+    )
+    made = _record("remote-one", "a", "stub", TrustGrade.A, 1)
+    said = _scan_receipt_payload(server, made)["caveats"]
+    assert any(NOTICE in caveat for caveat in said)
+    assert not any("live network" in caveat for caveat in said)
+
+
+def test_the_methodology_claims_no_steadiness_it_did_not_compare() -> None:
+    card = _record(SLUG, "a", "imported-card", TrustGrade.F, 1)
+    real = _record(SLUG, "b", "mcpaudit", TrustGrade.D, 2)
+    said = _grade_movement_sentences(corpus_history_totals([[real, card]]))
+    assert "no scan was on a scale" in said and "no grade change" not in said
+    again = _record(SLUG, "c", "mcpaudit", TrustGrade.D, 3)
+    partly = _grade_movement_sentences(corpus_history_totals([[again, real, card]]))
+    assert "no grade change" in partly and "were not compared" in partly
