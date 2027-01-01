@@ -79,6 +79,11 @@ def matches_audited_source(record: dict[str, Any] | None, source: Any) -> bool:
     return True
 
 
+def with_source_match(row: dict[str, Any], source: Any) -> dict[str, Any]:
+    """*row* for an HTML catalog, marked with whether its ruling applies to *source*."""
+    return row | {"source_matches": matches_audited_source(for_server(row["slug"]), source)}
+
+
 def summary() -> dict[str, Any]:
     """Return catalog-level provenance and counts for the disclosure notice."""
     doc = load()
