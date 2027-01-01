@@ -519,6 +519,11 @@
       "audited_version": "2025.4.25"
     },
     "mcp-archived-sqlite": {
+      "changed": {
+        "date": "2026-08-02",
+        "from": "BREAKS",
+        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {
@@ -573,6 +578,11 @@
       "audited_version": "2026.7.4"
     },
     "mcp-reference-fetch": {
+      "changed": {
+        "date": "2026-08-02",
+        "from": "BREAKS",
+        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {
@@ -621,6 +631,11 @@
       "audited_version": "2026.7.10"
     },
     "mcp-reference-git": {
+      "changed": {
+        "date": "2026-08-02",
+        "from": "BREAKS",
+        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {
@@ -684,6 +699,11 @@
       "audited_version": "2026.7.4"
     },
     "mcp-reference-time": {
+      "changed": {
+        "date": "2026-08-02",
+        "from": "BREAKS",
+        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {

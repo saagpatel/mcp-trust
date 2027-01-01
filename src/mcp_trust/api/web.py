@@ -351,17 +351,49 @@ def _spec_shift_notice(rows: Iterable[dict]) -> str:
     if not exposed:
         return ""
     summary = spec_shift.summary()
+    changed = sum(1 for slug in shown if ruled[slug].get("changed"))
+    corrected = (
+        f" {changed} rulings below have changed since they were first made; see the "
+        '<a href="/ui/corrections">corrections log</a>.'
+        if changed
+        else ""
+    )
     return (
         '<p class="page-subtitle" style="border-left:3px solid #d0d7de;'
         'padding-left:0.75rem;margin-top:-0.75rem">'
         "Danger grades measure capability risk, not conformance with the MCP "
         f"{escape(summary['spec_version'])} specification — a server can be safe "
         "and still break. An independent audit dated "
-        f"{escape(summary['ruled_at'])} found {len(exposed)} of "
+        f"{escape(summary['ruled_at'])}, re-checked "
+        f"{escape(summary['delta_checked_at'] or 'later')}, finds {len(exposed)} of "
         f"{len(shown)} servers below carry spec-shift exposure, and most "
         "fail silently: the capability stops working with no error raised. Open "
-        "a server to see its spec-shift verdict."
+        "a server to see its spec-shift verdict, and whether it was tried or "
+        f"only read.{corrected}"
         "</p>"
+    )
+
+
+def _spec_shift_basis(record: dict[str, Any]) -> str:
+    """What the ruling rests on (reading or a run), and how it has changed."""
+    tried = record.get("tried")
+    if tried:
+        basis = f"Tried in a closed container on {tried['date']}: {tried['summary']}"
+    else:
+        basis = (
+            "This ruling comes from reading the server's code. The server was not "
+            "run under either set of rules."
+        )
+    lines = [basis]
+    changed = record.get("changed")
+    if changed:
+        lines.append(
+            f"Changed on {changed['date']}: this read {changed['from']} when first ruled. "
+            f"{changed['why']}"
+        )
+    return "".join(
+        f'<p style="color:#57606a;font-size:0.85rem;margin:0 0 0.75rem">{escape(line)}</p>'
+        for line in lines
     )
 
 
@@ -455,6 +487,7 @@ def _spec_shift_card(slug: str, *, masked: bool = False, source: Any = None) -> 
         f"against MCP {escape(summary['spec_version'])} · confidence "
         f"{escape(record['confidence'])} · ruled {escape(summary['ruled_at'])}"
         "</span></p>"
+        f"{_spec_shift_basis(record)}"
         "<table><thead><tr><th>Dimension</th><th>Area</th><th>Verdict</th></tr></thead>"
         f"<tbody>{dims}</tbody></table>"
         f"{fixes}"
@@ -1476,9 +1509,11 @@ def render_detail(
     # --- Back link ---
     back = '<p><a href="/">← Back to catalog</a></p>'
 
+    # The operator's mask, not `masked`: that one is false for an entry with no scan.
+    spec_card = _spec_shift_card(server.slug, masked=operator_masked, source=source)
     body = (
         f"<main>{back}<div style='margin-top:1rem'>{hero}</div>"
-        f"{history_section}{floor}{_spec_shift_card(server.slug, masked=masked, source=source)}"
+        f"{history_section}{floor}{spec_card}"
         f"{provenance_card}{badge_box}{findings_section}</main>"
     )
     return _page(f"MCP Trust — {server.name}", body, banner=banner)

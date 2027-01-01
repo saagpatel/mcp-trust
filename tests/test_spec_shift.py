@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,9 +18,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mcp_trust.api.app import create_app
-from mcp_trust.api.web import _spec_shift_card, _spec_shift_notice
+from mcp_trust.api.web import _spec_shift_card, _spec_shift_notice, render_detail
 from mcp_trust.catalog.seed import seed_into
 from mcp_trust.core import spec_shift
+from mcp_trust.core.models import Server, ServerSource
 from mcp_trust.engine.stub import StubEngine
 from mcp_trust.store.db import connect, init_schema
 from mcp_trust.store.repository import ServerRepository
@@ -313,3 +315,52 @@ def test_live_detail_page_still_publishes_for_an_unchanged_catalog(client: TestC
     body = client.get(f"/ui/servers/{BREAKING_SLUG}").text
     assert "BREAKS" in body
     assert "source has changed" not in body
+
+
+# ---------------------------------------------------------------------------
+# What a ruling rests on, and masking on the full detail page
+# ---------------------------------------------------------------------------
+
+FLIPPED = ("mcp-reference-fetch", "mcp-reference-git", "mcp-reference-time", "mcp-archived-sqlite")
+
+
+def test_masked_detail_page_without_a_scan_publishes_no_verdict() -> None:
+    """A masked server that was never scanned lost its mask before the card was
+    drawn, so the page withheld the metadata and published the ruling under it."""
+    record = spec_shift.load()["servers"][BREAKING_SLUG]
+    server = Server(
+        slug=BREAKING_SLUG,
+        name="masked and unscanned",
+        added_at=datetime(2026, 7, 4, tzinfo=UTC),
+        source=ServerSource(**{k: v for k, v in record["audited_source"].items() if v is not None}),
+    )
+    page = render_detail(server, None, base_url="https://example.invalid", masked=True)
+    assert "Withheld while this entry is under review" in page
+    assert "BREAKS" not in page
+    assert "What to change" not in page
+
+
+def test_a_card_says_when_its_ruling_was_only_read() -> None:
+    card = _spec_shift_card(BREAKING_SLUG, source=_audited_source(BREAKING_SLUG))
+    assert "was not run under either set of rules" in card
+
+
+def test_a_card_says_when_its_server_was_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = spec_shift.load()["servers"][BREAKING_SLUG]
+    tried = {"date": "2027-01-02", "summary": "version 1 refused the new way."}
+    monkeypatch.setitem(record, "tried", tried)
+    card = _spec_shift_card(BREAKING_SLUG, source=_audited_source(BREAKING_SLUG))
+    assert "Tried in a closed container on 2027-01-02: version 1 refused" in card
+    assert "was not run" not in card
+
+
+def test_rulings_that_changed_say_so_on_the_card_and_in_the_log() -> None:
+    servers = spec_shift.load()["servers"]
+    assert {slug for slug, record in servers.items() if "changed" in record} == set(FLIPPED)
+    log = json.loads((Path(__file__).parent.parent / "corrections.json").read_text())
+    assert {entry["slug"] for entry in log} == set(FLIPPED)
+    for slug in FLIPPED:
+        card = _spec_shift_card(slug, source=_audited_source(slug))
+        assert "this read BREAKS when first ruled" in card
+    notice = _spec_shift_notice([{"slug": BREAKING_SLUG}, *({"slug": s} for s in FLIPPED)])
+    assert "4 rulings below have changed" in notice
