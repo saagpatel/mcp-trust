@@ -54,7 +54,7 @@
         },
         "@modelcontextprotocol/server-filesystem": {
           "glob": "14.0.6",
-          "minimatch": "11.0.10"
+          "minimatch": "11.0.25"
         },
         "@modelcontextprotocol/server-google-maps": {
           "@modelcontextprotocol/sdk": "1.32.2"
@@ -145,7 +145,7 @@
           "zod": "4.6.7"
         },
         "@nvidia-elements/cli": {
-          "minimatch": "11.0.10"
+          "minimatch": "11.0.25"
         }
       }
     },
