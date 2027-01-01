@@ -15,10 +15,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
+import spec_shift_try  # noqa: E402  # pyright: ignore[reportMissingImports]
 from spec_shift_try import compare, trial  # noqa: E402  # pyright: ignore[reportMissingImports]
 
 _SERVER = """
-import json, sys
+import json, sys, time
 KIND = sys.argv[1]
 greeted = False
 root = "argv-folder"
@@ -26,15 +27,29 @@ root = "argv-folder"
 def say(message):
     print(json.dumps({"jsonrpc": "2.0"} | message), flush=True)
 
+sys.stderr.write("server says why\\n")
+sys.stderr.flush()
 for line in sys.stdin:
     m = json.loads(line)
     method, ident, params = m.get("method"), m.get("id"), m.get("params") or {}
-    if KIND == "dead":
-        sys.exit(1)
+    new_way = "io.modelcontextprotocol/protocolVersion" in params.get("_meta", {})
+    if KIND == "dead" or (KIND == "dies-new" and new_way):
+        sys.exit(3)
+    if KIND == "silent":
+        time.sleep(30)
+    if KIND == "long-line":
+        print("x" * 5000, flush=True)
+        time.sleep(30)
+    if KIND == "flood":
+        while True:
+            print("noise", flush=True)
     if method is None:  # the client's answer to our roots/list
         root = m["result"]["roots"][0]["uri"]
         continue
     if method == "initialize":
+        if KIND == "no-hello":
+            say({"id": ident, "error": {"code": -32600, "message": "no"}})
+            continue
         greeted = True
         say({"id": ident, "result": {"protocolVersion": "2025-11-25", "capabilities": {}}})
     elif method == "notifications/initialized":
@@ -42,7 +57,7 @@ for line in sys.stdin:
             say({"id": "s1", "method": "roots/list"})
     elif KIND == "gated" and not greeted:
         say({"id": ident, "error": {"code": -32602, "message": "before initialization"}})
-    elif not greeted and "io.modelcontextprotocol/protocolVersion" not in params.get("_meta", {}):
+    elif not greeted and not new_way:
         say({"id": ident, "error": {"code": -32602, "message": "no envelope"}})
     elif method == "tools/list":
         names = ["read", "late"] if KIND == "late" and greeted else ["read"]
@@ -51,11 +66,18 @@ for line in sys.stdin:
         else:
             say({"id": ident, "result": {"tools": [{"name": "second-page"}]}})
     elif method == "tools/call":
-        say({"id": ident, "result": {"content": [{"type": "text", "text": root}]}})
+        if KIND == "empty-reply" or (KIND == "empty-new" and new_way):
+            say({"id": ident})
+        elif KIND == "no-content":
+            say({"id": ident, "result": {}})
+        else:
+            say({"id": ident, "result": {"content": [{"type": "text", "text": root}]}})
 """
 
 
-def _run(tmp_path: Path, kind: str) -> tuple[str, dict[str, Any], dict[str, Any]]:
+def _run(
+    tmp_path: Path, kind: str, *, timeout: float = 10
+) -> tuple[str, dict[str, Any], dict[str, Any]]:
     server = tmp_path / "server.py"
     server.write_text(textwrap.dedent(_SERVER))
     command = [sys.executable, str(server), kind]
@@ -66,7 +88,7 @@ def _run(tmp_path: Path, kind: str) -> tuple[str, dict[str, Any], dict[str, Any]
             root="/tmp/client-root",
             call="read",
             arguments={},
-            timeout=10,
+            timeout=timeout,
             settle=0.5,
         )
         for way in ("old", "new")
@@ -82,6 +104,12 @@ def _run(tmp_path: Path, kind: str) -> tuple[str, dict[str, Any], dict[str, Any]
         ("late", "loses_tools"),
         ("roots", "answers_differ"),
         ("dead", "could_not_run"),
+        # Only an answer from the server counts against the new way.
+        ("dies-new", "inconclusive"),
+        ("empty-new", "inconclusive"),
+        # A reply with no result is not a working call, on either path.
+        ("empty-reply", "could_not_run"),
+        ("no-content", "could_not_run"),
     ],
 )
 def test_each_homemade_server_gets_its_verdict(tmp_path: Path, kind: str, verdict: str) -> None:
@@ -99,3 +127,33 @@ def test_roots_reach_the_server_only_the_old_way(tmp_path: Path) -> None:
     _, old, new = _run(tmp_path, "roots")
     assert old["call"]["text"] == "file:///tmp/client-root"
     assert new["call"]["text"] == "argv-folder"
+
+
+@pytest.mark.parametrize(
+    ("kind", "way", "status"),
+    [
+        ("no-hello", "old", "refused"),
+        ("gated", "new", "refused"),
+        ("dead", "old", "no_answer"),
+        ("silent", "new", "no_answer"),
+        ("long-line", "new", "resource_limit"),
+        ("flood", "new", "resource_limit"),
+    ],
+)
+def test_every_ending_keeps_its_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, way: str, status: str
+) -> None:
+    monkeypatch.setattr(spec_shift_try, "MAX_LINE", 1000)
+    _, old, new = _run(tmp_path, kind, timeout=2)
+    record = old if way == "old" else new
+    assert record["status"] == status
+    assert record["frames"] and "sent" in record["frames"][0]
+    assert "server says why" in record["stderr_tail"]
+    assert record["exit_code"] is not None
+    assert len(record["frames"]) <= spec_shift_try.MAX_MESSAGES
+
+
+def test_a_control_must_list_the_tools_it_is_known_by(tmp_path: Path) -> None:
+    _, old, new = _run(tmp_path, "both")
+    assert compare(old, new, expect=frozenset({"read"})) == "same"
+    assert compare(old, new, expect=frozenset({"convert_time"})) == "could_not_run"

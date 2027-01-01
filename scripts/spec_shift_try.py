@@ -5,6 +5,10 @@ Old way: ``initialize`` with client capabilities, ``notifications/initialized``,
 then ``tools/list``. New way: no hello; every request carries the protocol
 version, client info and capabilities in ``params._meta``.
 
+The server is treated as hostile: what it may write is bounded, and every
+record keeps what was sent, what came back and the end of its error output,
+however the trial ends.
+
 This runs whatever command it is given. Give it an isolated command (see
 ``spec_shift_box.py``), never a stranger's server directly. Standard library only.
 """
@@ -14,7 +18,6 @@ from __future__ import annotations
 import json
 import queue
 import subprocess
-import tempfile
 import threading
 import time
 from typing import Any
@@ -31,41 +34,78 @@ CAPABILITIES: dict[str, Any] = {
     "tasks": {"requests": {"sampling": {"createMessage": {}}, "elicitation": {"create": {}}}},
 }
 
+# Budgets for one server process. Far above anything an honest tool list needs.
+MAX_LINE = 1_000_000
+MAX_OUTPUT = 4_000_000
+MAX_MESSAGES = 500
+MAX_SERVER_REQUESTS = 50
+STDERR_TAIL = 4_000
+
 
 class NoAnswerError(Exception):
     """The server exited or did not answer in time."""
 
 
+class LimitError(Exception):
+    """The server wrote more than a trial allows."""
+
+
+class MalformedError(Exception):
+    """The server's answer does not have the shape the protocol requires."""
+
+
 class Session:
-    """One server process, spoken to line by line. Every frame is kept."""
+    """One server process, spoken to line by line."""
 
     def __init__(self, command: list[str], *, root: str, timeout: float) -> None:
         self.root = root
         self.timeout = timeout
         self.frames: list[dict[str, Any]] = []
-        self.stderr = tempfile.TemporaryFile(mode="w+")
         self.process = subprocess.Popen(
-            command,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=self.stderr,
-            text=True,
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
         )
-        self.lines: queue.Queue[str | None] = queue.Queue()
+        self.lines: queue.Queue[bytes | None | LimitError] = queue.Queue(maxsize=32)
+        self._stderr = bytearray()
         self._next_id = 0
+        self._server_requests = 0
+        # Ends a server that stops reading its input, which would block a write.
+        self._watchdog = threading.Timer(timeout * 4, self.process.kill)
+        self._watchdog.daemon = True
+        self._watchdog.start()
+        self._errors = threading.Thread(target=self._read_errors, daemon=True)
+        self._errors.start()
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self) -> None:
-        assert self.process.stdout is not None
-        for line in self.process.stdout:
+        stream = self.process.stdout
+        assert stream is not None
+        total = 0
+        while line := stream.readline(MAX_LINE + 1):
+            total += len(line)
+            if len(line) > MAX_LINE or total > MAX_OUTPUT:
+                self.process.kill()
+                self.lines.put(LimitError("the server wrote more than a trial allows"))
+                return
             self.lines.put(line)
         self.lines.put(None)
 
+    def _read_errors(self) -> None:
+        stream = self.process.stderr
+        assert stream is not None
+        while chunk := stream.read1(4096):  # type: ignore[union-attr]
+            self._stderr += chunk
+            del self._stderr[:-STDERR_TAIL]
+
+    def _keep(self, frame: dict[str, Any]) -> None:
+        if len(self.frames) >= MAX_MESSAGES:
+            raise LimitError("more messages than a trial allows")
+        self.frames.append(frame)
+
     def send(self, message: dict[str, Any]) -> None:
-        self.frames.append({"sent": message})
+        self._keep({"sent": message})
         assert self.process.stdin is not None
         try:
-            self.process.stdin.write(json.dumps(message) + "\n")
+            self.process.stdin.write((json.dumps(message) + "\n").encode())
             self.process.stdin.flush()
         except (BrokenPipeError, OSError) as exc:
             raise NoAnswerError("the server closed its input") from exc
@@ -79,14 +119,17 @@ class Session:
                 break
             if line is None:
                 raise NoAnswerError("the server exited")
+            if isinstance(line, LimitError):
+                raise line
             try:
                 message = json.loads(line)
-            except ValueError:
-                self.frames.append({"received_not_json": line[:500]})
+            except (ValueError, RecursionError):
+                self._keep({"received_not_json": line[:500].decode(errors="replace")})
                 continue
             if not isinstance(message, dict):
+                self._keep({"received_not_an_object": line[:500].decode(errors="replace")})
                 continue
-            self.frames.append({"received": message})
+            self._keep({"received": message})
             if "method" in message and "id" in message:
                 self._answer(message)
                 continue
@@ -94,6 +137,9 @@ class Session:
         return None
 
     def _answer(self, request: dict[str, Any]) -> None:
+        self._server_requests += 1
+        if self._server_requests > MAX_SERVER_REQUESTS:
+            raise LimitError("the server asked more than a trial allows")
         reply: dict[str, Any] = {"jsonrpc": "2.0", "id": request["id"]}
         if request["method"] == "roots/list":
             reply["result"] = {"roots": [{"uri": f"file://{self.root}", "name": "trial"}]}
@@ -104,13 +150,20 @@ class Session:
         self.send(reply)
 
     def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        """The server's ``result`` or ``error`` object for one request, checked."""
         self._next_id += 1
         wanted = self._next_id
         self.send({"jsonrpc": "2.0", "id": wanted, "method": method, "params": params})
         deadline = time.monotonic() + self.timeout
         while (message := self._receive(deadline)) is not None:
-            if message.get("id") == wanted:
-                return message
+            if message.get("id") != wanted:
+                continue
+            parts = [key for key in ("result", "error") if isinstance(message.get(key), dict)]
+            if len(parts) != 1:
+                raise MalformedError(f"the answer to {method} has no single result or error")
+            if parts == ["error"] and not isinstance(message["error"].get("code"), int):
+                raise MalformedError(f"the error for {method} has no code")
+            return {parts[0]: message[parts[0]]}
         raise NoAnswerError(f"no answer to {method} in {self.timeout:.0f} s")
 
     def settle(self, seconds: float) -> None:
@@ -119,8 +172,8 @@ class Session:
         while self._receive(deadline) is not None:
             pass
 
-    def close(self) -> str:
-        """Stop the server and return the end of what it wrote to stderr."""
+    def close(self) -> dict[str, Any]:
+        """Stop the server; return its exit code and the end of its error output."""
         if self.process.stdin is not None:
             try:
                 self.process.stdin.close()
@@ -131,10 +184,93 @@ class Session:
         except subprocess.TimeoutExpired:
             self.process.kill()
             self.process.wait()
-        self.stderr.seek(0)
-        tail = self.stderr.read()[-2000:]
-        self.stderr.close()
-        return tail
+        self._watchdog.cancel()
+        self._errors.join(timeout=5)
+        return {
+            "exit_code": self.process.returncode,
+            "stderr_tail": bytes(self._stderr).decode(errors="replace"),
+        }
+
+
+def _tool_names(result: dict[str, Any]) -> list[str]:
+    tools = result.get("tools")
+    if not isinstance(tools, list) or not all(
+        isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in tools
+    ):
+        raise MalformedError("tools/list did not return named tools")
+    return [tool["name"] for tool in tools]
+
+
+def _call(session: Session, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    """One tool call, as ``ok``, ``error``, ``malformed``, ``no_answer`` or ``limit``."""
+    call: dict[str, Any] = {"name": name, "outcome": "ok", "text": "", "error": None}
+    try:
+        reply = session.request("tools/call", params)
+        if "error" in reply:
+            return call | {"outcome": "error", "error": reply["error"]}
+        content = reply["result"].get("content")
+        if (
+            not isinstance(content, list)
+            or not content
+            or not all(isinstance(part, dict) and "type" in part for part in content)
+        ):
+            raise MalformedError("the call returned no content")
+        call["text"] = " ".join(str(part.get("text", "")) for part in content)[:1000]
+        if reply["result"].get("isError"):
+            call |= {"outcome": "error", "error": "isError"}
+        return call
+    except MalformedError as exc:
+        return call | {"outcome": "malformed", "error": str(exc)}
+    except NoAnswerError as exc:
+        return call | {"outcome": "no_answer", "error": str(exc)}
+    except LimitError as exc:
+        return call | {"outcome": "limit", "error": str(exc)}
+
+
+def _converse(
+    session: Session,
+    record: dict[str, Any],
+    call: str,
+    arguments: dict[str, Any],
+    settle: float,
+) -> None:
+    """Fill in *record*. It is updated in place so nothing gathered can be lost."""
+    meta: dict[str, Any] = {}
+    if record["way"] == "new":
+        meta = {
+            "_meta": {
+                f"{_META}protocolVersion": NEW_VERSION,
+                f"{_META}clientInfo": CLIENT,
+                f"{_META}clientCapabilities": CAPABILITIES,
+            }
+        }
+    else:
+        hello = session.request(
+            "initialize",
+            {"protocolVersion": OLD_VERSION, "capabilities": CAPABILITIES, "clientInfo": CLIENT},
+        )
+        if "error" in hello:
+            record.update(status="refused", error=hello["error"])
+            return
+        if not isinstance(hello["result"].get("protocolVersion"), str):
+            raise MalformedError("initialize returned no protocol version")
+        session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        session.settle(settle)
+    names: list[str] = []
+    cursor: str | None = None
+    for _page in range(20):
+        reply = session.request("tools/list", meta | ({"cursor": cursor} if cursor else {}))
+        if "error" in reply:
+            record.update(status="refused", error=reply["error"])
+            return
+        names += _tool_names(reply["result"])
+        cursor = reply["result"].get("nextCursor")
+        if not cursor:
+            break
+    else:
+        raise MalformedError("the tool list did not end")
+    record.update(status="answered", tools=sorted(names))
+    record["call"] = _call(session, call, meta | {"name": call, "arguments": arguments})
 
 
 def trial(
@@ -150,83 +286,64 @@ def trial(
     """Run one way (``old`` or ``new``) and say what happened.
 
     ``status`` is ``answered`` (tools were listed), ``refused`` (the server
-    returned an error for the hello or the list) or ``no_answer``.
+    returned a protocol error for the hello or the list), ``no_answer``,
+    ``malformed`` or ``resource_limit``.
     """
-    meta: dict[str, Any] = {}
-    if way == "new":
-        meta = {
-            "_meta": {
-                f"{_META}protocolVersion": NEW_VERSION,
-                f"{_META}clientInfo": CLIENT,
-                f"{_META}clientCapabilities": CAPABILITIES,
-            }
-        }
-    record: dict[str, Any] = {"way": way, "tools": [], "call": None, "error": None}
+    record: dict[str, Any] = {
+        "way": way,
+        "status": "no_answer",
+        "tools": [],
+        "call": None,
+        "error": None,
+    }
     session = Session(command, root=root, timeout=timeout)
     try:
-        if way == "old":
-            hello = session.request(
-                "initialize",
-                {
-                    "protocolVersion": OLD_VERSION,
-                    "capabilities": CAPABILITIES,
-                    "clientInfo": CLIENT,
-                },
-            )
-            if "error" in hello:
-                return record | {"status": "refused", "error": hello["error"]}
-            session.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            session.settle(settle)
-        names: list[str] = []
-        cursor: str | None = None
-        for _page in range(20):
-            reply = session.request("tools/list", meta | ({"cursor": cursor} if cursor else {}))
-            if "error" in reply:
-                return record | {"status": "refused", "error": reply["error"]}
-            names += [tool["name"] for tool in reply["result"]["tools"]]
-            cursor = reply["result"].get("nextCursor")
-            if not cursor:
-                break
-        else:
-            return record | {"status": "no_answer", "error": "tool list did not end"}
-        record |= {"status": "answered", "tools": sorted(names)}
-        reply = session.request("tools/call", meta | {"name": call, "arguments": arguments})
-        result = reply.get("result", {})
-        record["call"] = {
-            "name": call,
-            "ok": "error" not in reply and not result.get("isError", False),
-            "text": " ".join(
-                part.get("text", "") for part in result.get("content", []) if isinstance(part, dict)
-            )[:1000],
-            "error": reply.get("error"),
-        }
-        return record
-    except (NoAnswerError, KeyError, TypeError) as exc:
-        if record.get("status") == "answered":
-            record["call"] = {"name": call, "ok": False, "text": "", "error": str(exc)}
-            return record
-        return record | {"status": "no_answer", "error": str(exc)}
+        _converse(session, record, call, arguments, settle)
+    except NoAnswerError as exc:
+        record.update(status="no_answer", error=str(exc))
+    except MalformedError as exc:
+        record.update(status="malformed", error=str(exc))
+    except LimitError as exc:
+        record.update(status="resource_limit", error=str(exc))
     finally:
-        record["stderr_tail"] = session.close()
+        record.update(session.close())
         record["frames"] = session.frames
+    return record
 
 
-def compare(old: dict[str, Any], new: dict[str, Any], *, text_varies: bool = False) -> str:
+def compare(
+    old: dict[str, Any],
+    new: dict[str, Any],
+    *,
+    text_varies: bool = False,
+    expect: frozenset[str] = frozenset(),
+) -> str:
     """One word for the pair.
 
-    A server that does not answer the old way tells us nothing, so it is never
-    a pass: ``could_not_run``.
+    A server that does not work the old way tells us nothing (``could_not_run``).
+    Only a protocol answer counts against the new way; silence, a crash or a
+    garbled reply is ``inconclusive``.
     """
-    if old["status"] != "answered" or not old["tools"] or not (old["call"] or {}).get("ok"):
+    old_call = old.get("call") or {}
+    if (
+        old["status"] != "answered"
+        or not old["tools"]
+        or old_call.get("outcome") != "ok"
+        or expect - set(old["tools"])
+    ):
         return "could_not_run"
-    if new["status"] != "answered":
+    if new["status"] == "refused":
         return "refuses_new_way"
+    if new["status"] != "answered":
+        return "inconclusive"
     if set(old["tools"]) - set(new["tools"]):
         return "loses_tools"
-    new_call = new["call"] or {}
-    if not new_call.get("ok"):
+    new_call = new.get("call") or {}
+    if new_call.get("outcome") == "error":
         return "call_fails"
-    if not text_varies and new_call.get("text") != old["call"].get("text"):
+    if new_call.get("outcome") != "ok":
+        return "inconclusive"
+    if not text_varies and new_call.get("text") != old_call.get("text"):
         return "answers_differ"
     if set(new["tools"]) - set(old["tools"]):
         return "answers_differ"
