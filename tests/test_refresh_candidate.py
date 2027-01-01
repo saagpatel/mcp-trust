@@ -2811,7 +2811,9 @@ def test_candidate_reuses_grade_drift_attribution(tmp_path: Path, engine: str) -
 
     if engine == "stub":  # a made-up current scan is compared with nothing
         assert result["drift"] is None
+        assert result["notice"] == "made up, for trying out only"
         return
+    assert "notice" not in result
     assert result["drift"]["cause"] == "engine-changed"
     assert result["drift"]["surface_comparison"] == "unchanged"
     assert "engine change" in result["drift"]["summary"]

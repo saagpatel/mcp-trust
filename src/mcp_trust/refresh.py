@@ -33,7 +33,7 @@ from mcp_trust.core.governance import (
     assess_scan_freshness,
 )
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
-from mcp_trust.core.provenance import is_made_up, observed
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up, is_made_up_engine, observed
 from mcp_trust.engine.base import EngineResult, ScanError, ScanTimeoutError
 from mcp_trust.engine.mcpaudit import (
     MCPAuditEngine,
@@ -1447,7 +1447,7 @@ def _scan_receipt_payload(
                 caveat
                 for caveat in caveats
                 if isinstance(caveat, str) and not caveat.startswith("Network-off sandboxing")
-            ] + ["Remote transport used the live network; no local process sandbox was applicable."]
+            ] + ([] if is_made_up(scan) else [_REMOTE_TRANSPORT_CAVEAT])
     else:
         payload = build_scan_receipt(server, scan)
     if execution_binding is not None:
@@ -1689,7 +1689,7 @@ def _fresh_result_matches_persisted_scan(
     if not _requires_local_sandbox(server):
         expected_caveats = [
             caveat for caveat in expected_caveats if not caveat.startswith("Network-off sandboxing")
-        ] + [_REMOTE_TRANSPORT_CAVEAT]
+        ] + ([] if is_made_up(scan) else [_REMOTE_TRANSPORT_CAVEAT])
     elif (
         isinstance(sandbox, dict)
         and sandbox.get("MCP_TRUST_SCAN_CREDENTIALS") == "dummy"
@@ -2493,6 +2493,7 @@ def create_refresh_candidate(
                                 "reviewable-redacted" if masked else "not_applicable"
                             ),
                             "drift": _drift_payload(drift),
+                            **({"notice": MADE_UP_NOTICE} if is_made_up(scan) else {}),
                         }
                     )
                 except ScanTimeoutError as exc:
@@ -3300,7 +3301,13 @@ def verify_refresh_candidate(
             errors.append("successful_scan_schema_invalid:invalid")
             continue
         expected_result_keys = _SUCCESS_RESULT_KEYS_V1 if legacy_schema else _SUCCESS_RESULT_KEYS
-        if set(result) != expected_result_keys:
+        # A stand-in result says so; an older layout may lack the words.
+        says = is_made_up_engine(result.get("engine_name")) and (
+            not legacy_schema or "notice" in result
+        )
+        if set(result) != expected_result_keys | ({"notice"} if says else set()) or result.get(
+            "notice"
+        ) not in (None, MADE_UP_NOTICE):
             errors.append(
                 f"successful_scan_schema_invalid:{_safe_error_label(result.get('server_slug'))}"
             )

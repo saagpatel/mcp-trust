@@ -509,7 +509,6 @@ def drift(
     skipped_single_scan = 0
     skipped_invalid = 0
     skipped_made_up = 0
-    made_up_slugs: set[str] = set()
     not_compared: dict[str, str] = {}
     for candidate in slugs:
         try:
@@ -555,8 +554,6 @@ def drift(
             if not made_up:
                 skipped_made_up += 1
                 continue
-            made_up_slugs.add(candidate)
-            result = result.model_copy(update={"notice": MADE_UP_NOTICE})
         drifts.append(result)
 
     if skipped_made_up and not drifts and not not_compared:
@@ -573,7 +570,6 @@ def drift(
         drifts=drifts,
         skipped_made_up=skipped_made_up,
         not_compared=not_compared,
-        notice=MADE_UP_NOTICE if made_up_slugs else None,
     )
 
     if json_out:
@@ -582,8 +578,8 @@ def drift(
 
     changed = [d for d in report.drifts if d.cause != DriftCause.NO_CHANGE]
     invalid_note = f", {skipped_invalid} unreadable" if skipped_invalid else ""
-    mark = f"{MADE_UP_NOTICE} | " if made_up_slugs else ""
-    if made_up_slugs:
+    mark = f"{MADE_UP_NOTICE} | " if report.notice else ""
+    if report.notice:
         typer.echo(f"{MADE_UP_NOTICE}: rows marked this way compare invented scans")
     typer.echo(
         f"{mark}Compared {report.compared} server(s) "
@@ -593,7 +589,7 @@ def drift(
     for server, why in not_compared.items():
         typer.echo(f"  {server}  not compared: {why}")
     for d in report.drifts if slug is not None else changed:
-        row_mark = f"{MADE_UP_NOTICE} | " if d.server_slug in made_up_slugs else ""
+        row_mark = f"{MADE_UP_NOTICE} | " if d.notice else ""
         typer.echo(
             f"  {row_mark}{d.server_slug}  [{d.cause}]  "
             f"(latest scan {d.current_scanned_at.date().isoformat()})  {d.summary}"

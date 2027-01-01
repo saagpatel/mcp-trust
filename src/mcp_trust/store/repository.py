@@ -21,6 +21,21 @@ _MAX_STORED_FINDINGS = 1_024
 _MAX_STORED_TOOLS = 2_048
 
 _IS_MADE_UP = "made_up_engine(CAST(engine_name AS BLOB))"
+# What a record is built from. Nothing a table calls its columns goes into SQL.
+_SCAN_COLUMNS = (
+    "id",
+    "server_slug",
+    "engine_name",
+    "engine_version",
+    "grade",
+    "transparency",
+    "risk_json",
+    "findings_json",
+    "evidence_json",
+    "scanned_at",
+    "sandbox_image",
+    "report_ref",
+)
 # Public names for writers that must check admission before persisting.
 MAX_STORED_JSON_BYTES = _MAX_STORED_JSON_BYTES
 MAX_STORED_FINDINGS = _MAX_STORED_FINDINGS
@@ -161,17 +176,19 @@ class ScanRepository:
         )
 
     def _columns(self) -> str:
-        """Every column this table has, with the engine name as the bytes stored.
+        """The record's columns, with the engine name as the bytes stored.
 
         SQLite cannot hand over text that is not valid UTF-8, and one such name
         would fail the whole query. An older database may lack the later columns.
         """
-        names = [row[1] for row in self._conn.execute("PRAGMA table_info(scans)")]
+        held = {str(row[1]).lower() for row in self._conn.execute("PRAGMA table_info(scans)")}
         raw = "CAST(engine_name AS BLOB)"
         if self._encoding != "UTF-8":  # a blob there is not text in any known encoding
             raw = f"CASE typeof(engine_name) WHEN 'text' THEN {raw} END"
         return ", ".join(
-            f"{raw} AS engine_name" if name == "engine_name" else f'"{name}"' for name in names
+            f"{raw} AS engine_name" if name == "engine_name" else name
+            for name in _SCAN_COLUMNS
+            if name in held
         )
 
     def record(self, scan: ScanRecord, *, commit: bool = True) -> None:

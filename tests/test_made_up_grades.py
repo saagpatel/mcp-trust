@@ -23,6 +23,7 @@ from mcp_trust.api.web import render_detail
 from mcp_trust.cli import main as cli
 from mcp_trust.cli.main import app
 from mcp_trust.core.drift import (
+    DriftCause,
     DriftReport,
     ScanDrift,
     corpus_history_totals,
@@ -30,7 +31,16 @@ from mcp_trust.core.drift import (
     grade_timeline,
     latest_grade_change,
 )
-from mcp_trust.core.models import RiskSummary, ScanRecord, TransparencyLevel, TrustGrade
+from mcp_trust.core.models import (
+    RiskSummary,
+    ScanRecord,
+    Server,
+    ServerSource,
+    SourceKind,
+    TransparencyLevel,
+    TrustGrade,
+)
+from mcp_trust.refresh import _scan_receipt_payload
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -563,3 +573,48 @@ def test_spellings_of_one_engine_name_are_one_scale() -> None:
     result = diff(older, newer)
     assert isinstance(result, ScanDrift) and not result.engine_changed
     assert result.current_engine.startswith(" MCPAudit ")  # shown as stored
+
+
+def test_a_column_with_a_quotation_mark_breaks_no_read(db: str) -> None:
+    conn = connect(db)
+    repo = ScanRepository(conn)
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    with conn:
+        conn.execute('ALTER TABLE scans ADD COLUMN "odd""name" TEXT')
+    assert [scan.id for scan in repo.history(SLUG)] == ["a"]
+    assert [scan.id for scan in repo.newest_two(SLUG)] == ["a"]
+    assert repo.latest(SLUG) is not None and SLUG in repo.latest_all()
+
+
+def test_a_comparison_of_made_up_scans_says_so_itself() -> None:
+    older = _record(SLUG, "a", "stub", TrustGrade.F, 1)
+    result = diff(older, _record(SLUG, "b", "stub", TrustGrade.A, 2))
+    assert isinstance(result, ScanDrift) and result.notice == NOTICE
+    report = DriftReport(
+        generated_at=datetime(2026, 12, 3, tzinfo=UTC),
+        compared=1,
+        skipped_single_scan=0,
+        drifts=[result],
+    )
+    assert report.notice == NOTICE
+
+
+def test_engine_versions_are_compared_in_the_same_form_as_names() -> None:
+    older = _at("v1", _record(SLUG, "a", "imported-card", TrustGrade.F, 1))
+    newer = _at(" V1 ", _record(SLUG, "b", "Imported-Card", TrustGrade.D, 2))
+    result = diff(older, newer)
+    assert isinstance(result, ScanDrift) and not result.engine_changed
+    assert result.cause is not DriftCause.ENGINE_CHANGED
+    assert corpus_history_totals([[newer, older]]).grade_changes_with_engine_change == 0
+
+
+def test_a_stand_in_receipt_claims_no_network() -> None:
+    server = Server(
+        slug="remote-one",
+        name="remote",
+        added_at=datetime(2026, 12, 1, tzinfo=UTC),
+        source=ServerSource(kind=SourceKind.REMOTE, reference="https://example.test/mcp"),
+    )
+    said = _scan_receipt_payload(server, _record("remote-one", "a", "stub", TrustGrade.A, 1))
+    assert any(NOTICE in caveat for caveat in said["caveats"])
+    assert not any("live network" in caveat for caveat in said["caveats"])

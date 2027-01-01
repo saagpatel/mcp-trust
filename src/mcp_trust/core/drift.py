@@ -39,7 +39,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import Any, Self
 
 from pydantic import (
     BaseModel,
@@ -47,6 +47,7 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     computed_field,
     model_serializer,
+    model_validator,
 )
 
 from mcp_trust.core import grading
@@ -56,7 +57,7 @@ from mcp_trust.core.models import (
     TransparencyLevel,
     TrustGrade,
 )
-from mcp_trust.core.provenance import engine_key, is_made_up, observed
+from mcp_trust.core.provenance import MADE_UP_NOTICE, engine_key, is_made_up, observed
 from mcp_trust.rubric import is_uncalibrated_engine
 
 # Float tolerance for "did a 0-10 score move": far below any engine-meaningful
@@ -198,6 +199,12 @@ class DriftReport(BaseModel):
         default_factory=dict,
         description="Servers whose two latest scans are on scales that cannot be compared.",
     )
+
+    @model_validator(mode="after")
+    def _say_what_its_entries_say(self) -> Self:
+        if any(entry.notice for entry in self.drifts):
+            self.notice = MADE_UP_NOTICE
+        return self
 
     @model_serializer(mode="wrap")
     def _leave_out_unset_notice(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -355,7 +362,7 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift | str:
         for dim in grading.DANGER_DIMENSIONS
     }
 
-    engine_changed = previous.engine_version != current.engine_version
+    engine_changed = engine_key(previous.engine_version) != engine_key(current.engine_version)
     moved = (
         previous.grade != current.grade
         or previous.transparency != current.transparency
@@ -392,6 +399,7 @@ def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift | str:
         surface_comparison=surface_comparison,
         surface_delta=surface_delta,
         cause=cause,
+        notice=MADE_UP_NOTICE if is_made_up(current) else None,
     )
 
 
