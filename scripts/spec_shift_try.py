@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import queue
 import subprocess
 import threading
@@ -60,6 +61,13 @@ def _no_constant(name: str) -> Any:
     raise MalformedError(f"{name} is not JSON")
 
 
+def _finite(text: str) -> float:
+    number = float(text)
+    if not math.isfinite(number):  # 1e999 parses to infinity, which is not JSON
+        raise MalformedError(f"{text[:40]} is not a number JSON can carry")
+    return number
+
+
 def _too_deep(value: Any) -> bool:
     """Walked without recursion: the value is the server's to choose."""
     stack = [(value, 1)]
@@ -86,6 +94,7 @@ class Session:
         )
         self.lines: queue.Queue[bytes | None | LimitError] = queue.Queue(maxsize=32)
         self._stderr = bytearray()
+        self.flooded = False  # wrote more error output than a trial allows
         self._next_id = 0
         self._server_requests = 0
         # Ends a server that stops reading its input, which would block a write.
@@ -125,7 +134,12 @@ class Session:
     def _read_errors(self) -> None:
         stream = self.process.stderr
         assert stream is not None
+        total = 0
         while chunk := stream.read1(4096):  # type: ignore[union-attr]
+            total += len(chunk)
+            if total > MAX_OUTPUT and not self.flooded:
+                self.flooded = True
+                self.process.kill()
             self._stderr += chunk
             del self._stderr[:-STDERR_TAIL]
 
@@ -155,7 +169,7 @@ class Session:
             if isinstance(line, LimitError):
                 raise line
             try:
-                message = json.loads(line, parse_constant=_no_constant)
+                message = json.loads(line, parse_constant=_no_constant, parse_float=_finite)
             except RecursionError as exc:
                 raise LimitError("a message is nested more deeply than a trial allows") from exc
             except ValueError:
@@ -248,6 +262,16 @@ def _next_cursor(result: dict[str, Any]) -> str | None:
     return cursor
 
 
+# The required fields of each content block the protocol defines.
+_BLOCK_FIELDS: dict[str, tuple[tuple[str, type], ...]] = {
+    "text": (("text", str),),
+    "image": (("data", str), ("mimeType", str)),
+    "audio": (("data", str), ("mimeType", str)),
+    "resource_link": (("uri", str), ("name", str)),
+    "resource": (("resource", dict),),
+}
+
+
 def _text_of(result: dict[str, Any]) -> str:
     """All the text of a tool result; every block must be what it says it is."""
     content = result.get("content")
@@ -255,11 +279,11 @@ def _text_of(result: dict[str, Any]) -> str:
         raise MalformedError("the call returned no content")
     texts: list[str] = []
     for part in content:
-        if not isinstance(part, dict) or not isinstance(part.get("type"), str):
-            raise MalformedError("the call returned a block with no type")
+        if not isinstance(part, dict) or part.get("type") not in _BLOCK_FIELDS:
+            raise MalformedError("the call returned a block of no known type")
+        if not all(isinstance(part.get(key), kind) for key, kind in _BLOCK_FIELDS[part["type"]]):
+            raise MalformedError(f"the call returned a malformed {part['type']} block")
         if part["type"] == "text":
-            if not isinstance(part.get("text"), str):
-                raise MalformedError("the call returned a text block with no text")
             texts.append(part["text"])
     if not "".join(texts).strip():
         raise MalformedError("the call returned no text")
@@ -269,7 +293,8 @@ def _text_of(result: dict[str, Any]) -> str:
 def _tool_names(result: dict[str, Any]) -> list[str]:
     tools = result.get("tools")
     if not isinstance(tools, list) or not all(
-        isinstance(tool, dict) and isinstance(tool.get("name"), str) for tool in tools
+        isinstance(tool, dict) and isinstance(tool.get("name"), str) and tool["name"]
+        for tool in tools
     ):
         raise MalformedError("tools/list did not return named tools")
     return [tool["name"] for tool in tools]
@@ -388,6 +413,9 @@ def trial(
     finally:
         record.update(session.close())
         record["frames"] = session.frames
+    # Read after close, when all of it has been counted: a good answer does not excuse it.
+    if session.flooded:
+        record.update(status="resource_limit", error="the server wrote too much error output")
     return record
 
 

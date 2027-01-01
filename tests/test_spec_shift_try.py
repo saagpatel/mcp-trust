@@ -44,6 +44,9 @@ for line in sys.stdin:
     if KIND == "nested":
         deep = "[" * 200 + "]" * 200
         print('{"jsonrpc":"2.0","method":"x","params":%s}' % deep, flush=True)
+    if KIND == "error-flood" and new_way:
+        sys.stderr.write("x" * 60_000)
+        sys.stderr.flush()
     if KIND == "flood":
         while True:
             print("noise", flush=True)
@@ -54,6 +57,8 @@ for line in sys.stdin:
         say({"id": ident, "error": {"code": -32602}})
     elif method == "tools/list" and new_way and KIND == "no-version":
         print(json.dumps({"id": ident, "result": {"tools": []}}), flush=True)
+    elif method == "tools/list" and new_way and KIND == "empty-name-new":
+        say({"id": ident, "result": {"tools": [{"name": ""}]}})
     elif method == "tools/list" and new_way and KIND == "bad-cursor":
         say({"id": ident, "result": {"tools": [{"name": "read"}], "nextCursor": False}})
     elif method == "initialize":
@@ -88,6 +93,13 @@ for line in sys.stdin:
             say({"id": ident, "result": {"content": [block], "isError": flag}})
         elif KIND == "not-a-number" and new_way:
             print('{"jsonrpc":"2.0","id":%d,"result":{"n":NaN,"content":[]}}' % ident, flush=True)
+        elif KIND == "empty-name-new" and new_way:
+            say({"id": ident, "result": {"content": [{"type": "text", "text": root}]}})
+        elif KIND == "bad-image-new" and new_way:
+            blocks = [{"type": "text", "text": root}, {"type": "image"}]
+            say({"id": ident, "result": {"content": blocks}})
+        elif KIND == "huge-number" and new_way:
+            print('{"jsonrpc":"2.0","id":%d,"result":{"n":1e999}}' % ident, flush=True)
         elif KIND == "long-text":
             long = "a" * 1000 + str(new_way)
             say({"id": ident, "result": {"content": [{"type": "text", "text": long}]}})
@@ -140,6 +152,9 @@ def _run(
         ("number-flag", "inconclusive"),
         ("not-a-number", "inconclusive"),
         ("nested", "could_not_run"),
+        ("empty-name-new", "inconclusive"),
+        ("bad-image-new", "inconclusive"),
+        ("huge-number", "inconclusive"),
     ],
 )
 def test_each_homemade_server_gets_its_verdict(tmp_path: Path, kind: str, verdict: str) -> None:
@@ -200,3 +215,12 @@ def test_a_finished_trial_leaves_no_reader_behind(tmp_path: Path) -> None:
     for _ in range(3):
         _run(tmp_path, "flood", timeout=2)
     assert threading.active_count() <= before
+
+
+def test_too_much_error_output_spoils_a_good_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(spec_shift_try, "MAX_OUTPUT", 20_000)
+    verdict, old, new = _run(tmp_path, "error-flood")
+    assert old["status"] == "answered"
+    assert new["status"] == "resource_limit" and verdict == "inconclusive"

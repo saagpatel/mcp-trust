@@ -262,3 +262,36 @@ def test_a_later_failure_keeps_what_was_already_tried(
     results = {entry["server"]: entry["result"] for entry in _summary(tmp_path)}
     assert results["everything"] == results["filesystem"] == "could_not_run"
     assert results["control-time"] == results["basic-memory"] == "same"
+
+
+def _python(code: str) -> list[str]:
+    return [sys.executable, "-c", code]
+
+
+def test_captured_output_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(box, "MAX_STDOUT", 10_000)
+    monkeypatch.setattr(box, "STDERR_TAIL", 100)
+    loud = box.bounded_run(_python("while True: print('x' * 1000)"), timeout=30)
+    assert loud.returncode != 0 and len(loud.stdout) <= 10_000
+    assert "output limit" in loud.stderr
+    noisy = box.bounded_run(
+        _python("import sys; sys.stderr.write('y' * 100_000); print('ok')"), timeout=30
+    )
+    assert (noisy.returncode, noisy.stdout.strip(), len(noisy.stderr)) == (0, "ok", 100)
+    with pytest.raises(subprocess.TimeoutExpired):
+        box.bounded_run(_python("import time; time.sleep(30)"), timeout=1)
+
+
+def test_the_inventory_uses_no_tool_a_package_can_replace() -> None:
+    for server in (box.CONTROL, *box.SERVERS):
+        assert box.parts_command(server)[0].startswith("/usr/local/bin/")
+    assert "--log-driver" in box.ISOLATION
+
+
+def test_the_python_inventory_lists_this_environment() -> None:
+    """The listing line itself, run with this interpreter."""
+    code = box.parts_command(box.CONTROL)[-1]
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", code], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr

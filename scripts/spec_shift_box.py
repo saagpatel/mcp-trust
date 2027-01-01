@@ -12,6 +12,10 @@ is shared with other profiles and is left where it is.
 This downloads and runs other people's packages. Run it only when the operator
 has said so. Each run writes a folder of its own under ``--out``.
 
+As of 2027-01-01 the control cannot pass (docs/spec-shift-trial/RESULTS.md), so
+this runner stops before any ruling is tried. Choosing another control is the
+operator's decision.
+
     python3 scripts/spec_shift_box.py --out /some/private/folder
     python3 scripts/spec_shift_box.py --out /some/folder --only basic-memory --as-of 2026-07-18
 """
@@ -26,6 +30,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -40,7 +45,7 @@ NODE = "node@sha256:3638d9a6fe4030bd716be989438248074489337ba3275657f93595428be4
 PYTHON = "python@sha256:2e32f7d302adc1c37428355c1e646897c0c53f4fd60b6a551245fb90ee129f91"
 ISOLATION = (
     "--network none --read-only --cap-drop ALL --security-opt no-new-privileges "
-    "--pids-limit 256 --memory 1g --cpus 1 --user 65534:65534 "
+    "--pids-limit 256 --memory 1g --cpus 1 --user 65534:65534 --log-driver none "
     "--tmpfs /tmp:rw,mode=1777,size=256m --env HOME=/tmp --workdir /tmp"
 ).split()
 START_FLAGS = (
@@ -105,6 +110,57 @@ SERVERS = (
 Run = Callable[..., "subprocess.CompletedProcess[str]"]
 
 
+# What one command may hand back to this Mac: package code can influence some of it.
+MAX_STDOUT = 4_000_000
+STDERR_TAIL = 64_000
+
+
+def bounded_run(
+    command: list[str], *, timeout: float, capture_output: bool = True, text: bool = True
+) -> subprocess.CompletedProcess[str]:
+    """``subprocess.run`` for captured text, holding a bounded amount in memory.
+
+    Too much standard output kills the command and fails it. Only the end of the
+    error output is kept.
+    """
+    del capture_output, text  # always both; the names match subprocess.run
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, err = bytearray(), bytearray()
+    over = threading.Event()
+
+    def read_out() -> None:
+        assert process.stdout is not None
+        while chunk := process.stdout.read1(65536):  # type: ignore[union-attr]
+            if len(out) + len(chunk) > MAX_STDOUT:
+                over.set()
+                process.kill()
+                return
+            out.extend(chunk)
+
+    def read_err() -> None:
+        assert process.stderr is not None
+        while chunk := process.stderr.read1(65536):  # type: ignore[union-attr]
+            err.extend(chunk)
+            del err[:-STDERR_TAIL]
+
+    readers = [threading.Thread(target=f, daemon=True) for f in (read_out, read_err)]
+    for reader in readers:
+        reader.start()
+    try:
+        process.wait(timeout=timeout)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        for reader in readers:
+            reader.join(timeout=10)
+    code, said = process.returncode, err.decode(errors="replace")
+    if over.is_set():
+        code, said = 1, said + "\noutput limit: more than a run may hand back"
+    return subprocess.CompletedProcess(command, code, out.decode(errors="replace"), said)
+
+
 def day(text: str) -> str:
     """A date as ``YYYY-MM-DD`` and nothing else: it goes into a build command."""
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text):
@@ -139,9 +195,17 @@ def dockerfile(server: Server, as_of: str | None) -> str:
 
 
 def parts_command(server: Server) -> list[str]:
+    """List what was installed, by absolute path: PATH starts with package files."""
     if server.kind == "npm":
-        return ["npm", "ls", "--all", "--json", "--prefix", "/opt/p"]
-    return ["uv", "pip", "freeze", "--system"]
+        npm = "/usr/local/lib/node_modules/npm/bin/npm-cli.js"
+        return ["/usr/local/bin/node", npm, "ls", "--all", "--json", "--prefix", "/opt/p"]
+    # -I -S: no site hooks, so no installed file runs while its name is read.
+    listing = (
+        "import sysconfig; from importlib.metadata import distributions as d; "
+        "print(*sorted(f'{x.name}=={x.version}' for x in "
+        "d(path=[sysconfig.get_paths()['purelib']])), sep=chr(10))"
+    )
+    return ["/usr/local/bin/python3", "-I", "-S", "-c", listing]
 
 
 def run_command(profile: str, server: Server, image: str, way: str) -> list[str]:
@@ -217,7 +281,8 @@ def try_server(
             finally:
                 _tidy(run, [*docker(profile), "rm", "--force", f"{image}-{way}"])
             # Compact: indenting what a server nested can multiply its size.
-            (out / f"{label}.{way}.json").write_text(json.dumps(record, separators=(",", ":")))
+            evidence = json.dumps(record, separators=(",", ":"), allow_nan=False)
+            (out / f"{label}.{way}.json").write_text(evidence)
             records.append(record)
         old, new = records
         entry["result"] = compare(
@@ -305,7 +370,7 @@ def complete(results: list[dict[str, Any]]) -> bool:
     return bool(rulings) and not {"could_not_run", "inconclusive"} & set(rulings)
 
 
-def main(argv: Sequence[str] | None = None, run: Run = subprocess.run) -> int:
+def main(argv: Sequence[str] | None = None, run: Run = bounded_run) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--as-of", type=day, help="install parts as of this date (YYYY-MM-DD)")
