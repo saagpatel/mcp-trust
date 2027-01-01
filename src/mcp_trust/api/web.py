@@ -493,6 +493,8 @@ def _cause_text(entry: HistoryEntry) -> str:
     attribution rests on evidence the registry does not have, the cell says so
     rather than letting a confident phrase stand in for a missing comparison.
     """
+    if entry.made_up:
+        return "Made up; not compared"
     if entry.cause is None:
         return "First scan on record"
     if entry.cause is DriftCause.NO_CHANGE:
@@ -523,14 +525,16 @@ def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
         return f"One scan on record, {first}. There is no earlier scan to compare it against."
 
     changes = sum(1 for entry in timeline if entry.grade_changed)
-    if any(entry.engine.split(" ")[0].lower() == "stub" for entry in timeline):
-        movement = "Some are made up, so no grade change is counted."
-    elif not changes:
+    if all(entry.made_up for entry in timeline):
+        return f"{len(timeline)} scans on record between {first} and {last}, all {MADE_UP_NOTICE}."
+    if not changes:
         movement = "The grade has not changed across them."
     elif changes == 1:
         movement = "The grade changed once in that time."
     else:
         movement = f"The grade changed {changes} times in that time."
+    if any(entry.made_up for entry in timeline):
+        movement += " Made-up scans are listed and not compared."
     return f"{len(timeline)} scans on record between {first} and {last}. {movement}"
 
 
@@ -552,7 +556,7 @@ def _history_section(
         if masked:
             grade_cell = '<td class="hist-withheld">withheld</td>'
         else:
-            made_up = _made_up_note(entry.engine.split(" ")[0].lower() == "stub")
+            made_up = _made_up_note(entry.made_up)
             grade_cell = f"<td>{_grade_pill(str(entry.grade))}{made_up}</td>"
         cause = _cause_text(entry)
         quiet = ' class="hist-quiet"' if entry.cause is DriftCause.NO_CHANGE else ""
@@ -741,6 +745,24 @@ def _dimension_breakdown(record: ScanRecord) -> str:
         "</tr></thead>"
         f"<tbody>{''.join(rows)}</tbody>"
         "</table>"
+    )
+
+
+def _made_up_floor(*, engine_name: str, engine_version: str) -> str:
+    """The reading guide for an invented grade. Arguments arrive pre-escaped."""
+    return (
+        '<div class="card">'
+        '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
+        "How to read this grade</h2>"
+        '<ul style="font-size:0.875rem;color:#24292f;line-height:1.7;padding-left:1.1rem">'
+        f"<li><strong>What was scanned:</strong> nothing. This is {escape(MADE_UP_NOTICE)}.</li>"
+        f"<li><strong>By what:</strong> {engine_name} {engine_version}, a stand-in that "
+        'derives numbers from a hash of the name. The <a href="/ui/methodology">danger '
+        "rubric</a> describes real scans only.</li>"
+        "<li><strong>What it does not claim:</strong> anything about this server.</li>"
+        "<li><strong>Disagree?</strong> "
+        f'<a href="{_DISPUTE_URL}" rel="noopener noreferrer">open a dispute</a>.</li>'
+        "</ul></div>"
     )
 
 
@@ -1145,6 +1167,7 @@ def render_detail(
     unknown_scan = unknown_scan or freshness_unknown
     operator_masked = masked
     masked = operator_masked and (record is not None or masked_scan_succeeded)
+    made_up = is_made_up(record)
     if operator_masked:
         transparency = ""
     description_text = (
@@ -1215,9 +1238,9 @@ def render_detail(
         f'<p style="color:#57606a;margin-top:0.2rem">{description}</p>'
         '<div class="meta-row" style="margin-top:0.6rem">'
         f"{_transparency_chip(transparency)}"
-        '<span class="chip" style="background:#57606a">automated scan</span>'
-        f"{status_chip}"
-        f"{_made_up_note(is_made_up(record))}"
+        + ("" if made_up else '<span class="chip" style="background:#57606a">automated scan</span>')
+        + f"{status_chip}"
+        f"{_made_up_note(made_up)}"
         "</div>"
         "</div>"
         "</div>"
@@ -1292,6 +1315,14 @@ def render_detail(
             "It is not an endorsement or certification."
             "</p>"
         )
+    elif made_up:
+        hero += (
+            '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
+            'border-left:3px solid #cf222e;padding-left:0.75rem">'
+            f"<strong>{escape(MADE_UP_NOTICE)}:</strong> no server was scanned. The stand-in "
+            "engine derived this grade, its score and its findings from a hash of the name."
+            "</p>"
+        )
     else:
         hero += (
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
@@ -1303,7 +1334,7 @@ def render_detail(
         )
 
     # Low transparency is a caveat, NOT a danger verdict — state it plainly.
-    if transparency == "low":
+    if transparency == "low" and not made_up:
         newer_engine = record is not None and is_uncalibrated_engine(
             record.engine_name, record.engine_version
         )
@@ -1345,7 +1376,7 @@ def render_detail(
             'the <a href="/ui/corrections">corrections log</a>.'
             "</p>"
         )
-    elif stale:
+    elif stale and not made_up:
         hero += (
             '<p style="margin-top:1rem;font-size:0.85rem;color:#57606a;'
             'border-left:3px solid #8b949e;padding-left:0.75rem">'
@@ -1443,10 +1474,11 @@ def render_detail(
     # Score breakdown makes the grade legibly computed, not editorial — only
     # when there is a scan on record to break down, and never on a masked
     # entry (the weighted scores ARE the withheld verdict).
+    invented = f" ({escape(MADE_UP_NOTICE)})" if made_up else ""
     if record is not None and not masked and not unknown_scan:
         breakdown = (
             '<h2 style="font-size:1rem;font-weight:600;margin:1.25rem 0 0.75rem">'
-            "Score breakdown</h2>"
+            f"Score breakdown{invented}</h2>"
             f"{_dimension_breakdown(record)}"
         )
     else:
@@ -1454,7 +1486,8 @@ def render_detail(
 
     findings_section = (
         '<div class="card">'
-        '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">Findings</h2>'
+        '<h2 style="font-size:1rem;font-weight:600;margin-bottom:0.75rem">'
+        f"Findings{invented}</h2>"
         f"{findings_table}"
         f"{breakdown}"
         "</div>"
@@ -1462,7 +1495,9 @@ def render_detail(
 
     # --- Methodology + disclaimer floor (only meaningful with a scan) ---
     floor = (
-        _methodology_floor(
+        _made_up_floor(engine_name=engine_name, engine_version=engine_version)
+        if made_up and not masked
+        else _methodology_floor(
             # A masked page must not leak the letter through the floor's
             # cannot-verify line.
             grade="—" if masked or unknown_scan else grade,

@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pydantic import ValidationError
 
 from mcp_trust.core.models import ScanRecord, Server, ServerSource
+from mcp_trust.core.provenance import is_made_up_engine
 
 _log = logging.getLogger(__name__)
 _MAX_STORED_JSON_BYTES = 1_048_576
@@ -134,6 +135,7 @@ class ScanRepository:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._conn.create_function("scan_time_key", 1, _scan_time_key, deterministic=True)
+        self._conn.create_function("made_up_engine", 1, is_made_up_engine, deterministic=True)
 
     def record(self, scan: ScanRecord, *, commit: bool = True) -> None:
         """Persist a scan record; ``commit=False`` keeps the caller's transaction."""
@@ -185,8 +187,7 @@ class ScanRepository:
     def count_made_up(self, slug: str) -> int:
         """How many stand-in scans *slug* has, without reading any of them."""
         row = self._conn.execute(
-            "SELECT COUNT(*) FROM scans "
-            "WHERE server_slug = ? AND lower(trim(engine_name)) = 'stub'",
+            "SELECT COUNT(*) FROM scans WHERE server_slug = ? AND made_up_engine(engine_name)",
             [slug],
         ).fetchone()
         return int(row[0])
@@ -202,7 +203,7 @@ class ScanRepository:
         """
         where = "server_slug = ?"
         if not made_up:  # left out here, so a limit counts only what is shown
-            where += " AND lower(trim(engine_name)) != 'stub'"
+            where += " AND NOT made_up_engine(engine_name)"
         sql = f"SELECT * FROM scans WHERE {where} ORDER BY scan_time_key(scanned_at) DESC, id DESC"  # noqa: S608
         params: list[object] = [slug]
         if limit is not None:

@@ -16,11 +16,13 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from mcp_trust.api.app import create_app
+from mcp_trust.api.web import render_detail
 from mcp_trust.cli.main import app
-from mcp_trust.core.models import RiskSummary, ScanRecord, TrustGrade
+from mcp_trust.core.drift import DriftReport, corpus_history_totals, grade_timeline
+from mcp_trust.core.models import RiskSummary, ScanRecord, TransparencyLevel, TrustGrade
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
-from mcp_trust.store.repository import ScanRepository
+from mcp_trust.store.repository import ScanRepository, ServerRepository
 
 NOTICE = "made up, for trying out only"
 SLUG = "mcp-reference-filesystem"
@@ -159,7 +161,7 @@ def _record(slug: str, ident: str, engine: str, grade: TrustGrade, day: int) -> 
         id=ident,
         server_slug=slug,
         engine_name=engine,
-        engine_version="3.0.0",
+        engine_version="2.7.0",  # a release the grading scale covers
         grade=grade,
         risk=RiskSummary(composite=1.0),
         scanned_at=datetime(2026, 12, day, tzinfo=UTC),
@@ -202,3 +204,53 @@ def test_history_limit_reads_nothing_it_does_not_show(db: str) -> None:
         result = _run(db, "history", SLUG, "--limit", "1", *flags)
         assert result.exit_code == 0, result.output
         assert "grade=B" in result.output
+
+
+@pytest.mark.parametrize("name", ["stub", "STUB", "\tSTUB\t", "stub\u00a0"])
+def test_every_surface_reads_the_engine_name_the_same_way(db: str, name: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "padded", name, TrustGrade.A, 1))
+    _assert_refused(_run(db, "check", SLUG))
+    _assert_refused(_run(db, "history", SLUG))
+    assert repo.count_made_up(SLUG) == 1
+    assert grade_timeline(repo.history(SLUG))[0].made_up
+
+
+def test_a_made_up_scan_is_listed_and_never_compared(db: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    repo.record(_record(SLUG, "c", "mcpaudit", TrustGrade.D, 3))
+    timeline = grade_timeline(repo.history(SLUG))
+    assert [entry.grade_changed for entry in timeline] == [False, False, True]
+    totals = corpus_history_totals([repo.history(SLUG)])
+    assert (totals.scans, totals.compared_pairs, totals.grade_changes) == (2, 1, 1)
+    assert totals.grade_changes_with_engine_change == 0
+
+
+def test_a_made_up_page_claims_no_inspection(db: str) -> None:
+    assert _run(db, "scan", SLUG, "--made-up").exit_code == 0
+    record = ScanRepository(connect(db)).latest(SLUG)
+    assert record is not None
+    record = record.model_copy(
+        update={"grade": TrustGrade.D, "transparency": TransparencyLevel.LOW}
+    )
+    server = ServerRepository(connect(db)).get(SLUG)
+    assert server is not None
+    page = render_detail(server, record, base_url="https://example.invalid")
+    for claim in (
+        "as distributed",
+        "detected or inferred",
+        "spec defaults",
+        "automated scan",
+        "Low transparency:",
+    ):
+        assert claim not in page
+    assert f"Findings ({NOTICE})" in page and "no server was scanned" in page
+
+
+def test_the_drift_report_keeps_its_notice_when_read_back(scanned: str) -> None:
+    result = _run(scanned, "drift", SLUG, "--json", "--made-up")
+    again = DriftReport.model_validate_json(result.output).model_dump_json()
+    report = json.loads(again)
+    assert report["notice"] == NOTICE and report["drifts"][0]["notice"] == NOTICE

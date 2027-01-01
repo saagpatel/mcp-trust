@@ -534,6 +534,7 @@ def drift(
                 skipped_made_up += 1
                 continue
             made_up_slugs.add(candidate)
+            result = result.model_copy(update={"notice": MADE_UP_NOTICE})
         drifts.append(result)
 
     if skipped_made_up and not drifts:
@@ -548,22 +549,12 @@ def drift(
         skipped_single_scan=skipped_single_scan,
         skipped_invalid=skipped_invalid,
         drifts=drifts,
+        skipped_made_up=skipped_made_up,
+        notice=MADE_UP_NOTICE if made_up_slugs else None,
     )
 
     if json_out:
-        if not (made_up_slugs or skipped_made_up):
-            typer.echo(report.model_dump_json(indent=2))
-            return
-        payload = report.model_dump(mode="json")
-        payload["drifts"] = [
-            ({"notice": MADE_UP_NOTICE} | entry) if entry["server_slug"] in made_up_slugs else entry
-            for entry in payload["drifts"]
-        ]
-        if skipped_made_up:
-            payload["skipped_made_up"] = skipped_made_up
-        if made_up_slugs:
-            payload = {"notice": MADE_UP_NOTICE} | payload
-        typer.echo(json.dumps(payload, indent=2))
+        typer.echo(report.model_dump_json(indent=2))
         return
 
     changed = [d for d in report.drifts if d.cause != DriftCause.NO_CHANGE]

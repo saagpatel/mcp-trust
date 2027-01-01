@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -1744,15 +1744,19 @@ def _drift_payload(drift: ScanDrift | None) -> dict[str, object] | None:
     }
 
 
+def _observed_baseline(history: Sequence[ScanRecord]) -> list[ScanRecord]:
+    """The newest scan and the newest observed one before it, newest first."""
+    calibrated = calibrated_history(history)
+    return calibrated[:1] + observed(calibrated[1:])[:1]
+
+
 def _persisted_drift_payload(
     conn: sqlite3.Connection,
     *,
     slug: str,
 ) -> dict[str, object] | None:
     try:
-        return _drift_payload(
-            diff_latest(observed(calibrated_history(ScanRepository(conn).history(slug)))[:2])
-        )
+        return _drift_payload(diff_latest(_observed_baseline(ScanRepository(conn).history(slug))))
     except (
         MemoryError,
         RecursionError,
@@ -2464,8 +2468,7 @@ def create_refresh_candidate(
                         if scan.report_ref != receipt_ref:
                             scan = scan.model_copy(update={"report_ref": receipt_ref})
                         scan_repo.record(scan)
-                        compared = observed(calibrated_history(scan_repo.history(server.slug)))
-                        drift = diff_latest(compared[:2])
+                        drift = diff_latest(_observed_baseline(scan_repo.history(server.slug)))
                     results.append(
                         {
                             "server_slug": server.slug,

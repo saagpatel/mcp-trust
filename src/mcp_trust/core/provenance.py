@@ -60,12 +60,17 @@ def is_real_engine(name: str) -> bool:
     return name.strip().lower() in REAL_ENGINE_NAMES
 
 
+def is_made_up_engine(name: str) -> bool:
+    """The one test of an engine name, so no surface can read it differently."""
+    return name.strip().lower() == "stub"
+
+
 def is_made_up(record: ScanRecord | None) -> bool:
     """True when *record* came from the stand-in engine, which invents its numbers.
 
     Narrower than ``DEMO``: an imported verdict is demo-classified but was observed.
     """
-    return record is not None and record.engine_name.strip().lower() == "stub"
+    return record is not None and is_made_up_engine(record.engine_name)
 
 
 def observed(records: Sequence[ScanRecord]) -> list[ScanRecord]:
