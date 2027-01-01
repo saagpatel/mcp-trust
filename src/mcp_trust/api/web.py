@@ -346,11 +346,14 @@ def _spec_shift_notice(rows: Iterable[dict]) -> str:
     withholds per row.
     """
     ruled = spec_shift.load()["servers"]
-    # Either flag masks a row: an unreadable scan leaves `masked` false.
+    # Either flag masks a row: an unreadable scan leaves `masked` false. A row whose
+    # source is not the audited one shows "Unknown" on its page, so it is not counted.
     listed = [
         row["slug"]
         for row in rows
-        if not (row.get("masked") or row.get("operator_masked")) and row.get("slug") in ruled
+        if not (row.get("masked") or row.get("operator_masked"))
+        and row.get("slug") in ruled
+        and row.get("source_matches") is True
     ]
     rechecking = sum(1 for slug in listed if ruled[slug].get("recheck"))
     shown = [slug for slug in listed if not ruled[slug].get("recheck")]
@@ -369,22 +372,24 @@ def _spec_shift_notice(rows: Iterable[dict]) -> str:
         f"{escape(summary['delta_checked_at'] or 'later')}, finds {len(exposed)} of "
         f"{len(shown)} servers below carry spec-shift exposure, and most "
         "fail silently: the capability stops working with no error raised. Open "
-        "a server to see its spec-shift verdict, and whether it was tried or "
-        f"only read.{withheld}"
+        "a server to see its spec-shift verdict and whether a run of it is "
+        f"recorded.{withheld}"
         "</p>"
     )
 
 
 def _spec_shift_basis(record: dict[str, Any]) -> str:
-    """Whether the server was run or only read. Says no more than the record does."""
+    """What the ruling rests on, as far as the data says."""
     tried = record.get("tried")
     if tried:
         basis = f"Tried on {tried['date']}: {tried['summary']}"
-    else:
+    elif spec_shift.load().get("method") == "source-reading":
         basis = (
-            "This ruling comes from reading the server's code. The server was not "
-            "run under either set of rules."
+            "This ruling comes from reading the server's source and package details. "
+            "No run of it is recorded."
         )
+    else:
+        basis = "No run is recorded for this ruling."
     return f'<p style="color:#57606a;font-size:0.85rem;margin:0 0 0.75rem">{escape(basis)}</p>'
 
 

@@ -4,6 +4,7 @@
   "rubric_version": "SCOPE-2026-07-17",
   "ruled_at": "2026-07-18",
   "source": "spec-shift-tribunal",
+  "method": "source-reading",
   "bound_fields": [
     "kind",
     "reference",

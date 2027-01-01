@@ -39,6 +39,11 @@ def client():
     return TestClient(create_app(conn=conn, engine=StubEngine()))
 
 
+def _row(slug: str, **flags: object) -> dict[str, object]:
+    """A catalog row whose source is the audited one, unless *flags* says otherwise."""
+    return {"slug": slug, "source_matches": True} | flags
+
+
 # ---------------------------------------------------------------------------
 # Dataset integrity
 # ---------------------------------------------------------------------------
@@ -158,7 +163,7 @@ def test_catalog_notice_states_the_silent_failure_mode(client: TestClient) -> No
 
 def test_catalog_notice_disappears_when_nothing_rendered_is_exposed() -> None:
     """Showing only clean servers must retire the disclosure."""
-    assert _spec_shift_notice([{"slug": CLEAN_SLUG}]) == ""
+    assert _spec_shift_notice([_row(CLEAN_SLUG)]) == ""
 
 
 def test_catalog_notice_is_silent_on_an_empty_catalog() -> None:
@@ -169,14 +174,14 @@ def test_catalog_notice_is_silent_on_an_empty_catalog() -> None:
 
 def test_catalog_notice_counts_only_rendered_servers() -> None:
     """The numbers must describe the page they appear on, not the whole dataset."""
-    notice = _spec_shift_notice([{"slug": BREAKING_SLUG}, {"slug": CLEAN_SLUG}])
+    notice = _spec_shift_notice([_row(BREAKING_SLUG), _row(CLEAN_SLUG)])
     assert "1 of 2 servers below" in notice
 
 
 def test_catalog_notice_ignores_unruled_slugs_in_its_denominator() -> None:
     """An un-audited server is not evidence of anything and must not inflate
     the denominator into implying broader coverage than the audit had."""
-    notice = _spec_shift_notice([{"slug": BREAKING_SLUG}, {"slug": "server-added-after-the-audit"}])
+    notice = _spec_shift_notice([_row(BREAKING_SLUG), _row("server-added-after-the-audit")])
     assert "1 of 1 servers below" in notice
 
 
@@ -247,17 +252,17 @@ def test_masked_rows_are_excluded_from_the_catalog_count() -> None:
     """Aggregating masked servers into a public exposure count republishes what
     the per-row mask withholds."""
     rows = [
-        {"slug": BREAKING_SLUG, "masked": True},
-        {"slug": CLEAN_SLUG, "masked": False},
+        _row(BREAKING_SLUG, masked=True),
+        _row(CLEAN_SLUG, masked=False),
     ]
     assert _spec_shift_notice(rows) == ""
 
 
 def test_unmasked_rows_still_counted_when_a_masked_row_is_present() -> None:
     rows = [
-        {"slug": BREAKING_SLUG, "masked": False},
-        {"slug": "mcp-reference-fetch", "masked": True},
-        {"slug": CLEAN_SLUG, "masked": False},
+        _row(BREAKING_SLUG, masked=False),
+        _row("mcp-reference-fetch", masked=True),
+        _row(CLEAN_SLUG, masked=False),
     ]
     assert "1 of 2 servers below" in _spec_shift_notice(rows)
 
@@ -345,9 +350,43 @@ def test_masked_detail_page_without_a_scan_publishes_no_verdict() -> None:
     assert "What to change" not in page
 
 
-def test_a_card_says_when_its_ruling_was_only_read() -> None:
+def test_a_card_claims_a_reading_only_when_the_data_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     card = _spec_shift_card(BREAKING_SLUG, source=_audited_source(BREAKING_SLUG))
-    assert "was not run under either set of rules" in card
+    assert "reading the server&#x27;s source" in card and "No run of it is recorded" in card
+    assert "was not run" not in card  # the data cannot show that
+    monkeypatch.delitem(spec_shift.load(), "method")
+    card = _spec_shift_card(BREAKING_SLUG, source=_audited_source(BREAKING_SLUG))
+    assert "No run is recorded for this ruling" in card and "reading" not in card
+
+
+def test_a_row_with_a_changed_source_is_not_counted() -> None:
+    changed = {"slug": "mcp-reference-everything", "source_matches": False}
+    unsaid = {"slug": "mcp-reference-filesystem"}
+    notice = _spec_shift_notice([_row(BREAKING_SLUG), changed, unsaid])
+    assert "1 of 1 servers below" in notice
+
+
+def test_the_catalog_counts_what_the_detail_pages_show(client: TestClient) -> None:
+    """The seeded catalog holds sources that moved since the audit."""
+    shown = []
+    for slug in spec_shift.load()["servers"]:
+        page = client.get(f"/ui/servers/{slug}").text
+        card = page.split("Spec-shift exposure</h2>", 1)[1].split("</div>", 1)[0]
+        shown.append(
+            "exposed"
+            if ">BREAKS</span>" in card or ">EXPOSED</span>" in card
+            else "ready"
+            if ">READY</span>" in card
+            else "rechecking"
+            if "being re-checked" in card
+            else "other"
+        )
+    ruled = shown.count("exposed") + shown.count("ready")
+    notice = client.get("/").text
+    assert f"{shown.count('exposed')} of {ruled} servers below" in notice
+    assert f"{shown.count('rechecking')} more are being re-checked" in notice
 
 
 def test_a_card_says_it_was_tried_and_claims_no_more(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -369,7 +408,7 @@ def test_a_ruling_being_rechecked_shows_no_verdict(slug: str) -> None:
 
 def test_rechecked_rulings_are_counted_apart() -> None:
     assert {s for s, r in spec_shift.load()["servers"].items() if "recheck" in r} == set(RECHECKING)
-    rows = [{"slug": BREAKING_SLUG}, {"slug": CLEAN_SLUG}, *({"slug": s} for s in RECHECKING)]
+    rows = [_row(BREAKING_SLUG), _row(CLEAN_SLUG), *(_row(s) for s in RECHECKING)]
     notice = _spec_shift_notice(rows)
     assert "1 of 2 servers below" in notice
     assert "4 more are being re-checked" in notice
@@ -378,9 +417,9 @@ def test_rechecked_rulings_are_counted_apart() -> None:
 @pytest.mark.parametrize("flag", ["masked", "operator_masked"])
 def test_either_mask_flag_keeps_a_row_out_of_every_count(flag: str) -> None:
     rows = [
-        {"slug": BREAKING_SLUG},
-        {"slug": "mcp-reference-fetch", flag: True},
-        {"slug": "mcp-reference-everything", flag: True},
+        _row(BREAKING_SLUG),
+        _row("mcp-reference-fetch", **{flag: True}),
+        _row("mcp-reference-everything", **{flag: True}),
     ]
     notice = _spec_shift_notice(rows)
     assert "1 of 1 servers below" in notice
