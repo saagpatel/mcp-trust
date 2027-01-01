@@ -24,8 +24,11 @@ from mcp_trust.cli import main as cli
 from mcp_trust.cli.main import app
 from mcp_trust.core.drift import (
     DriftReport,
+    ScanDrift,
     corpus_history_totals,
+    diff,
     grade_timeline,
+    latest_grade_change,
 )
 from mcp_trust.core.models import RiskSummary, ScanRecord, TransparencyLevel, TrustGrade
 from mcp_trust.site.generator import generate_site
@@ -467,7 +470,7 @@ def test_a_database_without_the_later_columns_is_still_read(db: str) -> None:
     older = ScanRepository(conn)
     assert [scan.id for scan in older.history(SLUG)] == ["b", "a"]
     assert older.latest_all()[SLUG].id == "b"
-    assert [scan.id for scan in older.newest_two(SLUG)[0]] == ["b", "a"]
+    assert [scan.id for scan in older.newest_two(SLUG)] == ["b", "a"]
 
 
 @pytest.mark.parametrize("column", ["engine_name", "risk_json", "grade"])
@@ -518,3 +521,45 @@ def test_a_repository_does_not_keep_its_connection_alive(db: str) -> None:
     del repo
     gc.collect()
     assert held() is None
+
+
+def test_a_column_called_made_up_hides_nothing(scanned: str) -> None:
+    conn = connect(scanned)
+    with conn:
+        conn.execute("ALTER TABLE scans ADD COLUMN made_up INTEGER DEFAULT 0")
+    _assert_refused(_run(scanned, "drift", SLUG))
+    assert NOTICE in _run(scanned, "drift", SLUG, "--made-up").output
+
+
+def test_no_output_moves_a_grade_across_scales(db: str, tmp_path: Path) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "imported-card", TrustGrade.F, 1))
+    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
+    repo.record(_record(SLUG, "c", "mcpaudit", TrustGrade.D, 3))
+    history = repo.history(SLUG)
+    assert latest_grade_change(history) is None
+    assert grade_timeline(history)[-1].not_compared
+    assert corpus_history_totals([history]).compared_pairs == 0
+    assert _run(db, "drift", SLUG).exit_code == 1
+    client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
+    assert client.get(f"/servers/{SLUG}").json()["grade_change"] is None
+    page = client.get(f"/ui/servers/{SLUG}").text
+    assert "Not compared" in page and "The grade changed" not in page
+    assert "The grade has not changed" not in page
+
+
+def test_no_change_is_laid_beside_a_newer_made_up_grade(db: str) -> None:
+    repo = ScanRepository(connect(db))
+    repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.D, 1))
+    repo.record(_record(SLUG, "b", "mcpaudit", TrustGrade.F, 2))
+    repo.record(_record(SLUG, "c", "stub", TrustGrade.A, 3))
+    client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
+    assert client.get(f"/servers/{SLUG}").json()["grade_change"] is None
+
+
+def test_spellings_of_one_engine_name_are_one_scale() -> None:
+    older = _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1)
+    newer = _record(SLUG, "b", " MCPAudit ", TrustGrade.D, 2)
+    result = diff(older, newer)
+    assert isinstance(result, ScanDrift) and not result.engine_changed
+    assert result.current_engine.startswith(" MCPAudit ")  # shown as stored

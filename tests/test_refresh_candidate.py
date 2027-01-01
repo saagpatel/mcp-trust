@@ -2777,7 +2777,8 @@ def test_failed_rescan_excludes_the_previous_grade_from_static_snapshot(
     assert beta["previous_scan_age_days"] == 30.0
 
 
-def test_candidate_reuses_grade_drift_attribution(tmp_path: Path) -> None:
+@pytest.mark.parametrize("engine", ["mcpaudit", "stub"])
+def test_candidate_reuses_grade_drift_attribution(tmp_path: Path, engine: str) -> None:
     db_path, seed_path, masked_path = _inputs(tmp_path)
     conn = connect(db_path)
     ScanRepository(conn).record(
@@ -2800,12 +2801,17 @@ def test_candidate_reuses_grade_drift_attribution(tmp_path: Path) -> None:
         masked_path=masked_path,
         output_parent=tmp_path / "candidates",
         default_image="fixture:image",
-        scanner=_stub_scanner,
+        scanner=lambda server: _stub_scanner(server).model_copy(
+            update={"engine_name": engine, "engine_version": "2.4.0"}
+        ),
         now=FIXED_NOW,
         candidate_name="candidate",
     )
     result = _results(candidate)[0]
 
+    if engine == "stub":  # a made-up current scan is compared with nothing
+        assert result["drift"] is None
+        return
     assert result["drift"]["cause"] == "engine-changed"
     assert result["drift"]["surface_comparison"] == "unchanged"
     assert "engine change" in result["drift"]["summary"]

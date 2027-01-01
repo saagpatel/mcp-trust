@@ -499,7 +499,6 @@ def drift(
     from mcp_trust.core.drift import (  # noqa: PLC0415
         DriftCause,
         DriftReport,
-        comparable_pair,
         diff,
     )
 
@@ -516,7 +515,7 @@ def drift(
         try:
             # One read. Real scans are chosen before the latest two; stand-ins are
             # compared only where there is no real scan at all.
-            records, stand_ins = scan_repo.newest_two(candidate)
+            records = scan_repo.newest_two(candidate)
         except (ValueError, sqlite3.Error) as exc:
             # One corrupt scan row must not poison the corpus-wide report;
             # surface the slug and keep comparing the rest.
@@ -530,24 +529,28 @@ def drift(
             typer.echo(f"WARN: skipping {candidate!r}: a stored record is unreadable.", err=True)
             skipped_invalid += 1
             continue
+        stand_ins = bool(records) and is_made_up(records[0])
         if stand_ins and not made_up and slug is not None:
             _refuse(
                 f"No drift shown: every scan of {candidate!r} is made up; add --made-up to "
                 "see them compared."
             )
-        pair = comparable_pair(records)
-        if isinstance(pair, str):
-            if len(records) < 2:
-                skipped_single_scan += 1
-                why = f"Need at least two scans of {candidate!r} to compare (found {len(records)})."
-            else:
-                not_compared[candidate] = pair
-                why = f"No drift shown for {candidate!r}: {pair}."
+        if len(records) < 2:
+            skipped_single_scan += 1
             if slug is not None:
-                typer.echo(why, err=True)
+                typer.echo(
+                    f"Need at least two scans of {candidate!r} to compare (found {len(records)}).",
+                    err=True,
+                )
                 raise typer.Exit(code=1)
             continue
-        result = diff(*pair)
+        result = diff(records[1], records[0])
+        if isinstance(result, str):
+            not_compared[candidate] = result
+            if slug is not None:
+                typer.echo(f"No drift shown for {candidate!r}: {result}.", err=True)
+                raise typer.Exit(code=1)
+            continue
         if stand_ins:
             if not made_up:
                 skipped_made_up += 1

@@ -248,21 +248,21 @@ class ScanRepository:
         rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_scan(row) for row in rows]
 
-    def newest_two(self, slug: str) -> tuple[list[ScanRecord], bool]:
+    def newest_two(self, slug: str) -> list[ScanRecord]:
         """The two newest observed scans of *slug*, newest first, from one read.
 
-        Where it has none, the two newest made-up ones, and ``True``. No other row's
-        contents are read, so an old unreadable one stands in nobody's way.
+        Where it has none, the two newest made-up ones: ``is_made_up`` on a record
+        says which. No other row's contents are read, so an old unreadable one
+        stands in nobody's way.
         """
         rows = self._conn.execute(
-            f"SELECT {self._columns()}, {_IS_MADE_UP} AS made_up FROM scans "  # noqa: S608
+            f"SELECT {self._columns()} FROM scans "  # noqa: S608
             f"WHERE server_slug = ? AND {_IS_MADE_UP} = "
             f"(SELECT MIN({_IS_MADE_UP}) FROM scans WHERE server_slug = ?) "
             "ORDER BY scan_time_key(scanned_at) DESC, id DESC LIMIT 2",
             [slug, slug],
         ).fetchall()
-        records = [self._row_to_scan(row) for row in rows]
-        return records, bool(rows) and bool(rows[0]["made_up"])
+        return [self._row_to_scan(row) for row in rows]
 
     def latest_all(self) -> dict[str, ScanRecord]:
         """Return a slug → latest ``ScanRecord`` mapping for all servers."""

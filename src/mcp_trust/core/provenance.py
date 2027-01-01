@@ -60,6 +60,11 @@ def is_real_engine(name: str) -> bool:
     return name.strip().lower() in REAL_ENGINE_NAMES
 
 
+def engine_key(name: str) -> str:
+    """An engine name, or "name version", in the one form names are compared in."""
+    return " ".join(name.split()).lower()
+
+
 def is_made_up_engine(name: object) -> bool:
     """The one test of an engine name, so no surface can read it differently.
 
@@ -68,7 +73,7 @@ def is_made_up_engine(name: object) -> bool:
     """
     if isinstance(name, bytes):
         name = name.decode("utf-8", errors="replace")
-    return isinstance(name, str) and name.strip().lower() == "stub"
+    return isinstance(name, str) and engine_key(name) == "stub"
 
 
 def is_made_up(record: ScanRecord | None) -> bool:

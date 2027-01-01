@@ -532,6 +532,8 @@ def _cause_text(entry: HistoryEntry) -> str:
     """
     if entry.made_up:
         return "Made up; not compared"
+    if entry.not_compared:
+        return "Not compared"
     if entry.cause is None:
         return "First scan on record"
     if entry.cause is DriftCause.NO_CHANGE:
@@ -566,6 +568,8 @@ def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
         return f"{len(timeline)} scans on record between {first} and {last}, all {MADE_UP_NOTICE}."
     if sum(1 for entry in timeline if not entry.made_up) < 2:
         movement = "There are too few observed scans to compare."
+    elif not changes and any(entry.not_compared for entry in timeline):
+        movement = "Not every scan here can be compared with the one before it."
     elif not changes:
         movement = "The grade has not changed across them."
     elif changes == 1:

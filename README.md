@@ -10,7 +10,7 @@
 
 **Live:** [mcp-trust.vercel.app](https://mcp-trust.vercel.app)
 
-> **On PyPI** as [`mcp-trust`](https://pypi.org/project/mcp-trust/). **Version 0.1.1
+> **On PyPI** as [`mcp-trust`](https://pypi.org/project/mcp-trust/). **Versions 0.1.0 and 0.1.1
 > printed made-up grades from `scan` by default, without saying so.** Do not rely
 > on a grade it printed unless you had selected `--engine mcpaudit`. Later
 > versions refuse instead: see [Made-up grades](#made-up-grades).
