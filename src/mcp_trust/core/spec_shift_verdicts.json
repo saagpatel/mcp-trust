@@ -4,6 +4,7 @@
   "rubric_version": "SCOPE-2026-07-17",
   "ruled_at": "2026-07-18",
   "source": "spec-shift-tribunal",
+  "method": "source-reading",
   "bound_fields": [
     "kind",
     "reference",
@@ -519,6 +520,10 @@
       "audited_version": "2025.4.25"
     },
     "mcp-archived-sqlite": {
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {
@@ -573,6 +578,10 @@
       "audited_version": "2026.7.4"
     },
     "mcp-reference-fetch": {
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {
@@ -621,6 +630,10 @@
       "audited_version": "2026.7.10"
     },
     "mcp-reference-git": {
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {
@@ -684,6 +697,14 @@
       "audited_version": "2026.7.4"
     },
     "mcp-reference-time": {
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
+      },
+      "tried": {
+        "date": "2027-01-01",
+        "summary": "version 2026.7.10, installed that day with mcp 2.4.1, exited before answering either the old or the new way: it imports McpError, which mcp 2.4.1 does not have. The result is inconclusive."
+      },
       "overall": "READY",
       "confidence": "high",
       "dimensions": {

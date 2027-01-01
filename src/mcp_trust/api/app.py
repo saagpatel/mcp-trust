@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from mcp_trust.core import grading
+from mcp_trust.core import grading, spec_shift
 from mcp_trust.core.drift import latest_grade_change
 from mcp_trust.core.governance import FreshnessState
 from mcp_trust.core.models import ScanRecord, Server, TrustGrade
@@ -445,15 +445,14 @@ def create_app(
             scan = latest.get(srv.slug)
             unknown_scan = srv.slug in latest_readback.unreadable_slugs
             has_demo = has_demo or classify(scan) is ScanProvenance.DEMO
-            rows.append(
-                project_public_summary(
-                    srv,
-                    scan,
-                    now=evaluated_at,
-                    operator_masked=srv.slug in _masked,
-                    unreadable=unknown_scan,
-                )
+            row = project_public_summary(
+                srv,
+                scan,
+                now=evaluated_at,
+                operator_masked=srv.slug in _masked,
+                unreadable=unknown_scan,
             )
+            rows.append(spec_shift.with_source_match(row, srv.source))
         return HTMLResponse(
             content=render_catalog(
                 rows,
