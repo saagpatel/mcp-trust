@@ -1120,7 +1120,7 @@ def render_detail(
     record:
         The latest ``ScanRecord`` for this server, or ``None`` if unscanned.
     base_url:
-        Absolute base URL of the deployment, e.g. ``"https://mcptrust.dev"``.
+        Absolute base URL of the deployment, e.g. ``"https://example.com"``.
         Used to build the shields.io badge embed snippet. Must NOT end with ``/``.
     now:
         Timestamp for grade-staleness rendering; ``None`` disables staleness.
