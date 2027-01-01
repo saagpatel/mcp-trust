@@ -346,18 +346,19 @@ def _spec_shift_notice(rows: Iterable[dict]) -> str:
     withholds per row.
     """
     ruled = spec_shift.load()["servers"]
-    shown = [row["slug"] for row in rows if not row.get("masked") and row.get("slug") in ruled]
+    # Either flag masks a row: an unreadable scan leaves `masked` false.
+    listed = [
+        row["slug"]
+        for row in rows
+        if not (row.get("masked") or row.get("operator_masked")) and row.get("slug") in ruled
+    ]
+    rechecking = sum(1 for slug in listed if ruled[slug].get("recheck"))
+    shown = [slug for slug in listed if not ruled[slug].get("recheck")]
     exposed = [slug for slug in shown if ruled[slug]["overall"] in spec_shift.ADVERSE_VERDICTS]
     if not exposed:
         return ""
     summary = spec_shift.summary()
-    changed = sum(1 for slug in shown if ruled[slug].get("changed"))
-    corrected = (
-        f" {changed} rulings below have changed since they were first made; see the "
-        '<a href="/ui/corrections">corrections log</a>.'
-        if changed
-        else ""
-    )
+    withheld = f" {rechecking} more are being re-checked and show no verdict." if rechecking else ""
     return (
         '<p class="page-subtitle" style="border-left:3px solid #d0d7de;'
         'padding-left:0.75rem;margin-top:-0.75rem">'
@@ -369,32 +370,22 @@ def _spec_shift_notice(rows: Iterable[dict]) -> str:
         f"{len(shown)} servers below carry spec-shift exposure, and most "
         "fail silently: the capability stops working with no error raised. Open "
         "a server to see its spec-shift verdict, and whether it was tried or "
-        f"only read.{corrected}"
+        f"only read.{withheld}"
         "</p>"
     )
 
 
 def _spec_shift_basis(record: dict[str, Any]) -> str:
-    """What the ruling rests on (reading or a run), and how it has changed."""
+    """Whether the server was run or only read. Says no more than the record does."""
     tried = record.get("tried")
     if tried:
-        basis = f"Tried in a closed container on {tried['date']}: {tried['summary']}"
+        basis = f"Tried on {tried['date']}: {tried['summary']}"
     else:
         basis = (
             "This ruling comes from reading the server's code. The server was not "
             "run under either set of rules."
         )
-    lines = [basis]
-    changed = record.get("changed")
-    if changed:
-        lines.append(
-            f"Changed on {changed['date']}: this read {changed['from']} when first ruled. "
-            f"{changed['why']}"
-        )
-    return "".join(
-        f'<p style="color:#57606a;font-size:0.85rem;margin:0 0 0.75rem">{escape(line)}</p>'
-        for line in lines
-    )
+    return f'<p style="color:#57606a;font-size:0.85rem;margin:0 0 0.75rem">{escape(basis)}</p>'
 
 
 def _spec_shift_card(slug: str, *, masked: bool = False, source: Any = None) -> str:
@@ -453,6 +444,14 @@ def _spec_shift_card(slug: str, *, masked: bool = False, source: Any = None) -> 
             f"different artifact{ruled_against}, so the earlier verdict no longer "
             "describes what this catalog now points at. It must be re-audited "
             "before any verdict can be shown."
+        )
+
+    recheck = record.get("recheck")
+    if recheck:
+        tried = record.get("tried")
+        ran = f" Tried on {tried['date']}: {tried['summary']}" if tried else ""
+        return _neutral(
+            escape(f"Unknown, being re-checked since {recheck['date']}. {recheck['why']}{ran}")
         )
 
     overall = record["overall"]

@@ -519,10 +519,9 @@
       "audited_version": "2025.4.25"
     },
     "mcp-archived-sqlite": {
-      "changed": {
-        "date": "2026-08-02",
-        "from": "BREAKS",
-        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
       },
       "overall": "READY",
       "confidence": "high",
@@ -578,10 +577,9 @@
       "audited_version": "2026.7.4"
     },
     "mcp-reference-fetch": {
-      "changed": {
-        "date": "2026-08-02",
-        "from": "BREAKS",
-        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
       },
       "overall": "READY",
       "confidence": "high",
@@ -631,10 +629,9 @@
       "audited_version": "2026.7.10"
     },
     "mcp-reference-git": {
-      "changed": {
-        "date": "2026-08-02",
-        "from": "BREAKS",
-        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
       },
       "overall": "READY",
       "confidence": "high",
@@ -699,10 +696,13 @@
       "audited_version": "2026.7.4"
     },
     "mcp-reference-time": {
-      "changed": {
-        "date": "2026-08-02",
-        "from": "BREAKS",
-        "why": "The specification did not change. The Python SDK did: mcp 2.0.0, published 2026-07-28, removed its initialization gate, so a fresh install needs no code change."
+      "recheck": {
+        "date": "2027-01-01",
+        "why": "On 2026-08-02 this ruling changed from BREAKS to READY, on the ground that a fresh install gets mcp 2.0.0 and needs no code change. Read since, the audited version registers its tools in a way mcp 2.0.0 no longer has, so it would not start there. Neither verdict is shown until it is ruled again."
+      },
+      "tried": {
+        "date": "2027-01-01",
+        "summary": "version 2026.7.10, installed that day with mcp 2.4.1, exited before answering either the old or the new way. The run did not record why."
       },
       "overall": "READY",
       "confidence": "high",

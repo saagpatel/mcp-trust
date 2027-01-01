@@ -321,7 +321,12 @@ def test_live_detail_page_still_publishes_for_an_unchanged_catalog(client: TestC
 # What a ruling rests on, and masking on the full detail page
 # ---------------------------------------------------------------------------
 
-FLIPPED = ("mcp-reference-fetch", "mcp-reference-git", "mcp-reference-time", "mcp-archived-sqlite")
+RECHECKING = (
+    "mcp-reference-fetch",
+    "mcp-reference-git",
+    "mcp-reference-time",
+    "mcp-archived-sqlite",
+)
 
 
 def test_masked_detail_page_without_a_scan_publishes_no_verdict() -> None:
@@ -345,22 +350,38 @@ def test_a_card_says_when_its_ruling_was_only_read() -> None:
     assert "was not run under either set of rules" in card
 
 
-def test_a_card_says_when_its_server_was_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_card_says_it_was_tried_and_claims_no_more(monkeypatch: pytest.MonkeyPatch) -> None:
     record = spec_shift.load()["servers"][BREAKING_SLUG]
     tried = {"date": "2027-01-02", "summary": "version 1 refused the new way."}
     monkeypatch.setitem(record, "tried", tried)
     card = _spec_shift_card(BREAKING_SLUG, source=_audited_source(BREAKING_SLUG))
-    assert "Tried in a closed container on 2027-01-02: version 1 refused" in card
+    assert "Tried on 2027-01-02: version 1 refused" in card
     assert "was not run" not in card
+    assert "closed" not in card and "container" not in card  # the record shows no isolation
 
 
-def test_rulings_that_changed_say_so_on_the_card_and_in_the_log() -> None:
-    servers = spec_shift.load()["servers"]
-    assert {slug for slug, record in servers.items() if "changed" in record} == set(FLIPPED)
-    log = json.loads((Path(__file__).parent.parent / "corrections.json").read_text())
-    assert {entry["slug"] for entry in log} == set(FLIPPED)
-    for slug in FLIPPED:
-        card = _spec_shift_card(slug, source=_audited_source(slug))
-        assert "this read BREAKS when first ruled" in card
-    notice = _spec_shift_notice([{"slug": BREAKING_SLUG}, *({"slug": s} for s in FLIPPED)])
-    assert "4 rulings below have changed" in notice
+@pytest.mark.parametrize("slug", RECHECKING)
+def test_a_ruling_being_rechecked_shows_no_verdict(slug: str) -> None:
+    card = _spec_shift_card(slug, source=_audited_source(slug))
+    assert "being re-checked" in card
+    assert '<span class="pill"' not in card  # neither READY nor BREAKS as a verdict
+
+
+def test_rechecked_rulings_are_counted_apart() -> None:
+    assert {s for s, r in spec_shift.load()["servers"].items() if "recheck" in r} == set(RECHECKING)
+    rows = [{"slug": BREAKING_SLUG}, {"slug": CLEAN_SLUG}, *({"slug": s} for s in RECHECKING)]
+    notice = _spec_shift_notice(rows)
+    assert "1 of 2 servers below" in notice
+    assert "4 more are being re-checked" in notice
+
+
+@pytest.mark.parametrize("flag", ["masked", "operator_masked"])
+def test_either_mask_flag_keeps_a_row_out_of_every_count(flag: str) -> None:
+    rows = [
+        {"slug": BREAKING_SLUG},
+        {"slug": "mcp-reference-fetch", flag: True},
+        {"slug": "mcp-reference-everything", flag: True},
+    ]
+    notice = _spec_shift_notice(rows)
+    assert "1 of 1 servers below" in notice
+    assert "re-checked and show no verdict" not in notice
