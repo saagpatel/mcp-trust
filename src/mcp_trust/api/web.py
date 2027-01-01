@@ -527,7 +527,9 @@ def _history_intro(timeline: Sequence[HistoryEntry]) -> str:
     changes = sum(1 for entry in timeline if entry.grade_changed)
     if all(entry.made_up for entry in timeline):
         return f"{len(timeline)} scans on record between {first} and {last}, all {MADE_UP_NOTICE}."
-    if not changes:
+    if sum(1 for entry in timeline if not entry.made_up) < 2:
+        movement = "There are too few observed scans to compare."
+    elif not changes:
         movement = "The grade has not changed across them."
     elif changes == 1:
         movement = "The grade changed once in that time."
@@ -1497,7 +1499,7 @@ def render_detail(
     # --- Methodology + disclaimer floor (only meaningful with a scan) ---
     floor = (
         _made_up_floor(engine_name=engine_name, engine_version=engine_version)
-        if made_up and not masked
+        if made_up
         else _methodology_floor(
             # A masked page must not leak the letter through the floor's
             # cannot-verify line.

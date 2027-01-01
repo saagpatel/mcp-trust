@@ -246,7 +246,9 @@ def test_a_made_up_page_claims_no_inspection(db: str) -> None:
         "Low transparency:",
     ):
         assert claim not in page
-    assert f"Findings ({NOTICE})" in page and "no server was scanned" in page
+    assert f"Findings ({NOTICE})" in page and "no server was scanned" in page.casefold()
+    masked = render_detail(server, record, base_url="https://example.invalid", masked=True)
+    assert "as distributed" not in masked and f"This is {NOTICE}" in masked
 
 
 def test_the_drift_report_keeps_its_notice_when_read_back(scanned: str) -> None:
@@ -254,3 +256,16 @@ def test_the_drift_report_keeps_its_notice_when_read_back(scanned: str) -> None:
     again = DriftReport.model_validate_json(result.output).model_dump_json()
     report = json.loads(again)
     assert report["notice"] == NOTICE and report["drifts"][0]["notice"] == NOTICE
+
+
+@pytest.mark.parametrize("engines", [("stub", "mcpaudit"), ("mcpaudit", "stub")])
+def test_one_observed_scan_is_not_called_stable(db: str, engines: tuple[str, str]) -> None:
+    repo = ScanRepository(connect(db))
+    for day, engine in enumerate(engines, start=1):
+        repo.record(_record(SLUG, f"o{day}", engine, TrustGrade.B, day))
+    server = ServerRepository(connect(db)).get(SLUG)
+    assert server is not None
+    history = repo.history(SLUG)
+    page = render_detail(server, history[0], base_url="https://example.invalid", history=history)
+    assert "too few observed scans to compare" in page
+    assert "has not changed" not in page
