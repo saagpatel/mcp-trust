@@ -8,12 +8,13 @@ import sqlite3
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 
 from mcp_trust.core import grading
 from mcp_trust.core.models import ScanRecord
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up
 from mcp_trust.portability.cli import app as portability_app
 from mcp_trust.receipts import write_scan_receipt
 from mcp_trust.store.db import connect, init_schema
@@ -68,6 +69,15 @@ def seed(
     typer.echo(f"Seeded {count} server(s) into {db}.")
 
 
+_MADE_UP_HELP = "Include invented results from the stand-in engine, labelled as made up."
+_REFUSED = 2
+
+
+def _refuse(message: str) -> NoReturn:
+    typer.echo(message, err=True)
+    raise typer.Exit(code=_REFUSED)
+
+
 @app.command()
 def scan(
     slug: Annotated[str, typer.Argument(help="Server slug to scan.")],
@@ -77,11 +87,37 @@ def scan(
     ] = _DB_DEFAULT,
     engine_name: Annotated[
         str | None,
-        typer.Option("--engine", envvar="MCP_TRUST_ENGINE", help="Engine name."),
+        typer.Option(
+            "--engine",
+            help="mcpaudit (real) or stub (made up). Also read from MCP_TRUST_ENGINE.",
+        ),
     ] = None,
+    made_up: Annotated[bool, typer.Option("--made-up", help=_MADE_UP_HELP)] = False,
 ) -> None:
-    """Scan a catalog server and persist the result."""
+    """Scan a catalog server and persist the result.
+
+    Exits 2 without scanning when no real engine is selected. The stand-in engine
+    runs only when asked for on the command line (--made-up or --engine stub).
+    """
     from mcp_trust.engine.factory import select_engine  # noqa: PLC0415
+
+    if made_up and engine_name not in (None, "stub"):
+        raise typer.BadParameter("--made-up uses the stand-in engine; drop --engine.")
+    chosen = "stub" if made_up else engine_name or os.environ.get("MCP_TRUST_ENGINE")
+    if chosen in (None, "", "stub") and not (made_up or engine_name == "stub"):
+        _refuse(
+            "No grade printed: no real scan engine is selected, so install one with "
+            "pip install 'mcp-trust[engine]' and add --engine mcpaudit (for a local "
+            "server you do not trust, also set MCP_TRUST_SANDBOX=docker, which does not "
+            "isolate a remote endpoint), or add --made-up to try the tool with invented "
+            "results."
+        )
+
+    try:  # before the database, so a mistyped name leaves no file behind
+        engine = select_engine(chosen)
+    except ValueError:
+        typer.echo("Error: unknown engine; use mcpaudit, or --made-up.", err=True)
+        raise typer.Exit(code=2) from None
 
     _, server_repo, scan_repo = _open_db(db)
 
@@ -90,7 +126,6 @@ def scan(
         typer.echo(f"Error: server {slug!r} not found. Run 'mcp-trust seed' first.", err=True)
         raise typer.Exit(code=1)
 
-    engine = select_engine(engine_name)
     try:
         result = engine.scan(server.source)
     except Exception as exc:
@@ -376,6 +411,7 @@ def check(
         str,
         typer.Option("--db", envvar=_DB_ENV, help=_DB_HELP),
     ] = _DB_DEFAULT,
+    made_up: Annotated[bool, typer.Option("--made-up", help=_MADE_UP_HELP)] = False,
 ) -> None:
     """Print the latest stored trust grade for a server (no new scan)."""
     _, _, scan_repo = _open_db(db)
@@ -385,6 +421,11 @@ def check(
         typer.echo(f"No scan on record for {slug!r}. Run 'mcp-trust scan <slug>' to generate one.")
         # Non-zero so CI gates can distinguish "no record" from "found, graded".
         raise typer.Exit(code=1)
+    if is_made_up(record) and not made_up:
+        _refuse(
+            f"No grade shown: the latest scan of {slug!r} on record is made up, so run a "
+            "real scan (--engine mcpaudit) or add --made-up to see it."
+        )
 
     _print_scan(record)
 
@@ -400,23 +441,65 @@ def history(
         int | None,
         typer.Option("--limit", min=1, help="Show at most this many scans (newest first)."),
     ] = None,
+    made_up: Annotated[bool, typer.Option("--made-up", help=_MADE_UP_HELP)] = False,
 ) -> None:
     """Print the stored scan timeline for a server, newest first (no new scan)."""
     _, _, scan_repo = _open_db(db)
 
-    records = scan_repo.history(slug, limit=limit)
+    records = scan_repo.history(slug, limit=limit, made_up=made_up)
+    hidden = 0 if made_up else scan_repo.count_made_up(slug)
     if not records:
+        if hidden:
+            _refuse(
+                f"No grade shown: every scan of {slug!r} on record is made up; add --made-up "
+                "to see them."
+            )
         typer.echo(f"No scan on record for {slug!r}. Run 'mcp-trust scan <slug>' to generate one.")
         raise typer.Exit(code=1)
 
+    if any(is_made_up(record) for record in records):
+        typer.echo(f"{MADE_UP_NOTICE}: rows marked this way came from the stand-in engine")
     typer.echo(f"Scan history for {slug} ({len(records)} scan(s), newest first):")
     for record in records:
         danger = grading.danger_score(record.risk)
+        mark = f"{MADE_UP_NOTICE} | " if is_made_up(record) else ""
         typer.echo(
-            f"  {record.scanned_at.isoformat()}  grade={record.grade}  "
+            f"  {mark}{record.scanned_at.isoformat()}  grade={record.grade}  "
             f"transparency={record.transparency}  danger={danger:.2f}  "
             f"engine={record.engine_name} {record.engine_version}"
         )
+    if hidden:
+        typer.echo(f"{hidden} made-up scan(s) left out; add --made-up to see them.")
+
+
+def _why_not_comparable(previous: ScanRecord, current: ScanRecord) -> str | None:
+    """Why ``drift`` will not set these two beside each other, or ``None``.
+
+    The command line's own rule; refresh and the snapshot compare as before.
+    """
+    from mcp_trust.core.provenance import engine_key  # noqa: PLC0415
+    from mcp_trust.rubric import is_uncalibrated_engine  # noqa: PLC0415
+
+    if is_made_up(previous) != is_made_up(current):
+        return "one scan is made up and the other is not"
+    for scan in (current, previous):
+        if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+            return (
+                f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
+                "is not calibrated for"
+            )
+    if engine_key(previous.engine_name) != engine_key(current.engine_name):
+        return f"{previous.engine_name} and {current.engine_name} grade on different scales"
+    return None
+
+
+def _database_unreadable() -> NoReturn:
+    typer.echo(
+        "Error: the registry database could not be read; it may be locked, damaged or "
+        "closed to this user.",
+        err=True,
+    )
+    raise typer.Exit(code=1)
 
 
 @app.command()
@@ -433,48 +516,93 @@ def drift(
         bool,
         typer.Option("--json", help="Emit the full drift report as JSON (machine-readable)."),
     ] = False,
+    made_up: Annotated[bool, typer.Option("--made-up", help=_MADE_UP_HELP)] = False,
 ) -> None:
-    """Compare each server's latest scan against the one before it and attribute
-    any movement (surface change, engine change, score movement) — no new scan.
+    """Compare each server's latest real scan against the real one before it and
+    attribute any movement (surface change, engine change, score movement) — no
+    new scan. Made-up scans are never compared with real ones; a server that has
+    no real scan shows its made-up pair only with --made-up. Two scans on
+    different or uncalibrated scales are never compared; the output says why.
 
     Compares the scans on record: a server whose most recent re-scan failed
     contributes its previously recorded movement (each entry carries both scan
     timestamps, so consumers can see how fresh a comparison is).
 
     A report, not a gate: exits 0 whether or not movement was found. Exits 1
-    only when a named server lacks the two readable scans a comparison needs.
+    only when a named server has no two readable scans that can be compared.
     """
-    from mcp_trust.core.drift import DriftCause, DriftReport, diff_latest  # noqa: PLC0415
+    from mcp_trust.core.drift import (  # noqa: PLC0415
+        DriftCause,
+        DriftReport,
+        diff,
+    )
 
-    _, server_repo, scan_repo = _open_db(db)
-
-    slugs = [slug] if slug is not None else [s.slug for s in server_repo.list()]
+    try:
+        _, server_repo, scan_repo = _open_db(db)
+        slugs = [slug] if slug is not None else [s.slug for s in server_repo.list()]
+    except sqlite3.Error:
+        _database_unreadable()
     drifts = []
     skipped_single_scan = 0
     skipped_invalid = 0
+    skipped_made_up = 0
+    not_compared: dict[str, str] = {}
     for candidate in slugs:
         try:
-            records = scan_repo.history(candidate, limit=2)
-        except ValueError as exc:
+            # One read. Real scans are chosen before the latest two; stand-ins are
+            # compared only where there is no real scan at all.
+            records = scan_repo.newest_two(candidate)
+        except (ValueError, sqlite3.Error) as exc:
+            # SQLite gives a code for a database it cannot read, and none for a
+            # stored value Python cannot decode. Only the second is one record.
+            if getattr(exc, "sqlite_errorcode", None) is not None:
+                _database_unreadable()
             # One corrupt scan row must not poison the corpus-wide report;
             # surface the slug and keep comparing the rest.
+            # The error can quote what is stored, which is not to be repeated.
             if slug is not None:
-                typer.echo(f"Cannot read scan history for {candidate!r}: {exc}", err=True)
+                typer.echo(
+                    f"Cannot read scan history for {candidate!r}: a stored record is unreadable.",
+                    err=True,
+                )
                 raise typer.Exit(code=1) from exc
-            typer.echo(f"WARN: skipping {candidate!r}: {exc}", err=True)
+            typer.echo(f"WARN: skipping {candidate!r}: a stored record is unreadable.", err=True)
             skipped_invalid += 1
             continue
-        result = diff_latest(records)
-        if result is None:
+        stand_ins = bool(records) and is_made_up(records[0])
+        if stand_ins and not made_up and slug is not None:
+            _refuse(
+                f"No drift shown: every scan of {candidate!r} is made up; add --made-up to "
+                "see them compared."
+            )
+        if len(records) < 2:
+            skipped_single_scan += 1
             if slug is not None:
                 typer.echo(
                     f"Need at least two scans of {candidate!r} to compare (found {len(records)}).",
                     err=True,
                 )
                 raise typer.Exit(code=1)
-            skipped_single_scan += 1
             continue
+        why = _why_not_comparable(records[1], records[0])
+        if why is not None:
+            not_compared[candidate] = why
+            if slug is not None:
+                typer.echo(f"No drift shown for {candidate!r}: {why}.", err=True)
+                raise typer.Exit(code=1)
+            continue
+        result = diff(records[1], records[0])
+        if stand_ins:
+            if not made_up:
+                skipped_made_up += 1
+                continue
         drifts.append(result)
+
+    if skipped_made_up and not drifts and not not_compared:
+        _refuse(
+            "No drift shown: every comparison on record is between made-up scans; add "
+            "--made-up to see them."
+        )
 
     report = DriftReport(
         generated_at=datetime.now(tz=UTC),
@@ -482,6 +610,8 @@ def drift(
         skipped_single_scan=skipped_single_scan,
         skipped_invalid=skipped_invalid,
         drifts=drifts,
+        skipped_made_up=skipped_made_up,
+        not_compared=not_compared,
     )
 
     if json_out:
@@ -490,16 +620,24 @@ def drift(
 
     changed = [d for d in report.drifts if d.cause != DriftCause.NO_CHANGE]
     invalid_note = f", {skipped_invalid} unreadable" if skipped_invalid else ""
+    mark = f"{MADE_UP_NOTICE} | " if report.notice else ""
+    if report.notice:
+        typer.echo(f"{MADE_UP_NOTICE}: rows marked this way compare invented scans")
     typer.echo(
-        f"Compared {report.compared} server(s) "
+        f"{mark}Compared {report.compared} server(s) "
         f"({skipped_single_scan} skipped with fewer than two scans{invalid_note}): "
         f"{len(changed)} with movement."
     )
+    for server, why in not_compared.items():
+        typer.echo(f"  {server}  not compared: {why}")
     for d in report.drifts if slug is not None else changed:
+        row_mark = f"{MADE_UP_NOTICE} | " if d.notice else ""
         typer.echo(
-            f"  {d.server_slug}  [{d.cause}]  "
+            f"  {row_mark}{d.server_slug}  [{d.cause}]  "
             f"(latest scan {d.current_scanned_at.date().isoformat()})  {d.summary}"
         )
+    if skipped_made_up:
+        typer.echo(f"{skipped_made_up} server(s) with made-up scans left out; add --made-up.")
 
 
 @app.command()
@@ -730,8 +868,28 @@ def build_site(
 # ---------------------------------------------------------------------------
 
 
+def _print_made_up(record: ScanRecord) -> None:
+    """Plain lines, each one saying so, so that no line can be quoted without it."""
+
+    def row(text: str) -> None:
+        typer.echo(f"{MADE_UP_NOTICE} | {text}")
+
+    typer.echo(f"{MADE_UP_NOTICE}: no server was scanned")
+    row(
+        f"Server: {record.server_slug}  Grade: {record.grade}  "
+        f"Transparency: {record.transparency}  Composite: {record.risk.composite:.1f}/10"
+    )
+    for finding in record.findings[:5]:
+        row(f"finding [{finding.severity}] {finding.rule_id}: {finding.title}")
+    if not record.findings:
+        row("No findings.")
+
+
 def _print_scan(record: ScanRecord) -> None:
     """Pretty-print a scan result, using rich if available."""
+    if is_made_up(record):
+        _print_made_up(record)
+        return
     grade_str = str(record.grade)
     composite = record.risk.composite
 

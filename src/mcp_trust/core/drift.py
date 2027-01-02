@@ -39,8 +39,16 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from enum import StrEnum
+from typing import Any, Self
 
-from pydantic import BaseModel, Field, computed_field
+from pydantic import (
+    BaseModel,
+    Field,
+    SerializerFunctionWrapHandler,
+    computed_field,
+    model_serializer,
+    model_validator,
+)
 
 from mcp_trust.core import grading
 from mcp_trust.core.models import (
@@ -49,6 +57,7 @@ from mcp_trust.core.models import (
     TransparencyLevel,
     TrustGrade,
 )
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up, is_made_up_engine
 
 # Float tolerance for "did a 0-10 score move": far below any engine-meaningful
 # delta, far above JSON round-trip noise.
@@ -115,6 +124,23 @@ class ScanDrift(BaseModel):
     disagrees with its own before/after values.
     """
 
+    notice: str | None = None  # set when a made-up scan is involved
+
+    @model_validator(mode="after")
+    def _say_if_made_up(self) -> Self:
+        # From the stored engine names, so a report saved before the notice has it too.
+        engines = (self.previous_engine, self.current_engine)  # each "name version"
+        if any(is_made_up_engine(engine.rsplit(" ", 1)[0]) for engine in engines):
+            self.notice = MADE_UP_NOTICE
+        return self
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unset_notice(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        if not data.get("notice"):
+            data.pop("notice", None)
+        return data
+
     server_slug: str
     previous_scan_id: str
     current_scan_id: str
@@ -171,6 +197,27 @@ class DriftReport(BaseModel):
     Owning this as a typed model (rather than an ad-hoc dict at the emit site)
     keeps the archived artifact's contract in core, next to ``ScanDrift``.
     """
+
+    notice: str | None = None  # set when a made-up scan is involved
+    skipped_made_up: int = 0
+    not_compared: dict[str, str] = Field(
+        default_factory=dict,
+        description="Servers whose two latest scans are on scales that cannot be compared.",
+    )
+
+    @model_validator(mode="after")
+    def _say_what_its_entries_say(self) -> Self:
+        if any(entry.notice for entry in self.drifts):
+            self.notice = MADE_UP_NOTICE
+        return self
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unset_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data = handler(self)
+        for key in ("notice", "skipped_made_up", "not_compared"):
+            if not data.get(key):
+                data.pop(key, None)
+        return data
 
     generated_at: datetime
     compared: int
@@ -397,6 +444,7 @@ class HistoryEntry(BaseModel):
     cause: DriftCause | None = None
     surface_comparison: SurfaceComparison | None = None
     grade_changed: bool = False
+    made_up: bool = False  # listed, and never compared with anything
 
 
 def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
@@ -409,8 +457,12 @@ def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
     """
     ordered = list(reversed(history))
     entries: list[HistoryEntry] = []
-    for index, scan in enumerate(ordered):
-        drift = diff(ordered[index - 1], scan) if index else None
+    previous: ScanRecord | None = None  # the last scan that was observed
+    for scan in ordered:
+        made_up = is_made_up(scan)
+        drift = diff(previous, scan) if previous is not None and not made_up else None
+        if not made_up:
+            previous = scan
         entries.append(
             HistoryEntry(
                 scanned_at=scan.scanned_at,
@@ -419,6 +471,7 @@ def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
                 cause=drift.cause if drift else None,
                 surface_comparison=drift.surface_comparison if drift else None,
                 grade_changed=bool(drift and drift.previous_grade != drift.current_grade),
+                made_up=made_up,
             )
         )
     return entries
@@ -458,7 +511,7 @@ def corpus_history_totals(histories: Iterable[Sequence[ScanRecord]]) -> HistoryT
     """
     totals = HistoryTotals()
     for history in histories:
-        timeline = grade_timeline(history)
+        timeline = [entry for entry in grade_timeline(history) if not entry.made_up]
         if not timeline:
             continue
         totals.servers += 1

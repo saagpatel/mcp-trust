@@ -486,7 +486,7 @@ def test_live_badge_route_labels_demo_scans(conn, client):
     ScanRepository(conn).record(demo_scan)
 
     payload = client.get("/servers/demo-server/badge.json").json()
-    assert payload["message"] == "F (demo)"
+    assert payload["message"] == "made up, for trying out only: F (demo)"
 
 
 # ---------------------------------------------------------------------------

@@ -8,15 +8,34 @@ import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import ValidationError
 
 from mcp_trust.core.models import ScanRecord, Server, ServerSource
+from mcp_trust.core.provenance import is_made_up_engine
 
 _log = logging.getLogger(__name__)
 _MAX_STORED_JSON_BYTES = 1_048_576
 _MAX_STORED_FINDINGS = 1_024
 _MAX_STORED_TOOLS = 2_048
+
+_IS_MADE_UP = "made_up_engine(CAST(engine_name AS BLOB))"
+# What a record is built from. Nothing a table calls its columns goes into SQL.
+_SCAN_COLUMNS = (
+    "id",
+    "server_slug",
+    "engine_name",
+    "engine_version",
+    "grade",
+    "transparency",
+    "risk_json",
+    "findings_json",
+    "evidence_json",
+    "scanned_at",
+    "sandbox_image",
+    "report_ref",
+)
 # Public names for writers that must check admission before persisting.
 MAX_STORED_JSON_BYTES = _MAX_STORED_JSON_BYTES
 MAX_STORED_FINDINGS = _MAX_STORED_FINDINGS
@@ -34,6 +53,16 @@ def _load_stored_json(value: object) -> object:
 def _row_digest(value: object) -> str:
     text = value if isinstance(value, str) else type(value).__name__
     return hashlib.sha256(text[:1_024].encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def _as_text(stored: object, encoding: str) -> Any:
+    """A stored engine name as text, or as it is where it is not text."""
+    if isinstance(stored, bytes):
+        try:
+            return stored.decode(encoding)
+        except UnicodeDecodeError:
+            return stored
+    return stored
 
 
 def _scan_time_key(value: object) -> str:
@@ -133,7 +162,34 @@ class ScanRepository:
 
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
+        # Engine names are read as stored bytes, which are in the database's encoding.
+        self._encoding = str(conn.execute("PRAGMA encoding").fetchone()[0])
         self._conn.create_function("scan_time_key", 1, _scan_time_key, deterministic=True)
+        # The function holds the encoding alone: holding this object would keep the
+        # connection alive through its own function table.
+        encoding = self._encoding
+        self._conn.create_function(
+            "made_up_engine",
+            1,
+            lambda stored: is_made_up_engine(_as_text(stored, encoding)),
+            deterministic=True,
+        )
+
+    def _columns(self) -> str:
+        """The record's columns, with the engine name as the bytes stored.
+
+        SQLite cannot hand over text that is not valid UTF-8, and one such name
+        would fail the whole query. An older database may lack the later columns.
+        """
+        held = {str(row[1]).lower() for row in self._conn.execute("PRAGMA table_info(scans)")}
+        raw = "CAST(engine_name AS BLOB)"
+        if self._encoding != "UTF-8":  # a blob there is not text in any known encoding
+            raw = f"CASE typeof(engine_name) WHEN 'text' THEN {raw} END"
+        return ", ".join(
+            f"{raw} AS engine_name" if name == "engine_name" else name
+            for name in _SCAN_COLUMNS
+            if name in held
+        )
 
     def record(self, scan: ScanRecord, *, commit: bool = True) -> None:
         """Persist a scan record; ``commit=False`` keeps the caller's transaction."""
@@ -170,27 +226,36 @@ class ScanRepository:
         highest-id winner ``latest_all()`` resolves ties to.
         """
         row = self._conn.execute(
-            """
-            SELECT * FROM scans
-            WHERE server_slug = ?
-            ORDER BY scan_time_key(scanned_at) DESC, id DESC
-            LIMIT 1
-            """,
+            f"SELECT {self._columns()} FROM scans WHERE server_slug = ? "  # noqa: S608
+            "ORDER BY scan_time_key(scanned_at) DESC, id DESC LIMIT 1",
             (slug,),
         ).fetchone()
         if row is None:
             return None
         return self._row_to_scan(row)
 
-    def history(self, slug: str, limit: int | None = None) -> list[ScanRecord]:
+    def count_made_up(self, slug: str) -> int:
+        """How many stand-in scans *slug* has, without reading any of them."""
+        row = self._conn.execute(
+            f"SELECT COUNT(*) FROM scans WHERE server_slug = ? AND {_IS_MADE_UP}",  # noqa: S608
+            [slug],
+        ).fetchone()
+        return int(row[0])
+
+    def history(
+        self, slug: str, limit: int | None = None, *, made_up: bool = True
+    ) -> list[ScanRecord]:
         """Return scans for *slug*, newest first (empty list when none).
 
         ``limit=2`` is the drift-comparison shape: latest scan plus the one
         before it. ``id DESC`` breaks ``scanned_at`` ties deterministically,
         consistent with ``latest()`` and ``latest_all()``.
         """
+        where = "server_slug = ?"
+        if not made_up:  # left out here, so a limit counts only what is shown
+            where += f" AND NOT {_IS_MADE_UP}"
         sql = (
-            "SELECT * FROM scans WHERE server_slug = ? "
+            f"SELECT {self._columns()} FROM scans WHERE {where} "  # noqa: S608
             "ORDER BY scan_time_key(scanned_at) DESC, id DESC"
         )
         params: list[object] = [slug]
@@ -200,6 +265,22 @@ class ScanRepository:
         rows = self._conn.execute(sql, params).fetchall()
         return [self._row_to_scan(row) for row in rows]
 
+    def newest_two(self, slug: str) -> list[ScanRecord]:
+        """The two newest observed scans of *slug*, newest first, from one read.
+
+        Where it has none, the two newest made-up ones: ``is_made_up`` on a record
+        says which. No other row's contents are read, so an old unreadable one
+        stands in nobody's way.
+        """
+        rows = self._conn.execute(
+            f"SELECT {self._columns()} FROM scans "  # noqa: S608
+            f"WHERE server_slug = ? AND {_IS_MADE_UP} = "
+            f"(SELECT MIN({_IS_MADE_UP}) FROM scans WHERE server_slug = ?) "
+            "ORDER BY scan_time_key(scanned_at) DESC, id DESC LIMIT 2",
+            [slug, slug],
+        ).fetchall()
+        return [self._row_to_scan(row) for row in rows]
+
     def latest_all(self) -> dict[str, ScanRecord]:
         """Return a slug → latest ``ScanRecord`` mapping for all servers."""
         return self.latest_all_readback().records
@@ -207,14 +288,14 @@ class ScanRepository:
     def latest_all_readback(self) -> LatestScanReadback:
         """Return latest scans without falling back past an unreadable newest row."""
         rows = self._conn.execute(
-            """
+            f"""
             SELECT * FROM (
-                SELECT s.*, ROW_NUMBER() OVER (
+                SELECT {self._columns()}, ROW_NUMBER() OVER (
                     PARTITION BY server_slug ORDER BY scan_time_key(scanned_at) DESC, id DESC
                 ) AS scan_rank
-                FROM scans s
+                FROM scans
             ) WHERE scan_rank = 1
-            """
+            """  # noqa: S608
         ).fetchall()
         records: dict[str, ScanRecord] = {}
         unreadable: set[str] = set()
@@ -232,8 +313,7 @@ class ScanRepository:
                 unreadable.add(slug)
         return LatestScanReadback(records=records, unreadable_slugs=frozenset(unreadable))
 
-    @staticmethod
-    def _row_to_scan(row: sqlite3.Row) -> ScanRecord:
+    def _row_to_scan(self, row: sqlite3.Row) -> ScanRecord:
         from pydantic import ValidationError  # noqa: PLC0415
 
         from mcp_trust.core.models import (  # noqa: PLC0415
@@ -287,7 +367,7 @@ class ScanRepository:
         return ScanRecord(
             id=row["id"],
             server_slug=row["server_slug"],
-            engine_name=row["engine_name"],
+            engine_name=_as_text(row["engine_name"], self._encoding),
             engine_version=row["engine_version"],
             grade=TrustGrade(row["grade"]),
             transparency=transparency,

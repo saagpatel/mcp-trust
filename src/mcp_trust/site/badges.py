@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any
 
 from mcp_trust.core.governance import MASKED_BADGE_MESSAGE
-from mcp_trust.core.provenance import ScanProvenance
+from mcp_trust.core.provenance import MADE_UP_NOTICE, ScanProvenance
 
 # shields.io named colours per grade. Single source of truth: the live badge
 # route (api.app) and the static badge files both build payloads here.
@@ -33,6 +33,7 @@ def badge_payload(
     masked: bool = False,
     masked_scan_succeeded: bool = False,
     historical_at: datetime | str | None = None,
+    made_up: bool = False,
 ) -> dict[str, Any]:
     """Build a shields.io *endpoint* JSON payload for one server's grade.
 
@@ -82,7 +83,8 @@ def badge_payload(
     color = _BADGE_COLORS.get(grade_str, "lightgrey")
     message = grade_str.upper()
     if provenance is ScanProvenance.DEMO:
-        message = f"{message} (demo)"
+        # "(demo)" stays: the release readback refuses a badge that carries it.
+        message = f"{MADE_UP_NOTICE}: {message} (demo)" if made_up else f"{message} (demo)"
     elif stale:
         message = f"{message} (stale)"
         color = "lightgrey"

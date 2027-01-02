@@ -10,7 +10,10 @@
 
 **Live:** [mcp-trust.vercel.app](https://mcp-trust.vercel.app)
 
-> **Not yet published to PyPI.** Install from source using the Quickstart below.
+> **On PyPI** as [`mcp-trust`](https://pypi.org/project/mcp-trust/). **Versions 0.1.0 and 0.1.1
+> printed made-up grades from `scan` by default, without saying so.** Do not rely
+> on a grade it printed unless you had selected `--engine mcpaudit`. Later
+> versions refuse instead: see [Made-up grades](#made-up-grades).
 
 ## Use as an MCP server
 
@@ -20,7 +23,7 @@ grades with explicit per-record provenance, so no database or network is needed.
 
 ```bash
 mcp-trust mcp-serve          # from a source/dev install (works today)
-uvx mcp-trust mcp-serve      # once published to PyPI
+uvx mcp-trust mcp-serve      # from PyPI
 ```
 
 MCP discovery (`tools/list`) supplies the canonical tool inventory below.
@@ -130,6 +133,21 @@ One addition: it also gives the engine the names in a tool's input schema that
 `mcp-audits` alone, and a dangerous name in an unused definition or in example data
 counts, too.
 
+## Made-up grades
+
+The stand-in engine (`stub`) launches nothing and derives its numbers from a hash
+of the server's source reference. It exists to try the tool out. Without a real engine,
+`mcp-trust scan` prints no grade and exits 2. A real scan needs
+`pip install 'mcp-trust[engine]'` and `--engine mcpaudit` (or
+`MCP_TRUST_ENGINE=mcpaudit`). For a local server you do not trust, also set
+`MCP_TRUST_SANDBOX=docker`. Docker does not isolate a remote endpoint: that scan
+connects over your own network.
+
+Add `--made-up` to `scan`, `check`, `history` or `drift` to see stand-in results.
+`scan --engine stub` also asks for them; setting `MCP_TRUST_ENGINE=stub` does not.
+Wherever such a grade comes out (command output, `drift --json`, receipts, API
+JSON, badges and catalog pages) it reads **made up, for trying out only**.
+
 ## Quickstart
 
 ```bash
@@ -140,13 +158,13 @@ uv sync --frozen --extra dev
 demo_dir="$(mktemp -d)"
 uv run --no-sync mcp-trust seed --db "$demo_dir/registry.db"
 env -u MCP_TRUST_RECEIPTS_DIR uv run --no-sync mcp-trust scan \
-  mcp-reference-time --engine stub --db "$demo_dir/registry.db"
-uv run --no-sync mcp-trust check mcp-reference-time --db "$demo_dir/registry.db"
+  mcp-reference-time --made-up --db "$demo_dir/registry.db"
+uv run --no-sync mcp-trust check mcp-reference-time --made-up --db "$demo_dir/registry.db"
 ```
 
 After dependency installation, this demo uses only a new temporary SQLite
 database and the explicit `StubEngine`; it launches no catalog server and its
-grades are demo data. `--db` avoids the default database and any operator
+grades are made up. `--db` avoids the default database and any operator
 `MCP_TRUST_DB` override; clearing `MCP_TRUST_RECEIPTS_DIR` avoids writing into an
 operator receipt directory.
 

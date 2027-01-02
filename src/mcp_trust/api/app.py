@@ -23,7 +23,14 @@ from mcp_trust.core import grading, spec_shift
 from mcp_trust.core.drift import latest_grade_change
 from mcp_trust.core.governance import FreshnessState
 from mcp_trust.core.models import ScanRecord, Server, TrustGrade
-from mcp_trust.core.provenance import DEMO_DISCLOSURE, ScanProvenance, classify, is_real_engine
+from mcp_trust.core.provenance import (
+    DEMO_DISCLOSURE,
+    ScanProvenance,
+    classify,
+    is_made_up,
+    is_real_engine,
+    observed,
+)
 from mcp_trust.core.public_projection import (
     project_public_scan,
     project_public_server,
@@ -66,6 +73,7 @@ class ServerSummary(BaseModel):
     freshness_reason: str
     scan_age_days: float | None
     stale_after: datetime | None
+    notice: str | None = None  # present only on made-up results
 
 
 def _is_real_scan_engine(engine: ScanEngine) -> bool:
@@ -265,7 +273,9 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    @application.get("/servers", response_model=list[ServerSummary])
+    @application.get(
+        "/servers", response_model=list[ServerSummary], response_model_exclude_unset=True
+    )
     async def list_servers() -> list[dict[str, Any]]:
         db = _get_conn()
         server_repo = ServerRepository(db)
@@ -334,7 +344,10 @@ def create_app(
         freshness_unknown = bool(
             public_scan and public_scan.get("freshness_state") == str(FreshnessState.UNKNOWN)
         )
-        readable_grade_change = latest_grade_change(history)
+        # A made-up grade is no end of a change, and no change leads to one.
+        readable_grade_change = (
+            None if history and is_made_up(history[0]) else latest_grade_change(observed(history))
+        )
         return {
             "server": _public_server_payload(server, masked=operator_masked),
             "latest_scan": public_scan,
@@ -420,7 +433,9 @@ def create_app(
         stale = bool(projected and projected.get("stale") is True)
         masked = bool(projected and projected.get("grade_withheld") and slug in _masked)
         grade_str = str(scan.grade) if scan else str(TrustGrade.UNSCANNED)
-        return badge_payload(grade_str, classify(scan), stale=stale, masked=masked)
+        return badge_payload(
+            grade_str, classify(scan), stale=stale, masked=masked, made_up=is_made_up(scan)
+        )
 
     # -----------------------------------------------------------------------
     # HTML routes
