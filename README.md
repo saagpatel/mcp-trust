@@ -13,7 +13,8 @@
 > **On PyPI** as [`mcp-trust`](https://pypi.org/project/mcp-trust/). **Versions 0.1.0 and 0.1.1
 > printed made-up grades from `scan` by default, without saying so.** Do not rely
 > on a grade it printed unless you had selected `--engine mcpaudit`. Later
-> versions refuse instead: see [Made-up grades](#made-up-grades).
+> versions refuse instead: see [Made-up grades](#made-up-grades). What changed since
+> then is in the [change log](https://github.com/saagpatel/mcp-trust/blob/main/CHANGELOG.md).
 
 ## Use as an MCP server
 
