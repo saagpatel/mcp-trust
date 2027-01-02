@@ -14,6 +14,7 @@ from typing import Any
 
 from mcp_trust.core import grading
 from mcp_trust.core.models import ScanRecord, Server
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up
 
 _RECEIPTS_DIR_ENV = "MCP_TRUST_RECEIPTS_DIR"
 _SCAN_APPROVAL_REF_ENV = "MCP_TRUST_SCAN_APPROVAL_REF"
@@ -27,6 +28,9 @@ _SANDBOX_ENV_KEYS = (
     # dummy credential VALUES live only in the container and are never recorded.
     _CREDENTIALS_MODE_ENV,
 )
+
+
+MADE_UP_CAVEAT = f"{MADE_UP_NOTICE}: the stand-in engine scanned nothing."
 
 
 def receipts_dir_from_env() -> Path | None:
@@ -109,6 +113,10 @@ def write_scan_receipt(
         return None
 
     payload = build_scan_receipt(server, scan)
+    # Added to the file a user is handed, not in the builder above: refresh builds its
+    # own receipts with that, and files it wrote earlier are checked word for word.
+    if is_made_up(scan):
+        payload["caveats"].insert(0, MADE_UP_CAVEAT)
     destination_dir.mkdir(parents=True, exist_ok=True)
     receipt_path = destination_dir / f"{scan.server_slug}-{scan.id}.json"
     tmp_path = receipt_path.with_suffix(".json.tmp")

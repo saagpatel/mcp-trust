@@ -37,6 +37,7 @@ from mcp_trust.core.models import (
     TransparencyLevel,
     TrustGrade,
 )
+from mcp_trust.receipts import build_scan_receipt
 from mcp_trust.site.generator import generate_site
 from mcp_trust.store.db import connect
 from mcp_trust.store.repository import ScanRepository, ServerRepository
@@ -142,7 +143,12 @@ def test_receipt_json(db: str, tmp_path: Path) -> None:
     result = _run(db, "scan", SLUG, "--made-up", env={"MCP_TRUST_RECEIPTS_DIR": str(receipts)})
     assert result.exit_code == 0, result.output
     [receipt] = receipts.glob("*.json")
-    assert json.loads(receipt.read_text())["scanner"]["engine_name"] == "stub"
+    assert json.loads(receipt.read_text())["caveats"][0].startswith(NOTICE)
+    # Refresh builds on the unchanged builder, so what it checks old files against is too.
+    record = ScanRepository(connect(db)).latest(SLUG)
+    server = ServerRepository(connect(db)).get(SLUG)
+    assert record is not None and server is not None
+    assert not any(NOTICE in said for said in build_scan_receipt(server, record)["caveats"])
 
 
 def test_static_site_badge_and_pages(scanned: str, tmp_path: Path) -> None:

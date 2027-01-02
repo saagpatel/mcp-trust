@@ -3309,7 +3309,9 @@ def verify_refresh_candidate(
             continue
         expected_result_keys = _SUCCESS_RESULT_KEYS_V1 if legacy_schema else _SUCCESS_RESULT_KEYS
         # A stand-in result may carry the notice, in exactly these words, and no other
-        # result may. Files written before the notice have none and still verify.
+        # result may. Files written before the notice have none and still verify. Only a
+        # file that can never be published gets that far with a stand-in: a complete one
+        # refuses any result not from mcpaudit, whatever it says (provenance checks).
         says = "notice" in result and is_made_up_engine(result.get("engine_name"))
         if set(result) != expected_result_keys | ({"notice"} if says else set()) or (
             says and result["notice"] != MADE_UP_NOTICE

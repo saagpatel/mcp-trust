@@ -4714,3 +4714,31 @@ def test_an_original_v1_file_still_verifies(
     _as_v1(candidate)
 
     assert verify_refresh_candidate(candidate, now=FIXED_NOW)["errors"] == []
+
+
+@pytest.mark.parametrize("notice", [None, "made up, for trying out only"])
+def test_a_publishable_file_takes_no_stand_in_with_or_without_the_words(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notice: str | None
+) -> None:
+    candidate, seed_path, masked_path = _complete_remote_candidate(tmp_path, monkeypatch)
+    results_path = candidate / "scan_results.json"
+    candidate.chmod(0o700)
+    results_path.chmod(0o600)
+    payload = json.loads(results_path.read_text(encoding="utf-8"))
+    payload["results"][0]["engine_name"] = "stub"
+    if notice is not None:
+        payload["results"][0]["notice"] = notice
+    results_path.write_text(json.dumps(payload), encoding="utf-8")
+    _rebind_candidate_artifacts(candidate, "scan_results.json")
+
+    verification = verify_refresh_candidate(
+        candidate,
+        now=FIXED_NOW,
+        expected_seed_path=seed_path,
+        expected_masked_path=masked_path,
+    )
+
+    assert verification["publication_ready"] is False
+    assert any(
+        error.startswith("publishable_scan_provenance_invalid:") for error in verification["errors"]
+    )
