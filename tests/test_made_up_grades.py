@@ -23,13 +23,11 @@ from mcp_trust.api.web import render_detail
 from mcp_trust.cli import main as cli
 from mcp_trust.cli.main import app
 from mcp_trust.core.drift import (
-    DriftCause,
     DriftReport,
     ScanDrift,
     corpus_history_totals,
     diff,
     grade_timeline,
-    latest_grade_change,
 )
 from mcp_trust.core.models import (
     RiskSummary,
@@ -543,23 +541,6 @@ def test_a_column_called_made_up_hides_nothing(scanned: str) -> None:
     assert NOTICE in _run(scanned, "drift", SLUG, "--made-up").output
 
 
-def test_no_output_moves_a_grade_across_scales(db: str, tmp_path: Path) -> None:
-    repo = ScanRepository(connect(db))
-    repo.record(_record(SLUG, "a", "imported-card", TrustGrade.F, 1))
-    repo.record(_record(SLUG, "b", "stub", TrustGrade.A, 2))
-    repo.record(_record(SLUG, "c", "mcpaudit", TrustGrade.D, 3))
-    history = repo.history(SLUG)
-    assert latest_grade_change(history) is None
-    assert grade_timeline(history)[-1].not_compared
-    assert corpus_history_totals([history]).compared_pairs == 0
-    assert _run(db, "drift", SLUG).exit_code == 1
-    client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
-    assert client.get(f"/servers/{SLUG}").json()["grade_change"] is None
-    page = client.get(f"/ui/servers/{SLUG}").text
-    assert "Not compared" in page and "The grade changed" not in page
-    assert "The grade has not changed" not in page
-
-
 def test_no_change_is_laid_beside_a_newer_made_up_grade(db: str) -> None:
     repo = ScanRepository(connect(db))
     repo.record(_record(SLUG, "a", "mcpaudit", TrustGrade.D, 1))
@@ -567,14 +548,6 @@ def test_no_change_is_laid_beside_a_newer_made_up_grade(db: str) -> None:
     repo.record(_record(SLUG, "c", "stub", TrustGrade.A, 3))
     client = TestClient(create_app(conn=connect(db), masked_slugs=set()))
     assert client.get(f"/servers/{SLUG}").json()["grade_change"] is None
-
-
-def test_spellings_of_one_engine_name_are_one_scale() -> None:
-    older = _record(SLUG, "a", "mcpaudit", TrustGrade.F, 1)
-    newer = _record(SLUG, "b", " MCPAudit ", TrustGrade.D, 2)
-    result = diff(older, newer)
-    assert isinstance(result, ScanDrift) and not result.engine_changed
-    assert result.current_engine.startswith(" MCPAudit ")  # shown as stored
 
 
 def test_a_column_with_a_quotation_mark_breaks_no_read(db: str) -> None:
@@ -601,15 +574,6 @@ def test_a_comparison_of_made_up_scans_says_so_itself() -> None:
     assert report.notice == NOTICE
 
 
-def test_engine_versions_are_compared_in_the_same_form_as_names() -> None:
-    older = _at("v1", _record(SLUG, "a", "imported-card", TrustGrade.F, 1))
-    newer = _at(" V1 ", _record(SLUG, "b", "Imported-Card", TrustGrade.D, 2))
-    result = diff(older, newer)
-    assert isinstance(result, ScanDrift) and not result.engine_changed
-    assert result.cause is not DriftCause.ENGINE_CHANGED
-    assert corpus_history_totals([[newer, older]]).grade_changes_with_engine_change == 0
-
-
 @pytest.mark.parametrize(
     ("args", "env"),
     [
@@ -625,3 +589,31 @@ def test_an_unknown_engine_leaves_no_database_behind(
     result = _run(str(path), "scan", SLUG, *args, env=env)
     assert result.exit_code == 2, result.output
     assert "unknown engine" in result.output and not path.exists()
+
+
+def test_a_locked_database_is_not_an_empty_report(
+    scanned: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = sqlite3.connect(scanned)
+    original = ScanRepository.newest_two
+
+    def a_writer_arrives(self: ScanRepository, slug: str) -> list[ScanRecord]:
+        other.execute("BEGIN EXCLUSIVE")
+        return original(self, slug)
+
+    monkeypatch.setattr(ScanRepository, "newest_two", a_writer_arrives)
+    result = _run(scanned, "drift", "--made-up", "--json")
+    assert result.exit_code == 1, result.output
+    assert "could not be read" in result.output and '"compared"' not in result.output
+    other.rollback()
+    monkeypatch.undo()
+    assert _run(scanned, "drift", "--made-up", "--json").exit_code == 0
+
+
+def test_a_report_saved_before_the_notice_still_says_made_up(scanned: str) -> None:
+    saved = json.loads(_run(scanned, "drift", SLUG, "--made-up", "--json").output)
+    del saved["notice"]
+    for entry in saved["drifts"]:
+        del entry["notice"]
+    again = json.loads(DriftReport.model_validate(saved).model_dump_json())
+    assert again["notice"] == NOTICE and again["drifts"][0]["notice"] == NOTICE

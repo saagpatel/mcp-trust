@@ -472,6 +472,36 @@ def history(
         typer.echo(f"{hidden} made-up scan(s) left out; add --made-up to see them.")
 
 
+def _why_not_comparable(previous: ScanRecord, current: ScanRecord) -> str | None:
+    """Why ``drift`` will not set these two beside each other, or ``None``.
+
+    The command line's own rule; refresh and the snapshot compare as before.
+    """
+    from mcp_trust.core.provenance import engine_key  # noqa: PLC0415
+    from mcp_trust.rubric import is_uncalibrated_engine  # noqa: PLC0415
+
+    if is_made_up(previous) != is_made_up(current):
+        return "one scan is made up and the other is not"
+    for scan in (current, previous):
+        if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
+            return (
+                f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
+                "is not calibrated for"
+            )
+    if engine_key(previous.engine_name) != engine_key(current.engine_name):
+        return f"{previous.engine_name} and {current.engine_name} grade on different scales"
+    return None
+
+
+def _database_unreadable() -> NoReturn:
+    typer.echo(
+        "Error: the registry database could not be read; it may be locked, damaged or "
+        "closed to this user.",
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
 @app.command()
 def drift(
     slug: Annotated[
@@ -507,9 +537,11 @@ def drift(
         diff,
     )
 
-    _, server_repo, scan_repo = _open_db(db)
-
-    slugs = [slug] if slug is not None else [s.slug for s in server_repo.list()]
+    try:
+        _, server_repo, scan_repo = _open_db(db)
+        slugs = [slug] if slug is not None else [s.slug for s in server_repo.list()]
+    except sqlite3.Error:
+        _database_unreadable()
     drifts = []
     skipped_single_scan = 0
     skipped_invalid = 0
@@ -521,6 +553,10 @@ def drift(
             # compared only where there is no real scan at all.
             records = scan_repo.newest_two(candidate)
         except (ValueError, sqlite3.Error) as exc:
+            # SQLite gives a code for a database it cannot read, and none for a
+            # stored value Python cannot decode. Only the second is one record.
+            if getattr(exc, "sqlite_errorcode", None) is not None:
+                _database_unreadable()
             # One corrupt scan row must not poison the corpus-wide report;
             # surface the slug and keep comparing the rest.
             # The error can quote what is stored, which is not to be repeated.
@@ -548,13 +584,14 @@ def drift(
                 )
                 raise typer.Exit(code=1)
             continue
-        result = diff(records[1], records[0])
-        if isinstance(result, str):
-            not_compared[candidate] = result
+        why = _why_not_comparable(records[1], records[0])
+        if why is not None:
+            not_compared[candidate] = why
             if slug is not None:
-                typer.echo(f"No drift shown for {candidate!r}: {result}.", err=True)
+                typer.echo(f"No drift shown for {candidate!r}: {why}.", err=True)
                 raise typer.Exit(code=1)
             continue
+        result = diff(records[1], records[0])
         if stand_ins:
             if not made_up:
                 skipped_made_up += 1

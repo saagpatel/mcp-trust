@@ -10,7 +10,7 @@ from mcp_trust.core import grading
 from mcp_trust.core.drift import latest_grade_change
 from mcp_trust.core.governance import FreshnessState, assess_scan_freshness
 from mcp_trust.core.models import SourceKind
-from mcp_trust.core.provenance import is_real_engine, observed
+from mcp_trust.core.provenance import is_real_engine
 from mcp_trust.rubric import UNCALIBRATED_REASON, calibrated_history, is_uncalibrated_engine
 from mcp_trust.store.repository import ScanRepository, ServerRepository
 
@@ -78,8 +78,7 @@ def build_snapshot_from_connection(
         if scan is None or not is_real_engine(scan.engine_name):
             continue
         risk = scan.risk
-        # Stand-in scans are left out, as on every other surface.
-        history = observed(calibrated_history(scan_repo.history(server.slug)))
+        history = calibrated_history(scan_repo.history(server.slug))
         grade_change = (
             latest_grade_change(history)
             if all(is_real_engine(item.engine_name) for item in history)

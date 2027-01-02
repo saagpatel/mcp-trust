@@ -16,7 +16,7 @@ import sys
 import tempfile
 import unicodedata
 import uuid
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -26,14 +26,13 @@ from typing import Any
 from pydantic import ValidationError
 
 from mcp_trust.core import grading
-from mcp_trust.core.drift import ScanDrift, diff, diff_latest
+from mcp_trust.core.drift import ScanDrift, diff_latest
 from mcp_trust.core.governance import (
     STALE_AFTER_DAYS,
     FreshnessState,
     assess_scan_freshness,
 )
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
-from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up, is_made_up_engine, observed
 from mcp_trust.engine.base import EngineResult, ScanError, ScanTimeoutError
 from mcp_trust.engine.mcpaudit import (
     MCPAuditEngine,
@@ -1744,26 +1743,15 @@ def _drift_payload(drift: ScanDrift | None) -> dict[str, object] | None:
     }
 
 
-def _observed_baseline(history: Sequence[ScanRecord]) -> list[ScanRecord]:
-    """The newest scan and the newest observed one before it, newest first."""
-    calibrated = calibrated_history(history)
-    return calibrated[:1] + observed(calibrated[1:])[:1]
-
-
 def _persisted_drift_payload(
     conn: sqlite3.Connection,
     *,
     slug: str,
-    as_before: bool = False,
 ) -> dict[str, object] | None:
-    """``as_before``: the two newest calibrated scans, whatever their kind or engine."""
     try:
-        history = ScanRepository(conn).history(slug)
-        if not as_before:
-            return _drift_payload(diff_latest(_observed_baseline(history)))
-        pair = calibrated_history(history)[:2]
-        found = diff(pair[1], pair[0], any_scale=True) if len(pair) == 2 else None
-        return _drift_payload(found if isinstance(found, ScanDrift) else None)
+        return _drift_payload(
+            diff_latest(calibrated_history(ScanRepository(conn).history(slug))[:2])
+        )
     except (
         MemoryError,
         RecursionError,
@@ -2261,9 +2249,8 @@ def create_refresh_candidate(
         with _scan_environment(execution_default_image, docker_host):
             for server in servers:
                 previous = scan_repo.latest(server.slug)
-                if previous is not None and (
-                    is_made_up(previous)
-                    or is_uncalibrated_engine(previous.engine_name, previous.engine_version)
+                if previous is not None and is_uncalibrated_engine(
+                    previous.engine_name, previous.engine_version
                 ):
                     previous = None
                 if server.slug in blocked_slugs:
@@ -2475,7 +2462,7 @@ def create_refresh_candidate(
                         if scan.report_ref != receipt_ref:
                             scan = scan.model_copy(update={"report_ref": receipt_ref})
                         scan_repo.record(scan)
-                        drift = diff_latest(_observed_baseline(scan_repo.history(server.slug)))
+                        drift = diff_latest(calibrated_history(scan_repo.history(server.slug))[:2])
                     results.append(
                         {
                             "server_slug": server.slug,
@@ -2500,7 +2487,6 @@ def create_refresh_candidate(
                                 "reviewable-redacted" if masked else "not_applicable"
                             ),
                             "drift": _drift_payload(drift),
-                            **({"notice": MADE_UP_NOTICE} if is_made_up(scan) else {}),
                         }
                     )
                 except ScanTimeoutError as exc:
@@ -3308,14 +3294,7 @@ def verify_refresh_candidate(
             errors.append("successful_scan_schema_invalid:invalid")
             continue
         expected_result_keys = _SUCCESS_RESULT_KEYS_V1 if legacy_schema else _SUCCESS_RESULT_KEYS
-        # A stand-in result may carry the notice, in exactly these words, and no other
-        # result may. Files written before the notice have none and still verify. Only a
-        # file that can never be published gets that far with a stand-in: a complete one
-        # refuses any result not from mcpaudit, whatever it says (provenance checks).
-        says = "notice" in result and is_made_up_engine(result.get("engine_name"))
-        if set(result) != expected_result_keys | ({"notice"} if says else set()) or (
-            says and result["notice"] != MADE_UP_NOTICE
-        ):
+        if set(result) != expected_result_keys:
             errors.append(
                 f"successful_scan_schema_invalid:{_safe_error_label(result.get('server_slug'))}"
             )
@@ -3604,12 +3583,10 @@ def verify_refresh_candidate(
         slug = result.get("server_slug")
         if candidate_db is not None and isinstance(slug, str):
             try:
-                accepted = [_persisted_drift_payload(candidate_db, slug=slug)]
-                if legacy_schema or candidate_state != "complete":  # never publishable
-                    accepted.append(
-                        _persisted_drift_payload(candidate_db, slug=slug, as_before=True)
-                    )
-                if result.get("drift") not in accepted:
+                if result.get("drift") != _persisted_drift_payload(
+                    candidate_db,
+                    slug=slug,
+                ):
                     errors.append(f"fresh_scan_drift_mismatch:{receipt_ref}")
             except RefreshCandidateError:
                 errors.append(f"fresh_scan_drift_unavailable:{receipt_ref}")

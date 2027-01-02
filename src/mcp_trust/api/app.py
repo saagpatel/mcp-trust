@@ -29,6 +29,7 @@ from mcp_trust.core.provenance import (
     classify,
     is_made_up,
     is_real_engine,
+    observed,
 )
 from mcp_trust.core.public_projection import (
     project_public_scan,
@@ -343,7 +344,10 @@ def create_app(
         freshness_unknown = bool(
             public_scan and public_scan.get("freshness_state") == str(FreshnessState.UNKNOWN)
         )
-        readable_grade_change = latest_grade_change(history)
+        # A made-up grade is no end of a change, and no change leads to one.
+        readable_grade_change = (
+            None if history and is_made_up(history[0]) else latest_grade_change(observed(history))
+        )
         return {
             "server": _public_server_payload(server, masked=operator_masked),
             "latest_scan": public_scan,

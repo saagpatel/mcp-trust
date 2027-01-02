@@ -158,12 +158,14 @@ def test_grade_decline_direction() -> None:
     assert d.cause == DriftCause.ENGINE_CHANGED
 
 
-def test_another_engine_grades_on_another_scale() -> None:
+def test_engine_name_change_counts_as_engine_change() -> None:
     prev, curr = _pair(
         _scan(grade=TrustGrade.B, engine_name="mcpaudit", evidence=_evidence(*_BASE_EVIDENCE)),
         _scan(grade=TrustGrade.C, engine_name="other", evidence=_evidence(*_BASE_EVIDENCE)),
     )
-    assert diff(prev, curr) == "mcpaudit and other grade on different scales"
+    d = diff(prev, curr)
+    assert d.engine_changed
+    assert d.cause == DriftCause.ENGINE_CHANGED
 
 
 # ---------------------------------------------------------------------------

@@ -57,8 +57,7 @@ from mcp_trust.core.models import (
     TransparencyLevel,
     TrustGrade,
 )
-from mcp_trust.core.provenance import MADE_UP_NOTICE, engine_key, is_made_up, observed
-from mcp_trust.rubric import is_uncalibrated_engine
+from mcp_trust.core.provenance import MADE_UP_NOTICE, is_made_up, is_made_up_engine
 
 # Float tolerance for "did a 0-10 score move": far below any engine-meaningful
 # delta, far above JSON round-trip noise.
@@ -127,12 +126,19 @@ class ScanDrift(BaseModel):
 
     notice: str | None = None  # set when a made-up scan is involved
 
+    @model_validator(mode="after")
+    def _say_if_made_up(self) -> Self:
+        # From the stored engine names, so a report saved before the notice has it too.
+        engines = (self.previous_engine, self.current_engine)  # each "name version"
+        if any(is_made_up_engine(engine.rsplit(" ", 1)[0]) for engine in engines):
+            self.notice = MADE_UP_NOTICE
+        return self
+
     @model_serializer(mode="wrap")
     def _leave_out_unset_notice(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
-        for key in ("notice", "skipped_made_up"):
-            if not data.get(key):
-                data.pop(key, None)
+        if not data.get("notice"):
+            data.pop("notice", None)
         return data
 
     server_slug: str
@@ -177,7 +183,7 @@ class ScanDrift(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def engine_changed(self) -> bool:
-        return engine_key(self.previous_engine) != engine_key(self.current_engine)
+        return self.previous_engine != self.current_engine
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -193,7 +199,6 @@ class DriftReport(BaseModel):
     """
 
     notice: str | None = None  # set when a made-up scan is involved
-
     skipped_made_up: int = 0
     not_compared: dict[str, str] = Field(
         default_factory=dict,
@@ -207,7 +212,7 @@ class DriftReport(BaseModel):
         return self
 
     @model_serializer(mode="wrap")
-    def _leave_out_unset_notice(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+    def _leave_out_unset_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data = handler(self)
         for key in ("notice", "skipped_made_up", "not_compared"):
             if not data.get(key):
@@ -323,13 +328,8 @@ def _summarize(d: ScanDrift) -> str:
     )
 
 
-def diff(previous: ScanRecord, current: ScanRecord, *, any_scale: bool = False) -> ScanDrift | str:
-    """Compare two scans of the same server and attribute any movement, or say why
-    the two may not be compared.
-
-    Every comparison of two stored scans comes through here. Grades are compared
-    only on one scale: one engine, at a version the rubric is calibrated for, and
-    never a made-up scan with an observed one.
+def diff(previous: ScanRecord, current: ScanRecord) -> ScanDrift:
+    """Compare two scans of the same server and attribute any movement.
 
     *previous* and *current* are caller-ordered (oldest first); the function
     validates only that both records grade the same server. Prefer
@@ -342,19 +342,6 @@ def diff(previous: ScanRecord, current: ScanRecord, *, any_scale: bool = False) 
             f"{previous.server_slug!r} vs {current.server_slug!r}"
         )
 
-    # ``any_scale`` is only for rereading files written before this rule.
-    if not any_scale:
-        if is_made_up(previous) != is_made_up(current):
-            return "one scan is made up and the other is not"
-        for scan in (current, previous):
-            if is_uncalibrated_engine(scan.engine_name, scan.engine_version):
-                return (
-                    f"{scan.engine_name} {scan.engine_version} grades on a scale the rubric "
-                    "is not calibrated for"
-                )
-        if engine_key(previous.engine_name) != engine_key(current.engine_name):
-            return f"{previous.engine_name} and {current.engine_name} grade on different scales"
-
     surface_comparison, surface_delta = _compare_surfaces(previous.evidence, current.evidence)
 
     previous_danger = grading.danger_score(previous.risk)
@@ -364,8 +351,9 @@ def diff(previous: ScanRecord, current: ScanRecord, *, any_scale: bool = False) 
         for dim in grading.DANGER_DIMENSIONS
     }
 
-    engine_changed = engine_key(f"{previous.engine_name} {previous.engine_version}") != engine_key(
-        f"{current.engine_name} {current.engine_version}"
+    engine_changed = (
+        previous.engine_name != current.engine_name
+        or previous.engine_version != current.engine_version
     )
     moved = (
         previous.grade != current.grade
@@ -403,21 +391,19 @@ def diff(previous: ScanRecord, current: ScanRecord, *, any_scale: bool = False) 
         surface_comparison=surface_comparison,
         surface_delta=surface_delta,
         cause=cause,
-        notice=MADE_UP_NOTICE if is_made_up(current) else None,
     )
 
 
 def diff_latest(history: Sequence[ScanRecord]) -> ScanDrift | None:
     """Compare the newest scan in a newest-first *history* against the one
-    before it, or return ``None`` when there is no pair that may be compared.
+    before it, or return ``None`` when there are fewer than two scans.
 
     This owns the ordering contract between ``ScanRepository.history()``
     (newest first) and :func:`diff` (oldest first), so callers cannot invert it.
     """
     if len(history) < 2:
         return None
-    result = diff(history[1], history[0])
-    return result if isinstance(result, ScanDrift) else None
+    return diff(history[1], history[0])
 
 
 def latest_grade_change(history: Sequence[ScanRecord]) -> GradeChange | None:
@@ -430,13 +416,9 @@ def latest_grade_change(history: Sequence[ScanRecord]) -> GradeChange | None:
     single source of truth. Score-only or transparency-only movement remains
     available to operators, but is never described publicly as a grade change.
     """
-    if history and is_made_up(history[0]):
-        return None  # the current grade is invented: no change leads to it
-    history = observed(history)
     for index in range(len(history) - 1):
         drift = diff_latest(history[index : index + 2])
-        if drift is None:
-            break  # nothing older is on the current grade's scale
+        assert drift is not None
         if drift.previous_grade != drift.current_grade:
             return GradeChange(
                 changed_at=drift.current_scanned_at,
@@ -463,7 +445,6 @@ class HistoryEntry(BaseModel):
     surface_comparison: SurfaceComparison | None = None
     grade_changed: bool = False
     made_up: bool = False  # listed, and never compared with anything
-    not_compared: bool = False  # on another scale than the scan before it
 
 
 def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
@@ -479,8 +460,7 @@ def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
     previous: ScanRecord | None = None  # the last scan that was observed
     for scan in ordered:
         made_up = is_made_up(scan)
-        step = diff(previous, scan) if previous is not None and not made_up else None
-        drift = step if isinstance(step, ScanDrift) else None
+        drift = diff(previous, scan) if previous is not None and not made_up else None
         if not made_up:
             previous = scan
         entries.append(
@@ -492,7 +472,6 @@ def grade_timeline(history: Sequence[ScanRecord]) -> list[HistoryEntry]:
                 surface_comparison=drift.surface_comparison if drift else None,
                 grade_changed=bool(drift and drift.previous_grade != drift.current_grade),
                 made_up=made_up,
-                not_compared=isinstance(step, str),
             )
         )
     return entries
@@ -538,8 +517,6 @@ def corpus_history_totals(histories: Iterable[Sequence[ScanRecord]]) -> HistoryT
         totals.servers += 1
         totals.scans += len(timeline)
         for previous, entry in zip(timeline, timeline[1:], strict=False):
-            if entry.not_compared:
-                continue
             totals.compared_pairs += 1
             if entry.surface_comparison is not SurfaceComparison.UNKNOWN:
                 totals.comparable_pairs += 1
@@ -547,7 +524,7 @@ def corpus_history_totals(histories: Iterable[Sequence[ScanRecord]]) -> HistoryT
                 totals.surface_changes += 1
             if entry.grade_changed:
                 totals.grade_changes += 1
-                if engine_key(entry.engine) != engine_key(previous.engine):
+                if entry.engine != previous.engine:
                     totals.grade_changes_with_engine_change += 1
         first, last = timeline[0].scanned_at, timeline[-1].scanned_at
         totals.first_scanned_at = min(totals.first_scanned_at or first, first)

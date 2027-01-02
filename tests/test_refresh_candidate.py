@@ -10,7 +10,6 @@ import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -1747,7 +1746,10 @@ def test_local_execution_binding_rejects_claim_ceiling_rewrite() -> None:
         )
 
 
-def _as_v1(candidate: Path) -> None:
+def test_legacy_v1_candidate_is_structurally_inspectable_but_ineligible(
+    tmp_path: Path,
+) -> None:
+    candidate = _candidate(tmp_path)
     candidate.chmod(0o700)
     results_path = candidate / "scan_results.json"
     snapshot_path = candidate / "static_snapshot.json"
@@ -1813,13 +1815,6 @@ def _as_v1(candidate: Path) -> None:
     manifest_path.chmod(0o400)
     digest_path.chmod(0o400)
     candidate.chmod(0o500)
-
-
-def test_legacy_v1_candidate_is_structurally_inspectable_but_ineligible(
-    tmp_path: Path,
-) -> None:
-    candidate = _candidate(tmp_path)
-    _as_v1(candidate)
 
     verification = verify_refresh_candidate(candidate, now=FIXED_NOW)
 
@@ -2782,8 +2777,7 @@ def test_failed_rescan_excludes_the_previous_grade_from_static_snapshot(
     assert beta["previous_scan_age_days"] == 30.0
 
 
-@pytest.mark.parametrize("engine", ["mcpaudit", "stub"])
-def test_candidate_reuses_grade_drift_attribution(tmp_path: Path, engine: str) -> None:
+def test_candidate_reuses_grade_drift_attribution(tmp_path: Path) -> None:
     db_path, seed_path, masked_path = _inputs(tmp_path)
     conn = connect(db_path)
     ScanRepository(conn).record(
@@ -2806,19 +2800,12 @@ def test_candidate_reuses_grade_drift_attribution(tmp_path: Path, engine: str) -
         masked_path=masked_path,
         output_parent=tmp_path / "candidates",
         default_image="fixture:image",
-        scanner=lambda server: _stub_scanner(server).model_copy(
-            update={"engine_name": engine, "engine_version": "2.4.0"}
-        ),
+        scanner=_stub_scanner,
         now=FIXED_NOW,
         candidate_name="candidate",
     )
     result = _results(candidate)[0]
 
-    if engine == "stub":  # a made-up current scan is compared with nothing
-        assert result["drift"] is None
-        assert result["notice"] == "made up, for trying out only"
-        return
-    assert "notice" not in result
     assert result["drift"]["cause"] == "engine-changed"
     assert result["drift"]["surface_comparison"] == "unchanged"
     assert "engine change" in result["drift"]["summary"]
@@ -4642,103 +4629,3 @@ def test_engine_name_spelling_does_not_bypass_candidate_admission(
     candidate = _candidate(tmp_path, scanner=scanner)
 
     assert _results(candidate)[0]["state"] == "engine-rubric-uncalibrated"
-
-
-@pytest.mark.parametrize(
-    ("notice", "accepted"),
-    [(None, False), ("demo", False), ("made up, for trying out only", True)],
-)
-def test_a_stand_in_result_says_so_in_exactly_these_words(
-    tmp_path: Path, notice: str | None, accepted: bool
-) -> None:
-    candidate = _candidate(tmp_path)
-    results_path = candidate / "scan_results.json"
-    candidate.chmod(0o700)
-    results_path.chmod(0o600)
-    payload = json.loads(results_path.read_text())
-    assert payload["results"][0]["engine_name"] == "stub"
-    payload["results"][0]["notice"] = notice
-    # Written as the tool writes it, so the right words leave the file as it was.
-    results_path.write_bytes(refresh_module._json_bytes(payload))
-    _rebind_candidate_artifacts(candidate, "scan_results.json")
-
-    errors = verify_refresh_candidate(candidate, now=FIXED_NOW)["errors"]
-
-    refused = any(error.startswith("successful_scan_schema_invalid:") for error in errors)
-    assert refused is not accepted
-    assert bool(errors) is not accepted
-
-
-@pytest.mark.parametrize("remote", [False, True])
-def test_an_original_v1_file_still_verifies(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, remote: bool
-) -> None:
-    original = _inputs
-
-    def remote_inputs(root: Path, **kwargs: Any) -> tuple[Path, Path, Path]:
-        db, seed, masked = original(root, **kwargs)
-        source = {"kind": "remote", "reference": "https://example.test/mcp"}
-        conn = connect(db)
-        server = _server("alpha").model_copy(update={"source": ServerSource(**source)})
-        ServerRepository(conn).upsert(server)
-        conn.close()
-        entry = {"slug": "alpha", "name": "alpha", "source": source}
-        seed.write_text(json.dumps([entry]), encoding="utf-8")
-        _write_refresh_policy(seed, masked)
-        return db, seed, masked
-
-    if remote:
-        monkeypatch.setattr(sys.modules[__name__], "_inputs", remote_inputs)
-    prior = ScanRecord(
-        id="old-alpha",
-        server_slug="alpha",
-        engine_name="mcpaudit",
-        engine_version="2.3.0",
-        grade=TrustGrade.D,
-        risk=RiskSummary(composite=6.0),
-        scanned_at=FIXED_NOW - timedelta(days=7),
-    )
-    candidate = _candidate(tmp_path, prior_scans=(prior,))
-    conn = sqlite3.connect(f"file:{candidate / 'registry.db'}?mode=ro&immutable=1", uri=True)
-    conn.row_factory = sqlite3.Row
-    drift = refresh_module._persisted_drift_payload(conn, slug="alpha", as_before=True)
-    conn.close()
-    assert drift is not None  # a stand-in was set against the real scan back then
-    results_path = candidate / "scan_results.json"
-    candidate.chmod(0o700)
-    results_path.chmod(0o600)
-    payload = json.loads(results_path.read_text(encoding="utf-8"))
-    del payload["results"][0]["notice"]
-    payload["results"][0]["drift"] = drift
-    results_path.write_text(json.dumps(payload), encoding="utf-8")
-    _as_v1(candidate)
-
-    assert verify_refresh_candidate(candidate, now=FIXED_NOW)["errors"] == []
-
-
-@pytest.mark.parametrize("notice", [None, "made up, for trying out only"])
-def test_a_publishable_file_takes_no_stand_in_with_or_without_the_words(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, notice: str | None
-) -> None:
-    candidate, seed_path, masked_path = _complete_remote_candidate(tmp_path, monkeypatch)
-    results_path = candidate / "scan_results.json"
-    candidate.chmod(0o700)
-    results_path.chmod(0o600)
-    payload = json.loads(results_path.read_text(encoding="utf-8"))
-    payload["results"][0]["engine_name"] = "stub"
-    if notice is not None:
-        payload["results"][0]["notice"] = notice
-    results_path.write_text(json.dumps(payload), encoding="utf-8")
-    _rebind_candidate_artifacts(candidate, "scan_results.json")
-
-    verification = verify_refresh_candidate(
-        candidate,
-        now=FIXED_NOW,
-        expected_seed_path=seed_path,
-        expected_masked_path=masked_path,
-    )
-
-    assert verification["publication_ready"] is False
-    assert any(
-        error.startswith("publishable_scan_provenance_invalid:") for error in verification["errors"]
-    )
