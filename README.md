@@ -114,8 +114,8 @@ connection or adoption. See
 ### Importing Trust Before Connect verdicts (experimental)
 
 `mcp-trust import-card card.json [--pin pin.json]` stores a verdict card from
-MCPAudit's experimental `mcp-audit trust` command as a catalog entry, graded by
-this registry's rubric. Imported verdicts stay demo-classified and are not
+MCPAudit's experimental `mcp-audit trust` command (not in any MCPAudit release yet)
+as a catalog entry, graded by this registry's rubric. Imported verdicts stay demo-classified and are not
 published by importing. See [`docs/trust-card-import.md`](docs/trust-card-import.md).
 
 ## How it works

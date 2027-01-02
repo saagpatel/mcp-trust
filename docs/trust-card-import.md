@@ -1,5 +1,8 @@
 # Importing Trust Before Connect verdicts (experimental)
 
+> **Not released yet.** No MCPAudit release has the `trust` command; an installed `mcp-audit` answers
+> "No such command". The cards bundled here came from a development version.
+
 `mcp-audit trust TARGET` (MCPAudit, experimental) checks an MCP server before
 you install it: it resolves the server's registry metadata, runs packages in a
 throwaway container behind a network sinkhole, and writes a verdict card
