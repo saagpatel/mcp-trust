@@ -40,7 +40,8 @@ This version can break installs and scripts, so it is 0.2.0 and not 0.1.2. To st
 
 ### What you notice when you install it
 
-- **Python 3.11 no longer works.** You need Python 3.12 or newer. On 3.11, pip picks an older version.
+- **Python 3.11 no longer works.** You need Python 3.12 or newer. On 3.11, pip never picks
+  this version: it takes an older one or finds none.
 - **The MCP Python SDK moves from 1 to 2** (`mcp>=2.2.0,<3`). mcp-trust can't share an environment with a
   program that needs `mcp` 1. Give each its own, for example with `uvx`.
 - **`cryptography` is now a direct requirement, limited to version 50** (`>=50.0.0,<51`). It came along
