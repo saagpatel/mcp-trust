@@ -1,6 +1,6 @@
 """Import an MCPAudit Trust Before Connect verdict card as a catalog entry.
 
-`mcp-audit trust TARGET` (experimental) resolves a server, runs it in a
+`mcp-audit trust TARGET` (experimental, in no release yet) resolves a server, runs it in a
 sandbox with a network sinkhole, and writes a verdict card
 (`schema: mcp-audit.trust-card/1`). This module maps that card onto the
 registry's frozen contracts: a ``Server`` from what the card resolved, and an
