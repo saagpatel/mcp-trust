@@ -28,8 +28,9 @@ This version can break installs and scripts, so it is 0.2.0 and not 0.1.2. To st
   started the scanned server directly on your computer. 0.2.0 refuses that unless the server is marked
   as trusted, and no built-in one is. `MCP_TRUST_SANDBOX=docker` is not enough either: the scan then
   needs an image with the server and `/opt/venv/bin/python` in it, runs without network, and no such
-  image is published. What does work: a Docker image of your own, or a server you trust and add
-  yourself. [Real scans](README.md#real-scans) in the README shows both.
+  image is published. What works is a real scan of a server you trust and add yourself. By the code, a
+  Docker image of your own should work too, but that has not been tried with a real image.
+  [Real scans](README.md#real-scans) in the README describes both.
 - **A failed real scan gives its reason in one line when it is a known one**, such as a missing engine, no
   Docker or a server that closed the connection. Otherwise it says only `Error: scan failed.`, because
   the details can hold text from the server.

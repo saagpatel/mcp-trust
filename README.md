@@ -157,9 +157,10 @@ with the server already in it, and no such image is published. 16 of them name a
 this project builds for itself. The other 15 use `node:22-slim` by default, which has neither the
 server nor the Python that the scan needs.
 
-Two ways work:
+One way is tried and works. A second follows from the code, but nobody has tried it with a real
+image yet.
 
-1. **A server you trust, without protection.** It runs directly on your computer, with your
+1. **A server you trust, without protection.** This is the tried one. The server runs directly on your computer, with your
    rights. No command adds a server, so a few lines of Python do it (use `"python"` or `"node"`
    and the path of the server's file):
 
@@ -190,7 +191,7 @@ Two ways work:
 
    Then run `mcp-trust scan my-server --engine mcpaudit --db mcp-trust.db`.
 
-2. **A Docker image of your own**, with `MCP_TRUST_SANDBOX=docker` and its name in
+2. **A Docker image of your own (not tried yet)**, with `MCP_TRUST_SANDBOX=docker` and its name in
    `MCP_TRUST_SANDBOX_IMAGE`. The 16 servers that name an image ignore that variable: there your
    image must carry the name from `seed_servers.json`. The scan runs without network, as user
    1000, on a read-only disk. It is refused unless the image has all of this:
@@ -198,9 +199,11 @@ Two ways work:
    - the server already installed, because nothing can be downloaded during the scan;
    - a server that starts as exactly the command the catalog names. npm servers start as
      `/usr/local/bin/node /opt/npm/node_modules/.bin/NAME`, Python ones from `/opt/venv/bin`. The
-     archived npm servers have no such rule yet and are refused.
+     archived npm servers and Power BI modeling have no such rule yet, so expect a refusal.
 
-   The files in [`docker/refresh`](docker/refresh) show how this project builds its own.
+   The files in [`docker/refresh`](docker/refresh) show how this project builds its own. `DOCKER_HOST`
+   is ignored: if Docker listens on another local socket, name it in `MCP_TRUST_DOCKER_HOST` as
+   `unix:///path/to/docker.sock`.
 
 `MCP_TRUST_SANDBOX_NETWORK` with any value but `none` makes every such scan fail. Docker does not
 isolate a remote endpoint: that scan connects over your own network.
