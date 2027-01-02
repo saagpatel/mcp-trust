@@ -163,7 +163,7 @@ def scan(
 @app.command(name="import-card")
 def import_card(
     card_path: Annotated[
-        Path, typer.Argument(help="card.json written by `mcp-audit trust` (experimental).")
+        Path, typer.Argument(help="card.json from `mcp-audit trust` (not released yet).")
     ],
     db: Annotated[
         str,
