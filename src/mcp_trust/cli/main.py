@@ -108,9 +108,10 @@ def scan(
     if chosen in (None, "", "stub") and not (made_up or engine_name == "stub"):
         _refuse(
             "No grade printed: no real scan engine is selected. Add --made-up to try the "
-            "tool with invented results. A real scan of a built-in server needs "
-            "pip install 'mcp-trust[engine]', --engine mcpaudit, MCP_TRUST_SANDBOX=docker "
-            "and an image of your own with the server in it; none is published. How: "
+            "tool with invented results. A real scan needs pip install 'mcp-trust[engine]' and "
+            "--engine mcpaudit. For a local server you do not trust, which is every built-in "
+            "one, it also needs MCP_TRUST_SANDBOX=docker and an image of your own with the "
+            "server in it; none is published. Docker does not isolate a remote endpoint. How: "
             "https://github.com/saagpatel/mcp-trust#real-scans"
         )
 
