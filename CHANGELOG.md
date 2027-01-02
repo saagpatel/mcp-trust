@@ -72,7 +72,8 @@ This version can break installs and scripts, so it is 0.2.0 and not 0.1.2. To st
 - `drift` compares a server's two newest real scans and says what moved. It never sets a made-up scan
   beside a real one, and refuses two scans from different engines or on different scales, so it compares
   no scan made with mcp-audits 3 yet. It always says why.
-- `import-card` and `import-cards` (experimental) bring in verdicts of Trust Before Connect. Their letter
+- `import-card` and `import-cards` (experimental) bring in verdicts of Trust Before Connect. No MCPAudit
+  release can write such a verdict yet; `import-cards` loads the 19 packed with mcp-trust. Their letter
   covers only what was seen while the server ran, not what its tools can do: a browser server with 72
   tools gets an A. The command line does not say so.
 - `census`, `portability`, `auth-posture`, `verify-snapshot` and `verify-root-update`.
