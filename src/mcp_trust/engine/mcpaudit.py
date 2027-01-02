@@ -336,13 +336,27 @@ _FAILURE_REASONS = (
 )
 
 
+_UNKNOWN_FAILURE = "for a reason that is not on the known list"
+
+
 def failure_reason(reported: object) -> str:
     """One fixed sentence part for the error text of mcp-audits."""
     if isinstance(reported, str):
         for beginning, reason in _FAILURE_REASONS:
             if reported.startswith(beginning):
                 return reason
-    return "for a reason that is not on the known list"
+    return _UNKNOWN_FAILURE
+
+
+def _unchecked_container(error: DockerSandboxRuntimeReadbackError) -> ScanError:
+    """The refusal when the running container could not be checked from the inside."""
+    failed = ", ".join(error.failed_controls)
+    return ScanError(
+        "Docker live runtime controls could not be attested"
+        f"{'; failed controls: ' + failed if failed else ''}; refusing to return scan evidence.",
+        reason="the container could not be checked; the image needs the server and Python at "
+        "/opt/venv/bin/python, and the scan runs without network",
+    )
 
 
 # The parameters of ``ServerConnector._list_capabilities`` in mcp-audits 3.x and 4.0.
@@ -491,14 +505,7 @@ class MCPAuditEngine:
                     ),
                 ) from None
             if isinstance(connect_error, DockerSandboxRuntimeReadbackError):
-                failed_controls = connect_error.failed_controls
-                diagnostic = (
-                    "; failed controls: " + ", ".join(failed_controls) if failed_controls else ""
-                )
-                raise ScanError(
-                    "Docker live runtime controls could not be attested"
-                    f"{diagnostic}; refusing to return scan evidence."
-                ) from connect_error
+                raise _unchecked_container(connect_error) from connect_error
             raise connect_error
         if audit is None:
             raise ScanError("mcp-audits returned no connection result")
@@ -532,7 +539,9 @@ class MCPAuditEngine:
                 "sandbox: launching its process would run third-party code on the "
                 "host with the host environment. Set MCP_TRUST_SANDBOX=docker to "
                 "isolate it, or mark the source trusted for the vetted "
-                "reference-server flow."
+                "reference-server flow.",
+                reason="this server would run unprotected on your computer; a real scan needs "
+                "MCP_TRUST_SANDBOX=docker and an image of your own",
             )
         if (
             launches_process
@@ -556,14 +565,16 @@ class MCPAuditEngine:
         except ImportError as exc:
             raise ScanError(
                 "mcp-audits is not installed. "
-                "Run: pip install 'mcp-trust[engine]' to enable real scanning."
+                "Run: pip install 'mcp-trust[engine]' to enable real scanning.",
+                reason="the real engine is missing; run pip install 'mcp-trust[engine]'",
             ) from exc
 
         sandbox = self._resolve_sandbox(source)
         if not sandbox.available():
             raise ScanError(
                 f"Sandbox {sandbox.name!r} is not available on this host "
-                "(is docker installed and running?)."
+                "(is docker installed and running?).",
+                reason="the docker command was not found",
             )
         _apply_dummy_credentials(sandbox, source)
 
@@ -585,7 +596,9 @@ class MCPAuditEngine:
                 )
             except DockerSandboxCleanupError as exc:
                 raise ScanError(
-                    "Docker could not establish a uniquely owned scan lifecycle."
+                    "Docker could not establish a uniquely owned scan lifecycle.",
+                    reason="Docker could not create the container; check that Docker is running "
+                    "and that the image is on this computer",
                 ) from exc
         try:
             cfg = self._build_config(
@@ -655,10 +668,11 @@ class MCPAuditEngine:
                 ),
             )
         if status == "failed":
+            why = failure_reason(getattr(audit, "connection_error", None))
             raise ScanError(
-                f"Could not scan {source.reference!r}: connection failed, "
-                f"{failure_reason(getattr(audit, 'connection_error', None))}. "
-                "A trust grade requires a successful connection to enumerate tools."
+                f"Could not scan {source.reference!r}: connection failed, {why}. "
+                "A trust grade requires a successful connection to enumerate tools.",
+                reason=None if why == _UNKNOWN_FAILURE else why,
             )
         # "partial" means that a list was cut off. A status this code does not know is
         # not proof of a whole scan either.

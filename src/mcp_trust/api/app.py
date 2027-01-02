@@ -19,6 +19,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
+from mcp_trust import __version__
 from mcp_trust.core import grading, spec_shift
 from mcp_trust.core.drift import latest_grade_change
 from mcp_trust.core.governance import FreshnessState
@@ -251,7 +252,7 @@ def create_app(
     application = FastAPI(
         title="MCP Trust Registry",
         description="A neutral public trust registry for MCP servers.",
-        version="0.1.0",
+        version=__version__,
         lifespan=lifespan,
     )
 

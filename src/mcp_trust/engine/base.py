@@ -20,7 +20,15 @@ from mcp_trust.core.models import Finding, RiskSummary, ScanEvidence, ServerSour
 
 
 class ScanError(RuntimeError):
-    """Raised when an engine cannot complete a scan (unreachable server, bad spec)."""
+    """Raised when an engine cannot complete a scan (unreachable server, bad spec).
+
+    ``reason`` is a fixed text that is safe to show to anyone. The message itself is not:
+    it can name a stored server. Never build ``reason`` from what a server or a file said.
+    """
+
+    def __init__(self, message: str, *, reason: str | None = None) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 class ScanTimeoutError(ScanError):
@@ -32,7 +40,7 @@ class ScanTimeoutError(ScanError):
         *,
         hard_termination_evidence: str = "UNKNOWN",
     ) -> None:
-        super().__init__(message)
+        super().__init__(message, reason="it took too long")
         self.hard_termination_evidence = hard_termination_evidence
 
 

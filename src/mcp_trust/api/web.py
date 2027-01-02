@@ -43,7 +43,13 @@ from mcp_trust.core.governance import (
 )
 from mcp_trust.core.grading import rubric
 from mcp_trust.core.models import ScanRecord, Server, SourceKind
-from mcp_trust.core.provenance import MADE_UP_NOTICE, ScanProvenance, classify, is_made_up
+from mcp_trust.core.provenance import (
+    IMPORTED_ENGINE_NAME,
+    MADE_UP_NOTICE,
+    ScanProvenance,
+    classify,
+    is_made_up,
+)
 from mcp_trust.core.right_answers import REPOSITORY, RightAnswers, ShownResult
 from mcp_trust.rubric import is_uncalibrated_engine
 
@@ -678,6 +684,13 @@ def _provenance_card(
             f"<li><strong>Scan target:</strong> the {escape(str(kind))} artifact "
             f"<code>{ref}</code>. Not yet scanned.</li>"
         )
+    elif record.engine_name == IMPORTED_ENGINE_NAME:
+        items.append(
+            f"<li><strong>Scan target:</strong> the {escape(str(kind))} target "
+            f"<code>{ref}</code>, observed by Trust Before Connect, not by this registry. The "
+            "imported letter covers only what was seen while it ran, not what its tools can "
+            "do.</li>"
+        )
     elif provenance is ScanProvenance.DEMO:
         items.append(
             f"<li><strong>Scan target:</strong> the configured {escape(str(kind))} "
@@ -1043,7 +1056,7 @@ def render_catalog(
             slug = escape(str(row.get("slug", "")))
             name = escape(str(row.get("name", "")))
             grade = str(row.get("grade", "unscanned"))
-            transparency = str(row.get("transparency", ""))
+            transparency = str(row.get("transparency") or "")
             composite = row.get("composite")
             grade_withheld = bool(row.get("grade_withheld", row.get("masked", False)))
             if grade_withheld:
