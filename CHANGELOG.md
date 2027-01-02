@@ -24,13 +24,18 @@ This version can break installs and scripts, so it is 0.2.0 and not 0.1.2. To st
   command output, receipts, API answers, badges and catalog pages.
 - **`check` shows no made-up grade that is already in your database** (exit 2) until you run a real scan
   or add `--made-up`. A database from 0.1.1 opens as it is and gets one new column.
-- **Real scans of servers that run on your computer need Docker.** 0.1.1 started the scanned server
-  directly on your computer. 0.2.0 refuses that unless the server is marked trusted, and no server in
-  the built-in catalog is. Set `MCP_TRUST_SANDBOX=docker`. Without it the command line warns that no
-  sandbox is set and ends with `Error: scan failed.`; it does not say that this is the reason.
+- **With the package from PyPI alone, none of the 31 built-in servers can be scanned any more.** 0.1.1
+  started the scanned server directly on your computer. 0.2.0 refuses that unless the server is marked
+  as trusted, and no built-in one is. `MCP_TRUST_SANDBOX=docker` is not enough either: the scan then
+  needs an image with the server and `/opt/venv/bin/python` in it, runs without network, and no such
+  image is published. What does work: a Docker image of your own, or a server you trust and add
+  yourself. [Real scans](README.md#real-scans) in the README shows both.
+- **A failed real scan gives its reason in one line when it is a known one**, such as a missing engine, no
+  Docker or a server that closed the connection. Otherwise it says only `Error: scan failed.`, because
+  the details can hold text from the server.
 - **The real engine is mcp-audits 3, and its grades can't be compared with earlier ones.** It scores the
   same tools on another scale. The website and the API withhold the grade of such a scan until the scale
-  is set again. **`scan` and `check` still print the letter, without that warning.**
+  is set again. **`scan`, `check` and `history` still print the letter, without that warning.**
 - **Unfinished real scans are refused.** 0.1.1 refused only a scan that had failed or timed out.
 - **The API answers with more fields, and can withhold a grade**, for example when the scan's date lies in
   the future. Grades older than 90 days are marked as stale there and on badges.
@@ -66,11 +71,16 @@ This version can break installs and scripts, so it is 0.2.0 and not 0.1.2. To st
 - `drift` compares a server's two newest real scans and says what moved. It never sets a made-up scan
   beside a real one, and refuses two scans from different engines or on different scales, so it compares
   no scan made with mcp-audits 3 yet. It always says why.
-- `import-card` and `import-cards` (experimental), `census`, `portability`, `auth-posture`,
-  `verify-snapshot` and `verify-root-update`. `mcp-trust COMMAND --help` explains each.
+- `import-card` and `import-cards` (experimental) bring in verdicts of Trust Before Connect. Their letter
+  covers only what was seen while the server ran, not what its tools can do: a browser server with 72
+  tools gets an A. The command line does not say so.
+- `census`, `portability`, `auth-posture`, `verify-snapshot` and `verify-root-update`.
+  `mcp-trust COMMAND --help` explains each.
 
 ### Known limits
 
+- The pages of `mcp-trust serve` also show this project's own notes, for example that its automated
+  refresh was paused on July 11, 2026. They say nothing about your copy.
 - The scan route of `mcp-trust serve` still uses the stand-in engine when you set none. It needs your
   token or your opt-in as before, and its results carry the "made up" label.
 - This project's own refresh runs are not covered by the "made up" label yet. Their result files can

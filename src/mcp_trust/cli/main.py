@@ -99,6 +99,7 @@ def scan(
     Exits 2 without scanning when no real engine is selected. The stand-in engine
     runs only when asked for on the command line (--made-up or --engine stub).
     """
+    from mcp_trust.engine.base import ScanError  # noqa: PLC0415
     from mcp_trust.engine.factory import select_engine  # noqa: PLC0415
 
     if made_up and engine_name not in (None, "stub"):
@@ -106,11 +107,11 @@ def scan(
     chosen = "stub" if made_up else engine_name or os.environ.get("MCP_TRUST_ENGINE")
     if chosen in (None, "", "stub") and not (made_up or engine_name == "stub"):
         _refuse(
-            "No grade printed: no real scan engine is selected, so install one with "
-            "pip install 'mcp-trust[engine]' and add --engine mcpaudit (for a local "
-            "server you do not trust, also set MCP_TRUST_SANDBOX=docker, which does not "
-            "isolate a remote endpoint), or add --made-up to try the tool with invented "
-            "results."
+            "No grade printed: no real scan engine is selected. Add --made-up to try the "
+            "tool with invented results. A real scan of a built-in server needs "
+            "pip install 'mcp-trust[engine]', --engine mcpaudit, MCP_TRUST_SANDBOX=docker "
+            "and an image of your own with the server in it; none is published. How: "
+            "https://github.com/saagpatel/mcp-trust#real-scans"
         )
 
     try:  # before the database, so a mistyped name leaves no file behind
@@ -129,7 +130,9 @@ def scan(
     try:
         result = engine.scan(server.source)
     except Exception as exc:
-        typer.echo("Error: scan failed.", err=True)
+        # Only a reason from our own fixed texts: the message can hold stored or foreign text.
+        reason = exc.reason if isinstance(exc, ScanError) else None
+        typer.echo(f"Error: scan failed{f': {reason}' if reason else ''}.", err=True)
         raise typer.Exit(code=1) from exc
     trust_grade = grading.grade(result.risk)
     trust_transparency = grading.transparency(result.risk)

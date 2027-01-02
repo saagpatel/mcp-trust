@@ -34,6 +34,7 @@ from mcp_trust.core.models import (
     SourceKind,
     ToolEvidence,
 )
+from mcp_trust.core.provenance import IMPORTED_ENGINE_NAME
 from mcp_trust.engine.base import EngineResult
 from mcp_trust.store.repository import (
     MAX_STORED_FINDINGS,
@@ -45,7 +46,7 @@ CARD_SCHEMA = "mcp-audit.trust-card/1"
 PIN_SCHEMA = "mcp-audit.trust-pin/1"
 GRADED_VERDICTS = frozenset({"no_mismatches_observed", "review", "do_not_install"})
 PIN_RUN_WINDOW = timedelta(minutes=5)
-ENGINE_NAME = "mcp-audit-trust"
+ENGINE_NAME = IMPORTED_ENGINE_NAME
 MAX_CARD_BYTES = 4 * 1024 * 1024
 
 _SEVERITY = {

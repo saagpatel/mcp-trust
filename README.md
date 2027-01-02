@@ -138,16 +138,72 @@ counts, too.
 
 The stand-in engine (`stub`) launches nothing and derives its numbers from a hash
 of the server's source reference. It exists to try the tool out. Without a real engine,
-`mcp-trust scan` prints no grade and exits 2. A real scan needs
-`pip install 'mcp-trust[engine]'` and `--engine mcpaudit` (or
-`MCP_TRUST_ENGINE=mcpaudit`). For a local server you do not trust, also set
-`MCP_TRUST_SANDBOX=docker`. Docker does not isolate a remote endpoint: that scan
-connects over your own network.
+`mcp-trust scan` prints no grade and exits 2. See [Real scans](#real-scans) for what
+a real one needs.
 
 Add `--made-up` to `scan`, `check`, `history` or `drift` to see stand-in results.
 `scan --engine stub` also asks for them; setting `MCP_TRUST_ENGINE=stub` does not.
 Wherever such a grade comes out (command output, `drift --json`, receipts, API
 JSON, badges and catalog pages) it reads **made up, for trying out only**.
+
+## Real scans
+
+Install the engine with `pip install 'mcp-trust[engine]'` and choose it with
+`--engine mcpaudit` (or `MCP_TRUST_ENGINE=mcpaudit`).
+
+**With the package from PyPI alone, no built-in server can be scanned.** All 31 are programs
+that would run on your computer, and none is marked as trusted. So each needs Docker and an image
+with the server already in it, and no such image is published. 16 of them name an image that only
+this project builds for itself. The other 15 use `node:22-slim` by default, which has neither the
+server nor the Python that the scan needs.
+
+Two ways work:
+
+1. **A server you trust, without protection.** It runs directly on your computer, with your
+   rights. No command adds a server, so a few lines of Python do it (use `"python"` or `"node"`
+   and the path of the server's file):
+
+   ```python
+   from datetime import UTC, datetime
+
+   from mcp_trust.core.models import Server, ServerSource
+   from mcp_trust.store.db import connect, init_schema
+   from mcp_trust.store.repository import ServerRepository
+
+   db = connect("mcp-trust.db")
+   init_schema(db)
+   ServerRepository(db).upsert(
+       Server(
+           slug="my-server",
+           name="My server",
+           source=ServerSource(
+               kind="binary",
+               reference="my-server",
+               command="python",
+               args=["/path/to/my_server.py"],
+               trusted=True,
+           ),
+           added_at=datetime.now(tz=UTC),
+       )
+   )
+   ```
+
+   Then run `mcp-trust scan my-server --engine mcpaudit --db mcp-trust.db`.
+
+2. **A Docker image of your own**, with `MCP_TRUST_SANDBOX=docker` and its name in
+   `MCP_TRUST_SANDBOX_IMAGE`. The 16 servers that name an image ignore that variable: there your
+   image must carry the name from `seed_servers.json`. The scan runs without network, as user
+   1000, on a read-only disk. It is refused unless the image has all of this:
+   - Python at `/opt/venv/bin/python`, which checks the container from the inside;
+   - the server already installed, because nothing can be downloaded during the scan;
+   - a server that starts as exactly the command the catalog names. npm servers start as
+     `/usr/local/bin/node /opt/npm/node_modules/.bin/NAME`, Python ones from `/opt/venv/bin`. The
+     archived npm servers have no such rule yet and are refused.
+
+   The files in [`docker/refresh`](docker/refresh) show how this project builds its own.
+
+`MCP_TRUST_SANDBOX_NETWORK` with any value but `none` makes every such scan fail. Docker does not
+isolate a remote endpoint: that scan connects over your own network.
 
 ## Quickstart
 
